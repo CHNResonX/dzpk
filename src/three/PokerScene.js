@@ -112,24 +112,17 @@ function saveShufflePref(playerId, charges, refillAt) {
 }
 const BOARD_SCALE = BOARD.scale
 const MY_CARD_SCALE = 1.42
+/** Pitch from flat on the apron toward the eyes (radians). */
+const MY_CARD_TILT = 0.72
 /**
- * Pitch from flat on the apron toward the eyes (radians).
- * Keep this moderate so the bottom edge stays planted toward the table centre
- * instead of standing fully face-on to the camera.
+ * Fan between the two hole cards (radians). They share a left-corner pivot and
+ * open toward the player’s right — bottom card first, top card covering it.
  */
-const MY_CARD_TILT = 0.78
-/** Side-by-side flush pair: centres ≈ half-width apart (tiny overlap, no mid gap). */
-const MY_CARD_OVERLAP = 0.96
-/** Keep both cards nearly the same distance so ranks read the same size. */
-const MY_CARD_STACK_DEPTH = 0.003
-const MY_CARD_FAN = 0.03
-/**
- * Roll so each card’s bottom edge tips toward the pair’s midline (内侧).
- * Applied as `-side * roll` so the inner edge of each card dips.
- */
-const MY_CARD_INWARD_ROLL = 0.34
-/** Nudge the whole pair a bit further onto the apron (toward table centre). */
-const MY_CARD_INWARD_SLIDE = 0.028
+const MY_CARD_FAN = 0.2
+/** Lift the top card slightly toward the eyes so it clearly sits above. */
+const MY_CARD_STACK_DEPTH = 0.004
+/** Nudge the shared left pivot a bit further onto the apron. */
+const MY_CARD_INWARD_SLIDE = 0.02
 const BOARD_TILT = 0.65
 /** Long-rail seats (UI 2/3/7/8) sit farthest from the board — bump size & tip. */
 const FAR_BOARD_SEATS = new Set([1, 2, 6, 7])
@@ -1647,27 +1640,31 @@ export class PokerScene {
     let yaw = layout.holeYaw ?? layout.yaw
     const position = layout.hole.clone()
     if (mine) {
-      // Seat frame: +tangent = player’s right, +normal = into the table.
-      const right = layout.tangent?.clone?.() ?? new THREE.Vector3(1, 0, 0)
-      if (right.lengthSq() > 1e-8) right.normalize()
       const inward = layout.normal?.clone?.() ?? new THREE.Vector3(0, 0, -1)
       if (inward.lengthSq() > 1e-8) inward.normalize()
 
-      const side = slot === 0 ? -1 : 1
-      // Recline on the apron (bottom toward table centre), face still readable.
+      // Shared left-corner pivot: both cards open from the same left edge.
+      // slot 0 = bottom, slot 1 = top (covers the first).
       const tilt = MY_CARD_TILT
-      yaw -= side * MY_CARD_FAN
-      // Bottoms tip toward the gap between the two cards (内侧).
-      const roll = -side * MY_CARD_INWARD_ROLL
-      const lift = Math.sin(tilt) * (CARD_SIZE.height / 2) * scale + 0.01
-      // Flush edges: half visual width with a hair of overlap, no mid gap.
-      const halfW = (CARD_SIZE.width * scale * MY_CARD_OVERLAP) / 2
-      position.addScaledVector(right, side * halfW)
-      position.addScaledVector(inward, MY_CARD_INWARD_SLIDE)
-      position.y += lift
-      // Barely layered so the right card draws on top without size jump.
-      position.addScaledVector(inward, slot * MY_CARD_STACK_DEPTH)
-      return { position, yaw, tilt, roll, scale }
+      yaw = (layout.holeYaw ?? layout.yaw) - MY_CARD_FAN * 0.35 + slot * MY_CARD_FAN
+      const halfW = (CARD_SIZE.width * scale) / 2
+      // Local +X after yaw (card width, toward the player’s right).
+      const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw))
+      const pivot = layout.hole.clone()
+      pivot.addScaledVector(inward, MY_CARD_INWARD_SLIDE)
+      position.copy(pivot)
+      position.addScaledVector(right, halfW)
+      position.y += Math.sin(tilt) * (CARD_SIZE.height / 2) * scale + 0.01
+      // Stack toward the eyes so the second card clearly sits on top.
+      const eye = this.viewerPosition()
+      const towardEye = eye.clone().sub(pivot)
+      if (towardEye.lengthSq() > 1e-8) {
+        towardEye.normalize()
+        position.addScaledVector(towardEye, slot * MY_CARD_STACK_DEPTH)
+      } else {
+        position.y += slot * MY_CARD_STACK_DEPTH
+      }
+      return { position, yaw, tilt, roll: 0, scale }
     }
     // Other seats: edges almost touching (no visible gap between the pair).
     const spread = (slot - 0.5) * CARD_SIZE.width * 0.98
