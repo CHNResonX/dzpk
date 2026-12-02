@@ -1,0 +1,158 @@
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { emptyAccessories } from '../shared/avatars.js'
+import { emptyStats } from '../shared/stats.js'
+import { DEFAULT_CONFIG, emptyHand, isHandLive } from './holdem.js'
+
+const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data')
+const STORE_PATH = path.join(DATA_DIR, 'rooms.json')
+const RECORD_LIMIT = 50
+const SAVE_DEBOUNCE_MS = 400
+
+export function createStore() {
+  let timer = null
+  let rooms = null
+
+  function schedule() {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      write().catch((error) => console.error('[dzpk] save failed', error))
+    }, SAVE_DEBOUNCE_MS)
+  }
+
+  async function write() {
+    if (!rooms) return
+    await mkdir(DATA_DIR, { recursive: true })
+    const payload = JSON.stringify({ version: 1, savedAt: Date.now(), rooms: [...rooms.values()].map(serializeRoom) })
+    const temp = `${STORE_PATH}.${process.pid}.tmp`
+    await writeFile(temp, payload)
+    await rename(temp, STORE_PATH)
+  }
+
+  return {
+    attach(map) {
+      rooms = map
+    },
+    schedule,
+    async flush() {
+      clearTimeout(timer)
+      await write()
+    },
+    async load() {
+      try {
+        const raw = await readFile(STORE_PATH, 'utf8')
+        return JSON.parse(raw).rooms ?? []
+      } catch (error) {
+        if (error.code === 'ENOENT') return []
+        console.error('[dzpk] load failed', error)
+        return []
+      }
+    },
+  }
+}
+
+/** Snapshot a room: live pots are refunded into stacks so a restart always starts between hands. */
+export function serializeRoom(room) {
+  const live = isHandLive(room.hand)
+  return {
+    code: room.code,
+    hostId: room.hostId,
+    button: room.button,
+    config: { ...room.config },
+    handId: room.hand.id,
+    seats: [...room.seats],
+    records: room.records ?? [],
+    players: [...room.players.values()].map((player) => {
+      const committed = live ? (room.hand.players.get(player.id)?.total ?? 0) : 0
+      return {
+        id: player.id,
+        name: player.name,
+        seat: player.seat,
+        stack: player.stack + committed,
+        plaques: Math.max(0, Math.floor(Number(player.plaques) || 0)),
+        bot: Boolean(player.bot),
+        botStyle: player.botStyle ?? null,
+        stats: player.stats ? { ...player.stats } : undefined,
+        avatar: {
+          characterId: player.avatar.characterId,
+          custom: player.avatar.custom,
+          accessories: { ...player.avatar.accessories },
+        },
+      }
+    }),
+  }
+}
+
+export function restoreRoom(snapshot) {
+  const room = {
+    code: snapshot.code,
+    hostId: snapshot.hostId,
+    button: snapshot.button ?? -1,
+    config: { ...DEFAULT_CONFIG, ...(snapshot.config ?? {}) },
+    hand: emptyHand(snapshot.handId ?? 0),
+    seats: Array.isArray(snapshot.seats) ? snapshot.seats.map((id) => id ?? null) : Array(9).fill(null),
+    players: new Map(),
+    records: Array.isArray(snapshot.records) ? snapshot.records.slice(-RECORD_LIMIT) : [],
+    recordedHandId: null,
+    cleanupTimer: null,
+    turnTimer: null,
+    botThinkTimer: null,
+    nextHandTimer: null,
+    nextHandAt: null,
+    turnKey: '',
+    turnSeq: 0,
+  }
+
+  for (const saved of snapshot.players ?? []) {
+    room.players.set(saved.id, {
+      id: saved.id,
+      name: saved.name || '玩家',
+      seat: saved.seat ?? null,
+      socket: null,
+      connected: Boolean(saved.bot),
+      bot: Boolean(saved.bot),
+      botStyle: saved.botStyle ?? null,
+      stack: Math.max(0, Number(saved.stack) || 0),
+      plaques: Math.max(0, Math.floor(Number(saved.plaques) || 0)),
+      stats: saved.stats ? { ...emptyStats(), ...saved.stats } : emptyStats(),
+      avatar: {
+        characterId: saved.avatar?.characterId ?? null,
+        custom: saved.avatar?.custom ?? null,
+        accessories: { ...emptyAccessories(), ...(saved.avatar?.accessories ?? {}) },
+        cigarette: null,
+        cigaretteTimer: null,
+      },
+    })
+  }
+
+  // Drop seat references to players that didn't come back in the snapshot.
+  room.seats = room.seats.map((id) => (id && room.players.has(id) ? id : null))
+  if (!room.players.has(room.hostId)) {
+    const humans = [...room.players.values()].filter((p) => !p.bot)
+    room.hostId = (humans[0] ?? [...room.players.values()][0])?.id ?? null
+  }
+  return room
+}
+
+export function recordHand(room) {
+  const { hand } = room
+  if (!hand.result) return
+  if (!room.records) room.records = []
+  room.records.push({
+    handId: hand.id,
+    at: Date.now(),
+    board: [...hand.board],
+    byFold: hand.result.byFold,
+    pots: hand.result.pots.map((pot) => ({
+      amount: pot.amount,
+      handName: pot.handName,
+      winners: pot.winners.map((id) => ({
+        id,
+        name: room.players.get(id)?.name ?? '已离开',
+        seat: hand.players.get(id)?.seat ?? null,
+      })),
+    })),
+  })
+  if (room.records.length > RECORD_LIMIT) room.records.splice(0, room.records.length - RECORD_LIMIT)
+}

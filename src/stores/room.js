@@ -1,0 +1,220 @@
+import { defineStore } from 'pinia'
+import { computed, ref, shallowRef } from 'vue'
+import { PrefKey, getString, setString } from '../prefs.js'
+
+/** Per-tab identity — sessionStorage so two tabs count as two players. */
+const PLAYER_ID_KEY = 'dzpk.playerId'
+const RECONNECT_DELAY_MS = 1500
+const ERROR_VISIBLE_MS = 3000
+const REPLACED_CLOSE_CODE = 4000
+
+function socketUrl() {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${location.host}/ws`
+}
+
+export const useRoomStore = defineStore('room', () => {
+  const connection = ref('idle')
+  const shareUrls = ref([])
+  const room = ref(null)
+  const roomCode = ref('')
+  // Per-tab identity so two tabs on one machine count as two players.
+  const playerId = ref(sessionStorage.getItem(PLAYER_ID_KEY) ?? '')
+  const playerName = ref(getString(PrefKey.name, ''))
+  const lastError = ref('')
+  const replaced = ref(false)
+  const avatarImages = shallowRef({})
+  const clockOffset = ref(0)
+  /** Ephemeral seat flourishes `{ seat, action, reverse, playerId, _t }`. */
+  const chipPlayEvent = shallowRef(null)
+
+  let socket = null
+  let opening = null
+  let pendingJoin = null
+  let reconnectTimer = null
+  let errorTimer = null
+  let stayInRoom = false
+
+  const mySeat = computed(() => {
+    const seat = room.value?.seats.find((s) => s.playerId && s.playerId === playerId.value)
+    return seat ? seat.index : null
+  })
+  const isHost = computed(() => Boolean(room.value) && room.value.hostId === playerId.value)
+  const me = computed(() => {
+    if (!room.value) return null
+    const seat = room.value.seats.find((s) => s.playerId === playerId.value)
+    return seat ?? room.value.spectators.find((p) => p.playerId === playerId.value) ?? null
+  })
+
+  function showError(message) {
+    lastError.value = message
+    clearTimeout(errorTimer)
+    errorTimer = setTimeout(() => {
+      lastError.value = ''
+    }, ERROR_VISIBLE_MS)
+  }
+
+  function handleMessage(message) {
+    switch (message.type) {
+      case 'hello':
+        shareUrls.value = message.shareUrls ?? []
+        break
+      case 'joined':
+        roomCode.value = message.code
+        playerId.value = message.playerId
+        sessionStorage.setItem(PLAYER_ID_KEY, message.playerId)
+        pendingJoin?.resolve(message.code)
+        pendingJoin = null
+        break
+      case 'state':
+        clockOffset.value = message.state.serverNow - Date.now()
+        room.value = message.state
+        break
+      case 'avatarImage':
+        avatarImages.value = { ...avatarImages.value, [message.hash]: message.image }
+        break
+      case 'chipPlay':
+        chipPlayEvent.value = {
+          seat: message.seat,
+          playerId: message.playerId,
+          action: message.action === 'tidy' ? 'tidy' : 'shuffle',
+          reverse: Boolean(message.reverse),
+          _t: Date.now(),
+        }
+        break
+      case 'error':
+        if (pendingJoin) {
+          pendingJoin.reject(new Error(message.message))
+          pendingJoin = null
+        } else {
+          showError(message.message)
+        }
+        break
+    }
+  }
+
+  function connect() {
+    if (socket?.readyState === WebSocket.OPEN) return Promise.resolve()
+    if (opening) return opening
+
+    connection.value = 'connecting'
+    const ws = new WebSocket(socketUrl())
+    socket = ws
+    opening = new Promise((resolve, reject) => {
+      ws.addEventListener('open', () => {
+        connection.value = 'open'
+        opening = null
+        resolve()
+      })
+      ws.addEventListener('message', (event) => handleMessage(JSON.parse(event.data)))
+      ws.addEventListener('close', (event) => {
+        if (socket !== ws) return
+        socket = null
+        connection.value = 'closed'
+        if (opening) {
+          opening = null
+          reject(new Error('连不上牌桌服务'))
+        }
+        pendingJoin?.reject(new Error('连接断开了'))
+        pendingJoin = null
+
+        if (event.code === REPLACED_CLOSE_CODE) {
+          replaced.value = true
+          stayInRoom = false
+          return
+        }
+        if (stayInRoom) scheduleReconnect()
+      })
+    })
+    return opening
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = setTimeout(async () => {
+      try {
+        await connect()
+        send({ type: 'join', code: roomCode.value, name: playerName.value, playerId: playerId.value })
+      } catch {
+        // The close handler schedules the next attempt.
+      }
+    }, RECONNECT_DELAY_MS)
+  }
+
+  function send(message) {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
+    else showError('还没连上牌桌服务')
+  }
+
+  async function enter(message) {
+    playerName.value = message.name
+    setString(PrefKey.name, message.name)
+    replaced.value = false
+    await connect()
+    const code = await new Promise((resolve, reject) => {
+      pendingJoin = { resolve, reject }
+      send({ ...message, playerId: playerId.value })
+    })
+    stayInRoom = true
+    if (code) setString(PrefKey.lastRoomCode, code)
+    return code
+  }
+
+  function createRoom(name) {
+    return enter({ type: 'create', name })
+  }
+
+  function joinRoom(code, name) {
+    return enter({ type: 'join', code, name })
+  }
+
+  function leaveRoom() {
+    stayInRoom = false
+    clearTimeout(reconnectTimer)
+    if (roomCode.value && socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'leave' }))
+    }
+    room.value = null
+    roomCode.value = ''
+  }
+
+  return {
+    connection,
+    shareUrls,
+    room,
+    roomCode,
+    playerId,
+    playerName,
+    lastError,
+    replaced,
+    avatarImages,
+    clockOffset,
+    chipPlayEvent,
+    mySeat,
+    isHost,
+    me,
+    connect,
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    sit: (seat, characterId) => send({ type: 'sit', seat, characterId }),
+    chooseCharacter: (characterId) => send({ type: 'chooseCharacter', characterId }),
+    setCustomAvatar: (image, anchors) => send({ type: 'setCustomAvatar', image, anchors }),
+    setAccessory: (key, on) => send({ type: 'setAccessory', key, on }),
+    lightCigarette: () => send({ type: 'lightCigarette' }),
+    stubCigarette: () => send({ type: 'stubCigarette' }),
+    stand: () => send({ type: 'stand' }),
+    startHand: () => send({ type: 'startHand' }),
+    act: (action) => send({ type: 'act', action }),
+    rebuy: () => send({ type: 'rebuy' }),
+    /** Positive count buys plaques; negative breaks plaques into round chips. */
+    exchangePlaques: (count) => send({ type: 'exchangePlaques', count }),
+    /** Local flourish mirror for peers: shuffle | tidy. */
+    chipPlay: (action, { reverse = false } = {}) =>
+      send({ type: 'chipPlay', action, reverse: Boolean(reverse) }),
+    addBot: (seat, style) => send({ type: 'addBot', seat, style }),
+    removeBot: (playerId) => send({ type: 'removeBot', playerId }),
+    setConfig: (config) => send({ type: 'setConfig', config }),
+    setAutoDeal: (on) => send({ type: 'setAutoDeal', on }),
+  }
+})

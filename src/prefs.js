@@ -1,0 +1,69 @@
+/**
+ * Local preferences (localStorage) — survives refresh & browser restart.
+ * Use for client UX only. Keep true session/ephemeral state in memory
+ * (or sessionStorage when a value must stay per-tab, e.g. playerId).
+ */
+
+export function getJson(key, fallback = null) {
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw === null || raw === '') return fallback
+    return JSON.parse(raw)
+  } catch {
+    return fallback
+  }
+}
+
+export function setJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Quota / private mode.
+  }
+}
+
+export function getFlag(key, fallback = false) {
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw === null) return fallback
+    return raw === '1' || raw === 'true'
+  } catch {
+    return fallback
+  }
+}
+
+export function setFlag(key, value) {
+  try {
+    localStorage.setItem(key, value ? '1' : '0')
+  } catch {
+    // ignore
+  }
+}
+
+export function getString(key, fallback = '') {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw === null ? fallback : raw
+  } catch {
+    return fallback
+  }
+}
+
+export function setString(key, value) {
+  try {
+    localStorage.setItem(key, String(value ?? ''))
+  } catch {
+    // ignore
+  }
+}
+
+/** Pref keys used across the app. */
+export const PrefKey = {
+  muted: 'dzpk.muted',
+  name: 'dzpk.name',
+  lastRoomCode: 'dzpk.lastRoomCode',
+  railLayout: 'dzpk.railLayout',
+  cameraTunes: 'dzpk.cameraTunes',
+  shuffleCharges: 'dzpk.shuffleCharges',
+  panel: (id) => `dzpk.panel.${id}`,
+}

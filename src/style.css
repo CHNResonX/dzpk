@@ -1,0 +1,356 @@
+:root {
+  --bg: #0b0f0d;
+  --surface: rgba(16, 22, 19, 0.82);
+  --line: rgba(255, 255, 255, 0.12);
+  --text: #f2f4ef;
+  --text-dim: #a3ada3;
+  --gold: #e2bf72;
+  --felt: #1f7a50;
+  --danger: #c23a3a;
+
+  color: var(--text);
+  background: var(--bg);
+  font: 16px/1.5 system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: clip;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  padding: 10px 18px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.primary {
+  border-color: transparent;
+  background: var(--felt);
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background: #26905f;
+}
+
+button.ghost {
+  padding: 6px 14px;
+  font-size: 14px;
+}
+
+/* Seat labels are created by the 3D scene outside Vue's scoped styles. */
+.seat-label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 108px;
+  padding: 6px 8px 7px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  background: rgba(8, 12, 10, 0.88);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: auto;
+  user-select: none;
+  backdrop-filter: blur(6px);
+}
+
+.seat-label.is-empty {
+  color: var(--text-dim);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.seat-label.is-empty:hover {
+  border-color: var(--gold);
+  color: var(--text);
+}
+
+.seat-label.is-offline {
+  opacity: 0.5;
+}
+
+.seat-no {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.seat-body {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+
+.seat-name-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.seat-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.seat-tag:empty,
+.seat-stack:empty,
+.seat-action:empty {
+  display: none;
+}
+
+.seat-label.is-folded {
+  opacity: 0.38;
+  filter: grayscale(0.35);
+}
+
+.seat-label.is-turn {
+  border-color: #5dffb0;
+  box-shadow:
+    0 0 0 2px rgba(93, 255, 176, 0.45),
+    0 0 22px rgba(93, 255, 176, 0.35);
+}
+
+.seat-label.is-turn::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 999px;
+  background: #5dffb0;
+  transform: scaleX(var(--turn-left, 1));
+  transform-origin: left;
+  transition: transform 0.2s linear;
+}
+
+.seat-stack {
+  color: var(--gold);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.seat-stack::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.75);
+  border-radius: 50%;
+  background: #c0392b;
+  vertical-align: 0;
+}
+
+.seat-action {
+  flex: none;
+  align-self: flex-start;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e8eee8;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.seat-action.act-fold {
+  background: rgba(90, 130, 170, 0.35);
+  color: #9ec0e8;
+}
+
+.seat-action.act-call {
+  background: rgba(50, 140, 190, 0.35);
+  color: #8fd4ff;
+}
+
+.seat-action.act-raise {
+  background: rgba(200, 150, 40, 0.35);
+  color: #ffd978;
+}
+
+.seat-action.act-check {
+  background: rgba(80, 160, 110, 0.3);
+  color: #9fe0b8;
+}
+
+.seat-action.act-allin {
+  background: rgba(200, 70, 70, 0.4);
+  color: #ffb0a0;
+}
+
+/* CSS2D centers the root; padding lifts the pill so it sits clear above the chips. */
+.bet-tip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 16px;
+  pointer-events: none;
+}
+
+.chip-play {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 8px;
+  pointer-events: auto;
+}
+
+.chip-play-btn {
+  margin: 0;
+  padding: 4px 9px;
+  border: 1px solid rgba(243, 223, 166, 0.35);
+  border-radius: 999px;
+  background: rgba(8, 10, 9, 0.78);
+  color: #f3dfa6;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.chip-play-btn:hover:not(:disabled) {
+  background: rgba(30, 34, 32, 0.92);
+  border-color: rgba(243, 223, 166, 0.65);
+}
+
+.chip-play-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  color: rgba(243, 223, 166, 0.7);
+}
+
+.bet-pill,
+.pot-pill {
+  padding: 2px 9px 2px 6px;
+  border-radius: 999px;
+  background: rgba(8, 10, 9, 0.82);
+  color: #f3dfa6;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+.bet-pill::before,
+.pot-pill::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border: 2px dashed #fff;
+  border-radius: 50%;
+  background: #c0392b;
+  vertical-align: -1px;
+}
+
+.pot-pill {
+  padding: 4px 12px 4px 8px;
+  font-size: 14px;
+}
+
+.pot-pill.multi {
+  white-space: pre-line;
+  text-align: left;
+  line-height: 1.35;
+  border-radius: 12px;
+}
+
+.seat-tag {
+  color: var(--gold);
+  font-size: 11px;
+  opacity: 0.9;
+}
+
+@media (max-width: 720px) {
+  .seat-label {
+    gap: 5px;
+    min-width: 92px;
+    padding: 4px 6px 5px 4px;
+    border-radius: 10px;
+    font-size: 11px;
+  }
+
+  .seat-no {
+    width: 18px;
+    height: 18px;
+    border-radius: 6px;
+    font-size: 10px;
+  }
+
+  .seat-stack {
+    font-size: 11px;
+  }
+
+  .seat-action {
+    max-width: 56px;
+    padding: 1px 5px;
+    font-size: 10px;
+  }
+
+  .bet-pill,
+  .pot-pill {
+    font-size: 11px;
+    padding: 2px 7px 2px 5px;
+  }
+
+  .pot-pill {
+    font-size: 12px;
+  }
+}

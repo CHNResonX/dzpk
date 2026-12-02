@@ -1,0 +1,358 @@
+import { SEAT_COUNT, createDeck, shuffle } from '../shared/cards.js'
+import { DEFAULT_PLAQUE_VALUE } from '../shared/chips.js'
+import { evaluateHand } from '../shared/handEval.js'
+
+export class GameError extends Error {}
+
+export const DEFAULT_CONFIG = {
+  smallBlind: 1000,
+  bigBlind: 2000,
+  /** 50 BB — mixed tray with several 1k / 5k plus larger rounds. */
+  buyIn: 100000,
+  /** Single square-plaque face value (exchanged with the dealer). */
+  plaqueValue: DEFAULT_PLAQUE_VALUE,
+  /** Shot clock per decision (seconds). */
+  actionSeconds: 30,
+  /** Personal time bank / hourglass (seconds); starts after the shot clock. */
+  timeBankSeconds: 60,
+  autoDeal: true,
+}
+
+const NEXT_STREET = { preflop: 'flop', flop: 'turn', turn: 'river' }
+const STREET_CARDS = { flop: 3, turn: 1, river: 1 }
+
+export function emptyHand(id = 0) {
+  return {
+    id,
+    stage: 'idle',
+    deck: [],
+    holes: new Map(),
+    board: [],
+    dealOrder: [],
+    players: new Map(),
+    currentBet: 0,
+    minRaise: 0,
+    toAct: null,
+    sbSeat: null,
+    bbSeat: null,
+    result: null,
+    actionDeadline: null,
+    actionDurationMs: null,
+    /** `shot` = normal clock, `bank` = hourglass time bank. */
+    actionPhase: null,
+    bankStartedAt: null,
+  }
+}
+
+export function isHandLive(hand) {
+  return hand.stage !== 'idle' && hand.stage !== 'showdown'
+}
+
+/** Occupied seats clockwise after `start` (exclusive) whose player passes `accept`. */
+function seatsAfter(room, start, accept) {
+  const seats = []
+  for (let step = 1; step <= SEAT_COUNT; step++) {
+    const seat = (start + step + SEAT_COUNT) % SEAT_COUNT
+    const playerId = room.seats[seat]
+    if (playerId && accept(room.players.get(playerId))) seats.push(seat)
+  }
+  return seats
+}
+
+function entries(hand) {
+  return [...hand.players.entries()].map(([playerId, state]) => ({ playerId, ...state, state }))
+}
+
+function contenders(hand) {
+  return entries(hand).filter((p) => !p.folded)
+}
+
+function canAct(p) {
+  return !p.folded && !p.allIn
+}
+
+/** Next player clockwise after `fromSeat` who still has decisions to make. */
+function nextActor(hand, fromSeat) {
+  const actors = entries(hand).filter(canAct)
+  for (let step = 1; step <= SEAT_COUNT; step++) {
+    const seat = (fromSeat + step) % SEAT_COUNT
+    const actor = actors.find((p) => p.seat === seat)
+    if (actor) return seat
+  }
+  return null
+}
+
+function commit(room, hand, playerId, amount) {
+  const player = room.players.get(playerId)
+  const state = hand.players.get(playerId)
+  const paid = Math.max(0, Math.min(amount, player.stack))
+  player.stack -= paid
+  state.bet += paid
+  state.total += paid
+  if (player.stack === 0) state.allIn = true
+  return paid
+}
+
+export function startHand(room, randomIndex) {
+  if (isHandLive(room.hand)) throw new GameError('这手牌还没结束')
+  const { smallBlind, bigBlind } = room.config
+  const hasChips = (player) => player.stack > 0
+  const order = seatsAfter(room, room.button, hasChips)
+  if (order.length < 2) throw new GameError('至少需要两位有筹码的玩家入座')
+
+  const button = order[0]
+  const dealOrder = seatsAfter(room, button, hasChips)
+  const hand = emptyHand(room.hand.id + 1)
+  hand.stage = 'preflop'
+  hand.deck = shuffle(createDeck(), randomIndex)
+  hand.dealOrder = dealOrder
+  hand.button = button
+  room.button = button
+
+  for (const seat of dealOrder) {
+    hand.players.set(room.seats[seat], {
+      seat,
+      bet: 0,
+      total: 0,
+      folded: false,
+      allIn: false,
+      acted: false,
+      lastAction: null,
+      vpip: false,
+      pfr: false,
+    })
+  }
+  for (let round = 0; round < 2; round++) {
+    for (const seat of dealOrder) {
+      const playerId = room.seats[seat]
+      if (!hand.holes.has(playerId)) hand.holes.set(playerId, [])
+      hand.holes.get(playerId).push(hand.deck.pop())
+    }
+  }
+
+  const headsUp = dealOrder.length === 2
+  hand.sbSeat = headsUp ? button : dealOrder[0]
+  hand.bbSeat = headsUp ? dealOrder[0] : dealOrder[1]
+  for (const [seat, amount, label] of [
+    [hand.sbSeat, smallBlind, '小盲'],
+    [hand.bbSeat, bigBlind, '大盲'],
+  ]) {
+    const playerId = room.seats[seat]
+    const paid = commit(room, hand, playerId, amount)
+    hand.players.get(playerId).lastAction = `${label} ${paid}`
+  }
+  // Face the larger amount actually posted (short blinds must not inflate toCall).
+  const sbBet = hand.players.get(room.seats[hand.sbSeat]).bet
+  const bbBet = hand.players.get(room.seats[hand.bbSeat]).bet
+  hand.currentBet = Math.max(sbBet, bbBet)
+  hand.minRaise = bigBlind
+  room.hand = hand
+  hand.toAct = nextActor(hand, hand.bbSeat)
+  // Everyone may already be all-in from the blinds.
+  if (hand.toAct === null || roundComplete(hand)) finishRound(room)
+}
+
+export function legalActions(room, playerId) {
+  const hand = room.hand
+  const state = hand.players.get(playerId)
+  if (!isHandLive(hand) || !state || state.seat !== hand.toAct) return null
+  const stack = room.players.get(playerId).stack
+  const toCall = Math.max(0, hand.currentBet - state.bet)
+  const maxRaiseTo = state.bet + stack
+  const minRaiseTo = Math.min(hand.currentBet + hand.minRaise, maxRaiseTo)
+  return {
+    toCall: Math.min(toCall, stack),
+    canCheck: toCall === 0,
+    canRaise: maxRaiseTo > hand.currentBet,
+    isBet: hand.currentBet === 0,
+    minRaiseTo,
+    maxRaiseTo,
+    currentBet: hand.currentBet,
+  }
+}
+
+export function act(room, playerId, action) {
+  const hand = room.hand
+  const legal = legalActions(room, playerId)
+  if (!legal) throw new GameError('还没轮到你')
+  const state = hand.players.get(playerId)
+  const type = action?.type
+
+  if (type === 'fold') {
+    state.folded = true
+    state.lastAction = '弃牌'
+  } else if (type === 'check') {
+    if (!legal.canCheck) throw new GameError(`需要跟注 ${legal.toCall}`)
+    state.lastAction = '过牌'
+  } else if (type === 'call') {
+    if (legal.canCheck) throw new GameError('现在可以直接过牌')
+    commit(room, hand, playerId, legal.toCall)
+    state.lastAction = state.allIn ? '全下' : `跟注 ${legal.toCall}`
+  } else if (type === 'allin' && !legal.canRaise) {
+    // Short all-in: not enough chips to raise past the current bet — shove as a call.
+    if (legal.canCheck || legal.toCall <= 0) throw new GameError('现在不能全下')
+    commit(room, hand, playerId, legal.toCall)
+    state.lastAction = '全下'
+  } else if (type === 'raise' || type === 'allin') {
+    if (!legal.canRaise) throw new GameError('现在不能加注')
+    const raiseTo = type === 'allin' ? legal.maxRaiseTo : Math.floor(Number(action.amount))
+    if (!Number.isFinite(raiseTo) || raiseTo > legal.maxRaiseTo) throw new GameError('筹码不够')
+    if (raiseTo < legal.minRaiseTo) throw new GameError(`最少要到 ${legal.minRaiseTo}`)
+    commit(room, hand, playerId, raiseTo - state.bet)
+    const raiseSize = raiseTo - hand.currentBet
+    // A short all-in (less than a full raise) does not reopen action for players who already acted.
+    const fullRaise = raiseSize >= hand.minRaise
+    if (fullRaise) {
+      hand.minRaise = raiseSize
+      for (const other of hand.players.values()) {
+        if (other !== state && !other.folded && !other.allIn) other.acted = false
+      }
+    }
+    hand.currentBet = Math.max(hand.currentBet, raiseTo)
+    state.lastAction = state.allIn ? '全下' : `${legal.isBet ? '下注' : '加注到'} ${raiseTo}`
+  } else {
+    throw new GameError('未知操作')
+  }
+
+  state.acted = true
+  if (hand.stage === 'preflop') {
+    if (type === 'call' || type === 'raise' || type === 'allin') state.vpip = true
+    if (type === 'raise' || (type === 'allin' && state.bet > (legal.currentBet || 0))) state.pfr = true
+  }
+  advance(room)
+}
+
+/** Folds a player who left the table, whether or not it was their turn. */
+export function forceFold(room, playerId) {
+  const hand = room.hand
+  const state = hand.players.get(playerId)
+  if (!isHandLive(hand) || !state || state.folded) return
+  // All-in players stay eligible for pots; standing up only frees the seat.
+  if (state.allIn) return
+  state.folded = true
+  state.lastAction = '弃牌'
+  if (state.seat === hand.toAct || contenders(hand).length <= 1) advance(room)
+}
+
+/** What a player does when their clock runs out. */
+export function timeoutAction(room, playerId) {
+  const legal = legalActions(room, playerId)
+  if (!legal) return
+  act(room, playerId, { type: legal.canCheck ? 'check' : 'fold' })
+}
+
+function roundComplete(hand) {
+  const actors = entries(hand).filter(canAct)
+  if (actors.length === 0) return true
+  // acted is cleared only on a full raise, so players closed by a short all-in stay done
+  // even when their bet is below currentBet.
+  return actors.every((p) => p.acted)
+}
+
+function advance(room) {
+  const hand = room.hand
+  if (contenders(hand).length === 1) {
+    winByFold(room)
+    return
+  }
+  if (!roundComplete(hand)) {
+    hand.toAct = nextActor(hand, hand.toAct ?? hand.button)
+    return
+  }
+  finishRound(room)
+}
+
+function finishRound(room) {
+  const hand = room.hand
+  for (const state of hand.players.values()) {
+    state.bet = 0
+    state.acted = false
+    if (!state.folded && !state.allIn) state.lastAction = null
+  }
+  hand.currentBet = 0
+  hand.minRaise = room.config.bigBlind
+
+  const bettingOver = entries(hand).filter(canAct).length <= 1
+  while (NEXT_STREET[hand.stage]) {
+    const next = NEXT_STREET[hand.stage]
+    hand.deck.pop()
+    for (let i = 0; i < STREET_CARDS[next]; i++) hand.board.push(hand.deck.pop())
+    hand.stage = next
+    if (!bettingOver) {
+      hand.toAct = nextActor(hand, hand.button)
+      return
+    }
+  }
+  showdown(room)
+}
+
+/** Splits committed chips into a main pot and side pots by all-in level. */
+export function buildPots(hand) {
+  const all = entries(hand)
+  const live = all.filter((p) => !p.folded)
+  const levels = [...new Set(live.map((p) => p.total))].filter((v) => v > 0).sort((a, b) => a - b)
+  const pots = []
+  let previous = 0
+  for (const level of levels) {
+    const amount = all.reduce((sum, p) => sum + Math.max(0, Math.min(p.total, level) - previous), 0)
+    const eligible = live.filter((p) => p.total >= level).map((p) => p.playerId)
+    if (amount > 0) pots.push({ amount, eligible })
+    previous = level
+  }
+  const overflow = all.reduce((sum, p) => sum + Math.max(0, p.total - previous), 0)
+  if (overflow && pots.length) pots[pots.length - 1].amount += overflow
+  return pots
+}
+
+/** Clockwise from the button, so odd chips go to the first winner left of the dealer. */
+function byPosition(hand, playerIds) {
+  const distance = (id) => (hand.players.get(id).seat - hand.button + SEAT_COUNT - 1) % SEAT_COUNT
+  return [...playerIds].sort((a, b) => distance(a) - distance(b))
+}
+
+function payout(room, pot, winners) {
+  const ordered = byPosition(room.hand, winners)
+  const share = Math.floor(pot.amount / ordered.length)
+  let remainder = pot.amount - share * ordered.length
+  for (const playerId of ordered) {
+    const extra = remainder > 0 ? 1 : 0
+    remainder -= extra
+    room.players.get(playerId).stack += share + extra
+  }
+}
+
+function showdown(room) {
+  const hand = room.hand
+  hand.stage = 'showdown'
+  hand.toAct = null
+  const hands = new Map()
+  for (const p of contenders(hand)) hands.set(p.playerId, evaluateHand([...hand.holes.get(p.playerId), ...hand.board]))
+
+  const pots = buildPots(hand).map((pot) => {
+    const best = Math.max(...pot.eligible.map((id) => hands.get(id).score))
+    const winners = pot.eligible.filter((id) => hands.get(id).score === best)
+    payout(room, pot, winners)
+    return { amount: pot.amount, winners, handName: hands.get(winners[0]).name }
+  })
+  hand.result = {
+    byFold: false,
+    pots,
+    hands: Object.fromEntries([...hands].map(([id, h]) => [id, h.name])),
+  }
+}
+
+function winByFold(room) {
+  const hand = room.hand
+  const [winner] = contenders(hand)
+  const amount = entries(hand).reduce((sum, p) => sum + p.total, 0)
+  room.players.get(winner.playerId).stack += amount
+  hand.stage = 'showdown'
+  hand.toAct = null
+  hand.result = { byFold: true, pots: [{ amount, winners: [winner.playerId], handName: null }], hands: {} }
+}
+
+export function potTotal(hand) {
+  let total = 0
+  for (const state of hand.players.values()) total += state.total
+  return total
+}

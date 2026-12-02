@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+.git
+.cursor
+agent-transcripts
+art
+*.md
+.DS_Store
+scripts
