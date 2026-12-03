@@ -58,6 +58,8 @@ export async function getUserLastSeenAt(userId) {
 }
 
 export async function createSession(userId, { ip, userAgent } = {}) {
+  // Single-session / kick-previous: a new login replaces every older session.
+  await query('DELETE FROM sessions WHERE user_id = $1', [userId])
   const token = newSessionToken()
   const tokenHash = hashToken(token)
   const days = SESSION_DAYS()
@@ -68,6 +70,38 @@ export async function createSession(userId, { ip, userAgent } = {}) {
     [userId, tokenHash, String(days), ip || null, (userAgent || '').slice(0, 400) || null],
   )
   return { token, expiresAt: rows[0].expires_at, sessionId: rows[0].id }
+}
+
+/** Accounts with a fresh session heartbeat — fallback “已登录” for admin. */
+export async function listRecentSessionPresence({ withinSeconds = 120 } = {}) {
+  const windowSec = Math.min(600, Math.max(30, Number(withinSeconds) || 120))
+  const { rows } = await query(
+    `SELECT DISTINCT ON (u.id)
+       u.id AS user_id,
+       u.display_name,
+       u.username,
+       s.last_seen_at
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.expires_at > now()
+       AND s.last_seen_at > now() - ($1::text || ' seconds')::interval
+       AND u.status = 'active'
+     ORDER BY u.id, s.last_seen_at DESC`,
+    [String(windowSec)],
+  )
+  return rows.map((row) => ({
+    userId: row.user_id,
+    name: row.display_name || row.username || '用户',
+    status: 'online',
+    connected: true,
+    roomCode: null,
+    mode: null,
+    stage: null,
+    seat: null,
+    stack: null,
+    at: row.last_seen_at ? new Date(row.last_seen_at).getTime() : Date.now(),
+    source: 'session',
+  }))
 }
 
 export async function revokeSessionByToken(token) {
@@ -293,7 +327,7 @@ export async function changePassword(userId, currentPassword, nextPassword) {
     userId,
     passwordHash,
   ])
-  // Drop other sessions so old tokens stop working after a password change.
+  // createSession() will wipe remaining sessions when the caller re-issues one.
   await query(`DELETE FROM sessions WHERE user_id = $1`, [userId])
   return true
 }

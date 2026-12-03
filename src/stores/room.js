@@ -75,12 +75,16 @@ export const useRoomStore = defineStore('room', () => {
   /** Ephemeral seat flourishes `{ seat, action, reverse, playerId, _t }`. */
   const chipPlayEvent = shallowRef(null)
 
+  const PRESENCE_MS = 25000
+
   let socket = null
   let opening = null
   let pendingJoin = null
   let reconnectTimer = null
   let errorTimer = null
   let stayInRoom = false
+  let presenceTimer = null
+  let wantPresence = false
 
   const mySeat = computed(() => {
     const seat = room.value?.seats.find((s) => s.playerId && s.playerId === playerId.value)
@@ -105,6 +109,7 @@ export const useRoomStore = defineStore('room', () => {
     switch (message.type) {
       case 'hello':
         shareUrls.value = message.shareUrls ?? []
+        if (wantPresence) announcePresence()
         break
       case 'joined':
         roomCode.value = message.code
@@ -112,6 +117,24 @@ export const useRoomStore = defineStore('room', () => {
         writeRoomPlayerId(message.code, message.playerId)
         pendingJoin?.resolve(message.code)
         pendingJoin = null
+        if (wantPresence) announcePresence()
+        break
+      case 'presence':
+        if (message.ok === false) {
+          try {
+            useAuthStore().forceLogout('登录已失效，请重新登录')
+          } catch {
+            // ignore
+          }
+        }
+        break
+      case 'sessionReplaced':
+        stayInRoom = false
+        try {
+          useAuthStore().forceLogout(message.reason || '账号在其他地方登录了')
+        } catch {
+          // ignore
+        }
         break
       case 'state':
         clockOffset.value = message.state.serverNow - Date.now()
@@ -161,6 +184,7 @@ export const useRoomStore = defineStore('room', () => {
       ws.addEventListener('open', () => {
         connection.value = 'open'
         opening = null
+        if (wantPresence) announcePresence()
         resolve()
       })
       ws.addEventListener('message', (event) => handleMessage(JSON.parse(event.data)))
@@ -184,10 +208,49 @@ export const useRoomStore = defineStore('room', () => {
           if (!roomClosedReason.value) markRoomClosed('管理员已强制关闭此牌桌')
           return
         }
-        if (stayInRoom) scheduleReconnect()
+        if (stayInRoom || wantPresence) scheduleReconnect()
       })
     })
     return opening
+  }
+
+  function announcePresence() {
+    const token = authToken()
+    if (!token || socket?.readyState !== WebSocket.OPEN) return
+    socket.send(JSON.stringify({ type: 'presence', token }))
+  }
+
+  function clearPresencePulse() {
+    clearInterval(presenceTimer)
+    presenceTimer = null
+  }
+
+  async function startPresence() {
+    wantPresence = true
+    clearPresencePulse()
+    try {
+      await connect()
+      announcePresence()
+    } catch {
+      // reconnect loop handles later
+    }
+    presenceTimer = setInterval(() => {
+      if (!wantPresence) return
+      if (socket?.readyState === WebSocket.OPEN) announcePresence()
+      else connect().catch(() => {})
+    }, PRESENCE_MS)
+  }
+
+  function stopPresence() {
+    wantPresence = false
+    clearPresencePulse()
+    if (socket?.readyState === WebSocket.OPEN) {
+      try {
+        socket.send(JSON.stringify({ type: 'presenceClear' }))
+      } catch {
+        // ignore
+      }
+    }
   }
 
   function authToken() {
@@ -203,6 +266,8 @@ export const useRoomStore = defineStore('room', () => {
     reconnectTimer = setTimeout(async () => {
       try {
         await connect()
+        if (wantPresence) announcePresence()
+        if (!stayInRoom) return
         const code = roomCode.value
         const id = readRoomPlayerId(code) || playerId.value
         send({
@@ -283,6 +348,9 @@ export const useRoomStore = defineStore('room', () => {
     createBotRoom,
     joinRoom,
     leaveRoom,
+    startPresence,
+    stopPresence,
+    announcePresence,
     sit: (seat, characterId) => send({ type: 'sit', seat, characterId }),
     chooseCharacter: (characterId) => send({ type: 'chooseCharacter', characterId }),
     stand: () => send({ type: 'stand' }),

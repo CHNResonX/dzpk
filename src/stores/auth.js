@@ -25,10 +25,14 @@ export const useAuthStore = defineStore('auth', () => {
   const ready = ref(false)
   const busy = ref(false)
   const error = ref('')
+  const kickNotice = ref('')
 
   const isLoggedIn = computed(() => Boolean(user.value?.id))
   const isAdmin = computed(() => user.value?.role === 'admin')
   const canCreateHumanRoom = computed(() => isLoggedIn.value)
+
+  let sessionPingTimer = null
+  const SESSION_PING_MS = 20000
 
   function persistToken(next) {
     token.value = next || ''
@@ -42,20 +46,68 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function clearSessionPing() {
+    clearInterval(sessionPingTimer)
+    sessionPingTimer = null
+  }
+
+  function startSessionPing() {
+    clearSessionPing()
+    sessionPingTimer = setInterval(() => {
+      if (!token.value) return
+      api('/api/auth/me', { token: token.value })
+        .then((data) => {
+          if (!data.user) {
+            forceLogout('登录已失效，请重新登录')
+            return
+          }
+          user.value = data.user
+        })
+        .catch(() => {})
+    }, SESSION_PING_MS)
+  }
+
+  function syncPresence(loggedIn) {
+    // Lazy import avoids a circular init with room.js (which imports auth).
+    import('./room.js')
+      .then(({ useRoomStore }) => {
+        const room = useRoomStore()
+        if (loggedIn) room.startPresence()
+        else room.stopPresence()
+      })
+      .catch(() => {})
+    if (loggedIn) startSessionPing()
+    else clearSessionPing()
+  }
+
+  function forceLogout(reason = '') {
+    kickNotice.value = String(reason || '')
+    syncPresence(false)
+    user.value = null
+    persistToken('')
+  }
+
   async function refreshMe() {
     if (!token.value) {
       user.value = null
       ready.value = true
+      syncPresence(false)
       return null
     }
     try {
       const data = await api('/api/auth/me', { token: token.value })
       user.value = data.user
-      if (!data.user) persistToken('')
+      if (!data.user) {
+        persistToken('')
+        syncPresence(false)
+        return null
+      }
+      syncPresence(true)
       return data.user
     } catch {
       user.value = null
       persistToken('')
+      syncPresence(false)
       return null
     } finally {
       ready.value = true
@@ -65,6 +117,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(username, password) {
     busy.value = true
     error.value = ''
+    kickNotice.value = ''
     try {
       const data = await api('/api/auth/login', {
         method: 'POST',
@@ -72,6 +125,7 @@ export const useAuthStore = defineStore('auth', () => {
       })
       persistToken(data.token)
       user.value = data.user
+      syncPresence(true)
       return data.user
     } catch (e) {
       error.value = e.message
@@ -107,6 +161,8 @@ export const useAuthStore = defineStore('auth', () => {
       })
       persistToken(data.token)
       user.value = data.user
+      kickNotice.value = ''
+      syncPresence(true)
       return data.user
     } catch (e) {
       error.value = e.message
@@ -117,6 +173,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout() {
+    kickNotice.value = ''
+    syncPresence(false)
     try {
       if (token.value) await api('/api/auth/logout', { method: 'POST', token: token.value })
     } catch {
@@ -175,6 +233,7 @@ export const useAuthStore = defineStore('auth', () => {
     ready,
     busy,
     error,
+    kickNotice,
     isLoggedIn,
     isAdmin,
     canCreateHumanRoom,
@@ -183,6 +242,7 @@ export const useAuthStore = defineStore('auth', () => {
     sendEmailCode,
     register,
     logout,
+    forceLogout,
     changeDisplayName,
     changePassword,
     adminFetch,

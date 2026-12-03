@@ -49,16 +49,20 @@ const onlineByUserId = computed(() => {
 })
 
 const usersView = computed(() => {
+  const rank = { playing: 0, online: 1, away: 2 }
   const list = (users.value || []).map((u) => {
-    const presence = onlineByUserId.value.get(u.id) || null
+    const presence = onlineByUserId.value.get(u.id) || u.presence || null
+    const status = presence?.status || null
     return {
       ...u,
-      online: Boolean(presence?.connected),
+      online: status === 'playing' || status === 'online',
       presence,
     }
   })
   return list.sort((a, b) => {
-    if (a.online !== b.online) return a.online ? -1 : 1
+    const ra = rank[a.presence?.status] ?? 9
+    const rb = rank[b.presence?.status] ?? 9
+    if (ra !== rb) return ra - rb
     return String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || ''))
   })
 })
@@ -124,15 +128,31 @@ function roleLabel(role) {
   return '用户'
 }
 
+function presenceStatus(user) {
+  return user?.presence?.status || null
+}
+
+function presenceBadge(user) {
+  const status = presenceStatus(user)
+  if (status === 'playing') return '牌局中'
+  if (status === 'online') return '已登录'
+  if (status === 'away') return '离桌'
+  return '离线'
+}
+
 function presenceLabel(user) {
-  if (user?.online || user?.presence?.connected) {
-    const code = user.presence?.roomCode
-    const mode = user.presence?.mode ? modeLabel(user.presence.mode) : ''
-    const stage = user.presence?.stage ? stageLabel(user.presence.stage) : ''
-    return ['在线', code ? `桌 ${code}` : null, mode, stage].filter(Boolean).join(' · ')
+  const status = presenceStatus(user)
+  const code = user?.presence?.roomCode
+  const mode = user?.presence?.mode ? modeLabel(user.presence.mode) : ''
+  const stage = user?.presence?.stage ? stageLabel(user.presence.stage) : ''
+  if (status === 'playing') {
+    return ['牌局中', code ? `桌 ${code}` : null, mode, stage].filter(Boolean).join(' · ')
   }
-  if (user?.presence && !user.presence.connected) {
-    return user.presence.roomCode ? `离线（仍在桌 ${user.presence.roomCode}）` : '离线'
+  if (status === 'online') {
+    return code ? `已登录 · 桌 ${code}` : '已登录'
+  }
+  if (status === 'away') {
+    return code ? `离桌（桌 ${code}）` : '离桌'
   }
   return '离线'
 }
@@ -604,7 +624,7 @@ watch(
     setTopModal({
       user: {
         ...top.user,
-        online: Boolean(presence?.connected),
+        online: presence?.status === 'playing' || presence?.status === 'online',
         presence,
       },
     })
@@ -732,7 +752,7 @@ onBeforeUnmount(() => {
           <article class="stat-card">
             <h3>在线玩家</h3>
             <p class="stat">{{ onlineUserCount }}</p>
-            <p class="muted">已登录且当前在牌桌中</p>
+            <p class="muted">已登录或牌局中（实时）</p>
           </article>
           <article class="stat-card">
             <h3>邀请码</h3>
@@ -817,8 +837,17 @@ onBeforeUnmount(() => {
             <div class="data-main">
               <div class="data-title">
                 <strong>{{ u.displayName }}</strong>
-                <span class="badge" :class="u.online ? 'ok-badge' : 'soft'">
-                  {{ u.online ? '在线' : '离线' }}
+                <span
+                  class="badge"
+                  :class="
+                    presenceStatus(u) === 'playing'
+                      ? 'ok-badge'
+                      : presenceStatus(u) === 'online'
+                        ? 'ok-badge'
+                        : 'soft'
+                  "
+                >
+                  {{ presenceBadge(u) }}
                 </span>
                 <span class="badge" :class="u.status === 'active' ? 'ok-badge' : 'bad'">
                   {{ u.status === 'active' ? '正常' : '停用' }}

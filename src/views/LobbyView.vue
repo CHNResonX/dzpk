@@ -283,6 +283,7 @@ async function savePassword() {
           <button type="button" class="ghost" @click="auth.logout()">退出</button>
           <router-link v-if="auth.isAdmin" class="admin-link" :to="{ name: 'admin' }">后台</router-link>
         </p>
+        <p v-if="auth.kickNotice" class="error kick-notice">{{ auth.kickNotice }}</p>
       </section>
 
       <div class="side">
@@ -639,6 +640,10 @@ h1 {
   gap: 10px;
   margin: 18px 0 0;
   color: var(--text-dim);
+}
+
+.kick-notice {
+  margin: 10px 0 0;
 }
 
 .admin-link {

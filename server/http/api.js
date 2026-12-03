@@ -7,6 +7,7 @@ import {
   findUserById,
   getUserLastSeenAt,
   listInvites,
+  listRecentSessionPresence,
   listUsers,
   login,
   publicUser,
@@ -101,6 +102,8 @@ export async function handleApiRequest(req, res, ctx = {}) {
     if (method === 'POST' && path === '/api/auth/login') {
       const body = (await readBody(req)) || {}
       const result = await login(body.username || body.email, body.password, meta(req))
+      // Kick-previous single session: drop old sockets after sessions were wiped.
+      ctx.hub?.kickUserConnections?.(result.user.id, { reason: '账号在其他地方登录了' })
       setSessionCookie(res, result.token, result.expiresAt)
       sendJson(res, 200, {
         user: result.user,
@@ -137,6 +140,7 @@ export async function handleApiRequest(req, res, ctx = {}) {
       const auth = await requireUser(req)
       const body = (await readBody(req)) || {}
       await changePassword(auth.user.id, body.currentPassword, body.newPassword)
+      ctx.hub?.kickUserConnections?.(auth.user.id, { reason: '密码已修改，请重新登录' })
       // Re-issue a fresh session after wiping old ones.
       const session = await createSession(auth.user.id, meta(req))
       setSessionCookie(res, session.token, session.expiresAt)
@@ -156,8 +160,19 @@ export async function handleApiRequest(req, res, ctx = {}) {
 
     if (method === 'GET' && path === '/api/admin/users') {
       await requireAdmin(req)
-      const onlineUsers = ctx.hub?.listOnlineUsers?.() || []
-      const onlineById = new Map(onlineUsers.map((u) => [u.userId, u]))
+      const onlineById = new Map()
+      for (const row of ctx.hub?.listOnlineUsers?.() || []) {
+        if (row?.userId) onlineById.set(row.userId, row)
+      }
+      try {
+        for (const row of await listRecentSessionPresence({ withinSeconds: 120 })) {
+          if (!row?.userId || onlineById.has(row.userId)) continue
+          onlineById.set(row.userId, row)
+        }
+      } catch (error) {
+        console.error('[dzpk] admin users session presence', error)
+      }
+      const onlineUsers = [...onlineById.values()]
       const users = (
         await listUsers({
           limit: url.searchParams.get('limit'),
@@ -166,20 +181,25 @@ export async function handleApiRequest(req, res, ctx = {}) {
         })
       ).map((user) => {
         const presence = onlineById.get(user.id)
+        const status = presence?.status || null
         return {
           ...user,
-          online: Boolean(presence?.connected),
+          online: status === 'playing' || status === 'online',
           presence: presence || null,
         }
       })
+      const rank = { playing: 0, online: 1, away: 2 }
       users.sort((a, b) => {
-        if (a.online !== b.online) return a.online ? -1 : 1
+        const ra = rank[a.presence?.status] ?? 9
+        const rb = rank[b.presence?.status] ?? 9
+        if (ra !== rb) return ra - rb
         return String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || ''))
       })
       sendJson(res, 200, {
         users,
         onlineUsers,
-        onlineUserCount: onlineUsers.filter((u) => u.connected).length,
+        onlineUserCount: onlineUsers.filter((u) => u.status === 'playing' || u.status === 'online')
+          .length,
       })
       return true
     }
@@ -212,7 +232,7 @@ export async function handleApiRequest(req, res, ctx = {}) {
         user: {
           ...publicUser(row),
           lastSeenAt,
-          online: Boolean(presence?.connected),
+          online: presence?.status === 'playing' || presence?.status === 'online',
           presence,
         },
         hostedRooms,

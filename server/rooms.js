@@ -29,7 +29,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PEEK_ANIM, holeLookUntilMs } from '../shared/holeAnimBudget.js'
-import { authFromToken } from './auth/users.js'
+import { authFromToken, listRecentSessionPresence } from './auth/users.js'
 import { BOT_STYLES, chooseBotAction } from './bot.js'
 import { closeRoomByCode, insertHandRecord, upsertLiveRoom } from './db/roomsRepo.js'
 import { createStore, recordHand, restoreRoom } from './persist.js'
@@ -105,11 +105,48 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
   }, HEARTBEAT_MS)
 
+  /** userId → { userId, name, socket, at } — logged-in clients (lobby/table). */
+  const presenceByUser = new Map()
+
+  function clearPresenceSocket(socket) {
+    const userId = socket.presenceUserId
+    if (!userId) return
+    const row = presenceByUser.get(userId)
+    if (row?.socket === socket) {
+      presenceByUser.delete(userId)
+      scheduleAdminNotify()
+    }
+    socket.presenceUserId = null
+  }
+
+  function setPresence(socket, account) {
+    const user = account?.user
+    if (!user?.id) {
+      clearPresenceSocket(socket)
+      return null
+    }
+    const prev = presenceByUser.get(user.id)
+    if (prev?.socket && prev.socket !== socket && prev.socket.readyState === prev.socket.OPEN) {
+      // Newer tab wins; drop the older presence binding.
+      prev.socket.presenceUserId = null
+    }
+    socket.presenceUserId = user.id
+    presenceByUser.set(user.id, {
+      userId: user.id,
+      name: user.displayName || user.username || '用户',
+      socket,
+      at: Date.now(),
+    })
+    scheduleAdminNotify()
+    return presenceByUser.get(user.id)
+  }
+
   wss.on('connection', (socket) => {
     let session = null
     socket.isAlive = true
     socket.adminWatch = false
     socket.adminRoomCode = null
+    socket.presenceUserId = null
     socket.on('pong', () => {
       socket.isAlive = true
     })
@@ -141,19 +178,44 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       adminSockets.delete(socket)
       socket.adminWatch = false
       socket.adminRoomCode = null
+      clearPresenceSocket(socket)
       if (session) disconnect(session.room, session.player, socket)
     })
   })
 
-  function sendAdminSnapshot(socket) {
+  function onlineCountOf(rows) {
+    return rows.filter((u) => u.status === 'playing' || u.status === 'online').length
+  }
+
+  async function buildAdminOnlineUsers() {
+    const byUser = new Map(listOnlineUsers().map((u) => [u.userId, u]))
+    try {
+      const recent = await listRecentSessionPresence({ withinSeconds: 120 })
+      for (const row of recent) {
+        if (!row?.userId || byUser.has(row.userId)) continue
+        byUser.set(row.userId, row)
+      }
+    } catch (error) {
+      console.error('[dzpk] session presence merge', error)
+    }
+    const rank = { playing: 0, online: 1, away: 2 }
+    return [...byUser.values()].sort((a, b) => {
+      const ra = rank[a.status] ?? 9
+      const rb = rank[b.status] ?? 9
+      if (ra !== rb) return ra - rb
+      return String(a.name || '').localeCompare(String(b.name || ''), 'zh')
+    })
+  }
+
+  async function sendAdminSnapshot(socket) {
     const live = listLiveRooms()
-    const onlineUsers = listOnlineUsers()
+    const onlineUsers = await buildAdminOnlineUsers()
     send(socket, {
       type: 'adminUpdate',
       rooms: live,
       liveCount: live.length,
       onlineUsers,
-      onlineUserCount: onlineUsers.length,
+      onlineUserCount: onlineCountOf(onlineUsers),
       at: Date.now(),
     })
     if (socket.adminRoomCode) {
@@ -169,31 +231,67 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   function flushAdminNotify() {
     adminNotifyTimer = null
     if (!adminSockets.size) return
-    const live = listLiveRooms()
-    const onlineUsers = listOnlineUsers()
-    const payload = {
-      type: 'adminUpdate',
-      rooms: live,
-      liveCount: live.length,
-      onlineUsers,
-      onlineUserCount: onlineUsers.length,
-      at: Date.now(),
-    }
-    for (const socket of [...adminSockets]) {
-      if (socket.readyState !== socket.OPEN) {
-        adminSockets.delete(socket)
-        continue
-      }
-      send(socket, payload)
-      if (socket.adminRoomCode) {
-        send(socket, {
-          type: 'adminRoom',
-          code: socket.adminRoomCode,
-          room: getLiveRoomDetail(socket.adminRoomCode),
+    buildAdminOnlineUsers()
+      .then((onlineUsers) => {
+        const live = listLiveRooms()
+        const payload = {
+          type: 'adminUpdate',
+          rooms: live,
+          liveCount: live.length,
+          onlineUsers,
+          onlineUserCount: onlineCountOf(onlineUsers),
           at: Date.now(),
-        })
+        }
+        for (const socket of [...adminSockets]) {
+          if (socket.readyState !== socket.OPEN) {
+            adminSockets.delete(socket)
+            continue
+          }
+          send(socket, payload)
+          if (socket.adminRoomCode) {
+            send(socket, {
+              type: 'adminRoom',
+              code: socket.adminRoomCode,
+              room: getLiveRoomDetail(socket.adminRoomCode),
+              at: Date.now(),
+            })
+          }
+        }
+      })
+      .catch((error) => console.error('[dzpk] admin notify', error))
+  }
+
+  /** Kick previous device sockets when the same account logs in elsewhere. */
+  function kickUserConnections(userId, { reason = '账号在其他地方登录了' } = {}) {
+    if (!userId) return
+    const row = presenceByUser.get(userId)
+    if (row?.socket) {
+      try {
+        send(row.socket, { type: 'sessionReplaced', reason })
+      } catch {
+        // ignore
+      }
+      try {
+        row.socket.close(4002, 'session replaced')
+      } catch {
+        // ignore
+      }
+      clearPresenceSocket(row.socket)
+    }
+    for (const room of rooms.values()) {
+      for (const player of [...room.players.values()]) {
+        if (player.userId !== userId || player.bot) continue
+        if (player.socket) {
+          try {
+            send(player.socket, { type: 'sessionReplaced', reason })
+          } catch {
+            // ignore
+          }
+        }
+        leave(room, player)
       }
     }
+    scheduleAdminNotify()
   }
 
   function scheduleAdminNotify() {
@@ -203,6 +301,23 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   async function handleMessage(socket, session, message) {
+    if (message.type === 'presence') {
+      const account = await authFromToken(message.token || '')
+      if (!account?.user) {
+        clearPresenceSocket(socket)
+        send(socket, { type: 'presence', ok: false })
+        return session
+      }
+      setPresence(socket, account)
+      send(socket, { type: 'presence', ok: true })
+      return session
+    }
+
+    if (message.type === 'presenceClear') {
+      clearPresenceSocket(socket)
+      return session
+    }
+
     if (message.type === 'adminWatch') {
       const account = await authFromToken(message.token || '')
       if (account?.user?.role !== 'admin') {
@@ -210,6 +325,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       }
       socket.adminWatch = true
       adminSockets.add(socket)
+      // Admin page counts as logged-in presence too.
+      setPresence(socket, account)
       sendAdminSnapshot(socket)
       return session
     }
@@ -218,6 +335,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       adminSockets.delete(socket)
       socket.adminWatch = false
       socket.adminRoomCode = null
+      clearPresenceSocket(socket)
       return session
     }
 
@@ -268,6 +386,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       if (session && session.room !== room) leave(session.room, session.player)
 
       const player = attachPlayer(room, socket, message, account)
+      if (account?.user) setPresence(socket, account)
       send(socket, {
         type: 'joined',
         code: room.code,
@@ -1461,30 +1580,76 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return [...rooms.values()].map(liveRoomSummary)
   }
 
-  /** Logged-in humans currently in a live room (by account id). */
+  /**
+   * Online accounts for admin:
+   * - playing: seated in a live room (connected preferred)
+   * - online: logged-in via presence / lobby / admin page
+   */
   function listOnlineUsers() {
     const byUser = new Map()
+
+    for (const row of presenceByUser.values()) {
+      if (!row?.userId) continue
+      if (row.socket && row.socket.readyState !== row.socket.OPEN) {
+        presenceByUser.delete(row.userId)
+        continue
+      }
+      byUser.set(row.userId, {
+        userId: row.userId,
+        name: row.name,
+        status: 'online',
+        connected: true,
+        roomCode: null,
+        mode: null,
+        stage: null,
+        seat: null,
+        stack: null,
+        at: row.at || Date.now(),
+      })
+    }
+
     for (const room of rooms.values()) {
       for (const player of room.players.values()) {
         if (player.bot || !player.userId) continue
         const prev = byUser.get(player.userId)
-        // Prefer a connected presence over a stale offline seat in another room.
-        if (prev?.connected && !player.connected) continue
+        const playing = Boolean(player.connected)
+        // Prefer an active seat over lobby-only presence; keep lobby if seat is stale offline.
+        if (prev?.status === 'playing' && prev.connected && !playing) continue
+        if (prev?.status === 'online' && !playing) {
+          // Still logged in; annotate that they remain associated with a table seat.
+          byUser.set(player.userId, {
+            ...prev,
+            roomCode: room.code,
+            mode: room.mode === 'bots' ? 'bots' : 'human',
+            stage: room.hand?.stage || 'idle',
+            seat: player.seat,
+            stack: player.stack,
+            connected: false,
+            status: 'online',
+          })
+          continue
+        }
         byUser.set(player.userId, {
           userId: player.userId,
-          name: player.name,
-          connected: Boolean(player.connected),
+          name: player.name || prev?.name || '用户',
+          status: playing ? 'playing' : prev?.status === 'online' ? 'online' : 'away',
+          connected: playing,
           roomCode: room.code,
           mode: room.mode === 'bots' ? 'bots' : 'human',
           stage: room.hand?.stage || 'idle',
           seat: player.seat,
           stack: player.stack,
+          at: Date.now(),
         })
       }
     }
+
+    const rank = { playing: 0, online: 1, away: 2 }
     return [...byUser.values()].sort((a, b) => {
-      if (a.connected !== b.connected) return a.connected ? -1 : 1
-      return String(a.roomCode).localeCompare(String(b.roomCode))
+      const ra = rank[a.status] ?? 9
+      const rb = rank[b.status] ?? 9
+      if (ra !== rb) return ra - rb
+      return String(a.name || '').localeCompare(String(b.name || ''), 'zh')
     })
   }
 
@@ -1575,7 +1740,15 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     wss.close()
   }
 
-  return { handleUpgrade, close, forceCloseRoom, listLiveRooms, listOnlineUsers, getLiveRoomDetail }
+  return {
+    handleUpgrade,
+    close,
+    forceCloseRoom,
+    listLiveRooms,
+    listOnlineUsers,
+    getLiveRoomDetail,
+    kickUserConnections,
+  }
 }
 
 export function isRoomSocketRequest(request) {

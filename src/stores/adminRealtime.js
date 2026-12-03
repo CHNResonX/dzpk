@@ -42,7 +42,8 @@ export function useAdminRealtime() {
         liveCount.value = Number(message.liveCount ?? liveRooms.value.length)
         onlineUsers.value = Array.isArray(message.onlineUsers) ? message.onlineUsers : []
         onlineUserCount.value = Number(
-          message.onlineUserCount ?? onlineUsers.value.filter((u) => u.connected).length,
+          message.onlineUserCount ??
+            onlineUsers.value.filter((u) => u.status === 'playing' || u.status === 'online').length,
         )
         lastPushAt.value = new Date(message.at || Date.now())
         break
@@ -51,6 +52,14 @@ export function useAdminRealtime() {
           roomDetail.value = message.room
           lastPushAt.value = new Date(message.at || Date.now())
         }
+        break
+      case 'sessionReplaced':
+        try {
+          auth.forceLogout(message.reason || '账号在其他地方登录了')
+        } catch {
+          // ignore
+        }
+        unwatch()
         break
       case 'error':
         error.value = message.message || '后台推送出错'
