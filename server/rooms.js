@@ -1162,12 +1162,23 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       recordHand(room)
       room.recordedHandId = room.hand.id
       if (room.dbId) {
+        const participants = [...room.hand.players.keys()].map((id) => {
+          const p = room.players.get(id)
+          const state = room.hand.players.get(id)
+          return {
+            playerId: id,
+            userId: p?.userId || null,
+            name: p?.name || '已离开',
+            seat: state?.seat ?? p?.seat ?? null,
+            bot: Boolean(p?.bot),
+          }
+        })
         insertHandRecord({
           roomId: room.dbId,
           roomCode: room.code,
           handNo: room.hand.id,
           board: room.hand.board,
-          result: room.hand.result,
+          result: { ...room.hand.result, players: participants },
         }).catch((error) => console.error('[dzpk] hand record db', error))
       }
     }
@@ -1215,27 +1226,69 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return true
   }
 
+  function liveRoomSummary(room) {
+    const counts = roomCounts(room)
+    const host = room.hostId ? room.players.get(room.hostId) : null
+    return {
+      id: room.dbId || `live:${room.code}`,
+      code: room.code,
+      mode: room.mode === 'bots' ? 'bots' : 'human',
+      status: isHandLive(room.hand) ? 'live' : 'open',
+      title: room.title || '',
+      human_count: counts.humanCount,
+      seat_count: counts.seatCount,
+      player_count: counts.playerCount,
+      host_user_id: room.hostUserId || null,
+      host_display_name: host?.name || null,
+      host_username: null,
+      updated_at: new Date().toISOString(),
+      live: true,
+      stage: room.hand?.stage || 'idle',
+      hand_id: room.hand?.id || 0,
+    }
+  }
+
   /** Admin-facing live snapshot (works even when Postgres is down). */
   function listLiveRooms() {
-    return [...rooms.values()].map((room) => {
-      const counts = roomCounts(room)
-      const host = room.hostId ? room.players.get(room.hostId) : null
-      return {
-        id: room.dbId || `live:${room.code}`,
-        code: room.code,
-        mode: room.mode === 'bots' ? 'bots' : 'human',
-        status: isHandLive(room.hand) ? 'live' : 'open',
-        title: room.title || '',
-        human_count: counts.humanCount,
-        seat_count: counts.seatCount,
-        player_count: counts.playerCount,
-        host_user_id: room.hostUserId || null,
-        host_display_name: host?.name || null,
-        host_username: null,
-        updated_at: new Date().toISOString(),
-        live: true,
-      }
-    })
+    return [...rooms.values()].map(liveRoomSummary)
+  }
+
+  function getLiveRoomDetail(code) {
+    const room = rooms.get(String(code ?? ''))
+    if (!room) return null
+    const summary = liveRoomSummary(room)
+    const players = [...room.players.values()].map((p) => ({
+      playerId: p.id,
+      userId: p.userId || null,
+      name: p.name,
+      seat: p.seat,
+      stack: p.stack,
+      bot: Boolean(p.bot),
+      connected: Boolean(p.connected),
+      stats: p.stats || null,
+    }))
+    return {
+      ...summary,
+      config: room.config,
+      button: room.button,
+      board: room.hand?.board || [],
+      pot: potTotal(room.hand),
+      to_act: room.hand?.toAct ?? null,
+      players,
+      seats: room.seats.map((id, index) => {
+        if (!id) return { index, empty: true }
+        const p = room.players.get(id)
+        return {
+          index,
+          empty: false,
+          playerId: id,
+          name: p?.name || '—',
+          stack: p?.stack ?? 0,
+          bot: Boolean(p?.bot),
+          connected: Boolean(p?.connected),
+        }
+      }),
+    }
   }
 
   function handleUpgrade(request, socket, head) {
@@ -1254,7 +1307,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     wss.close()
   }
 
-  return { handleUpgrade, close, forceCloseRoom, listLiveRooms }
+  return { handleUpgrade, close, forceCloseRoom, listLiveRooms, getLiveRoomDetail }
 }
 
 export function isRoomSocketRequest(request) {

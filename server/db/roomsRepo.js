@@ -121,6 +121,43 @@ export async function insertHandRecord({ roomId, roomCode, handNo, board, result
   return rows[0]
 }
 
+export async function listHandsByRoomCode(code, { limit = 50 } = {}) {
+  const { rows } = await query(
+    `SELECT id, room_id, room_code, hand_no, board, result, created_at
+     FROM hand_records
+     WHERE room_code = $1
+     ORDER BY created_at DESC
+     LIMIT $2`,
+    [String(code || ''), Math.min(100, Math.max(1, Number(limit) || 50))],
+  )
+  return rows
+}
+
+export async function listHandsByUserId(userId, { limit = 50 } = {}) {
+  const { rows } = await query(
+    `SELECT id, room_id, room_code, hand_no, board, result, created_at
+     FROM hand_records
+     WHERE result -> 'players' @> $1::jsonb
+     ORDER BY created_at DESC
+     LIMIT $2`,
+    [JSON.stringify([{ userId }]), Math.min(100, Math.max(1, Number(limit) || 50))],
+  )
+  return rows
+}
+
+export async function listRoomsByHostUserId(userId, { limit = 50 } = {}) {
+  const { rows } = await query(
+    `SELECT r.*, u.username AS host_username, u.display_name AS host_display_name
+     FROM rooms r
+     LEFT JOIN users u ON u.id = r.host_user_id
+     WHERE r.host_user_id = $1
+     ORDER BY r.updated_at DESC
+     LIMIT $2`,
+    [userId, Math.min(100, Math.max(1, Number(limit) || 50))],
+  )
+  return rows
+}
+
 export async function roomStats() {
   const { rows } = await query(
     `SELECT

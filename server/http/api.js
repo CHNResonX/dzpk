@@ -3,16 +3,26 @@ import {
   changePassword,
   createInvite,
   createSession,
+  findUserById,
   listInvites,
   listUsers,
   login,
+  publicUser,
   registerWithInvite,
   requestRegisterEmailCode,
   revokeInvite,
   revokeSessionByToken,
   setUserStatus,
 } from '../auth/users.js'
-import { closeRoomByCode, listRooms, roomStats } from '../db/roomsRepo.js'
+import {
+  closeRoomByCode,
+  getRoomByCode,
+  listHandsByRoomCode,
+  listHandsByUserId,
+  listRooms,
+  listRoomsByHostUserId,
+  roomStats,
+} from '../db/roomsRepo.js'
 import {
   bearerToken,
   clearSessionCookie,
@@ -145,6 +155,34 @@ export async function handleApiRequest(req, res, ctx = {}) {
       return true
     }
 
+    if (method === 'GET' && path.startsWith('/api/admin/users/')) {
+      await requireAdmin(req)
+      const userId = path.slice('/api/admin/users/'.length)
+      if (!userId || userId.includes('/')) {
+        sendJson(res, 404, { error: '接口不存在' })
+        return true
+      }
+      const row = await findUserById(userId)
+      if (!row) {
+        sendJson(res, 404, { error: '用户不存在' })
+        return true
+      }
+      let hostedRooms = []
+      let hands = []
+      try {
+        hostedRooms = await listRoomsByHostUserId(userId, { limit: 40 })
+        hands = await listHandsByUserId(userId, { limit: 40 })
+      } catch (error) {
+        console.error('[dzpk] admin user detail db', error)
+      }
+      sendJson(res, 200, {
+        user: publicUser(row),
+        hostedRooms,
+        hands,
+      })
+      return true
+    }
+
     if (method === 'PATCH' && path.startsWith('/api/admin/users/')) {
       const auth = await requireAdmin(req)
       const userId = path.slice('/api/admin/users/'.length)
@@ -206,21 +244,73 @@ export async function handleApiRequest(req, res, ctx = {}) {
       } catch (error) {
         console.error('[dzpk] admin listRooms db failed', error)
       }
+      const liveCodes = new Set(live.map((r) => r.code))
       const byCode = new Map()
-      for (const row of dbRooms) byCode.set(row.code, row)
+      for (const row of dbRooms) {
+        // DB may still say open/live after process restart; only memory rooms are truly online.
+        const online = liveCodes.has(row.code)
+        byCode.set(row.code, {
+          ...row,
+          online,
+          live: online,
+          status: online ? row.status : row.status === 'closed' ? 'closed' : 'closed',
+          stale: !online && row.status !== 'closed',
+        })
+      }
       for (const row of live) {
         if (status && row.status !== status) continue
         if (mode && row.mode !== mode) continue
         if (q && !`${row.code} ${row.title || ''}`.toLowerCase().includes(q)) continue
-        byCode.set(row.code, { ...(byCode.get(row.code) || {}), ...row })
+        byCode.set(row.code, {
+          ...(byCode.get(row.code) || {}),
+          ...row,
+          online: true,
+          live: true,
+          stale: false,
+        })
       }
-      const rooms = [...byCode.values()].sort((a, b) => {
-        const aLive = a.live || a.status === 'live' || a.status === 'open' ? 1 : 0
-        const bLive = b.live || b.status === 'live' || b.status === 'open' ? 1 : 0
+      let rooms = [...byCode.values()]
+      if (status) rooms = rooms.filter((r) => r.status === status)
+      if (mode) rooms = rooms.filter((r) => r.mode === mode)
+      rooms.sort((a, b) => {
+        const aLive = a.online ? 1 : 0
+        const bLive = b.online ? 1 : 0
         if (aLive !== bLive) return bLive - aLive
         return String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
       })
       sendJson(res, 200, { rooms, liveCount: live.length })
+      return true
+    }
+
+    if (method === 'GET' && path.startsWith('/api/admin/rooms/')) {
+      await requireAdmin(req)
+      const code = path.slice('/api/admin/rooms/'.length)
+      if (!/^\d{6}$/.test(code)) {
+        sendJson(res, 400, { error: '无效牌桌编号' })
+        return true
+      }
+      const live = ctx.hub?.getLiveRoomDetail?.(code) || null
+      let dbRoom = null
+      let hands = []
+      try {
+        dbRoom = await getRoomByCode(code)
+        hands = await listHandsByRoomCode(code, { limit: 40 })
+      } catch (error) {
+        console.error('[dzpk] admin room detail db', error)
+      }
+      if (!live && !dbRoom) {
+        sendJson(res, 404, { error: '没有这个牌桌' })
+        return true
+      }
+      sendJson(res, 200, {
+        room: {
+          ...(dbRoom || {}),
+          ...(live || {}),
+          code,
+          live: Boolean(live),
+        },
+        hands,
+      })
       return true
     }
 

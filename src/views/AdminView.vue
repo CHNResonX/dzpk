@@ -1,6 +1,8 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAuthStore } from '../stores/auth'
+
+const REFRESH_MS = 5000
 
 const auth = useAuthStore()
 
@@ -25,6 +27,10 @@ const newPassword = ref('')
 const newPassword2 = ref('')
 const pwdBusy = ref(false)
 const closingCode = ref('')
+const lastRefreshAt = ref(null)
+const refreshing = ref(false)
+
+const drawer = ref(null) // { type: 'room'|'user', loading, error, data }
 
 const ready = computed(() => auth.ready)
 const needLogin = computed(() => ready.value && !auth.isAdmin)
@@ -37,7 +43,14 @@ const tabs = [
   { id: 'account', label: '改密码' },
 ]
 
-function statusLabel(status) {
+let refreshTimer = null
+
+function statusLabel(status, row = null) {
+  if (row?.online || row?.live) {
+    if (status === 'live') return '牌局中'
+    if (status === 'open') return '等待中'
+  }
+  if (row?.stale) return '已结束'
   if (status === 'live') return '牌局中'
   if (status === 'open') return '等待中'
   if (status === 'closed') return '已关闭'
@@ -48,25 +61,92 @@ function modeLabel(mode) {
   return mode === 'bots' ? '人机' : '真人'
 }
 
-async function loadAll() {
+function formatTime(value) {
+  if (!value) return '—'
+  try {
+    return new Date(value).toLocaleString()
+  } catch {
+    return String(value)
+  }
+}
+
+function boardText(board) {
+  if (!Array.isArray(board) || !board.length) return '—'
+  return board.join(' ')
+}
+
+function handSummary(hand) {
+  const result = hand?.result || {}
+  const pots = Array.isArray(result.pots) ? result.pots : []
+  const winners = pots
+    .flatMap((p) => p.winners || [])
+    .map((w) => (typeof w === 'string' ? w : w?.name || w?.seat))
+    .filter(Boolean)
+  const players = Array.isArray(result.players) ? result.players : []
+  return {
+    winners: winners.length ? [...new Set(winners)].join('、') : result.byFold ? '弃牌获胜' : '—',
+    players: players.map((p) => `${p.name || '?'}${p.bot ? '(机)' : ''}`).join('、') || '—',
+    board: boardText(hand?.board),
+  }
+}
+
+async function loadAll({ quiet = false } = {}) {
+  if (!auth.isAdmin && quiet) return
   await auth.refreshMe()
   if (!auth.isAdmin) return
-  error.value = ''
+  if (!quiet) error.value = ''
+  refreshing.value = true
   try {
-    const [s, u, i, r] = await Promise.all([
+    const requests = [
       auth.adminFetch('/api/admin/stats').catch(() => null),
-      auth.adminFetch('/api/admin/users?limit=100'),
       auth.adminFetch('/api/admin/invites?limit=100'),
-      auth.adminFetch('/api/admin/rooms?limit=100'),
-    ])
+    ]
+    if (tab.value === 'users' || tab.value === 'overview') {
+      requests.push(
+        auth.adminFetch(
+          `/api/admin/users?limit=100&q=${encodeURIComponent(userQuery.value || '')}`,
+        ),
+      )
+    } else {
+      requests.push(Promise.resolve({ users: users.value }))
+    }
+    const params = new URLSearchParams({ limit: '100' })
+    if (roomStatus.value) params.set('status', roomStatus.value)
+    if (roomMode.value) params.set('mode', roomMode.value)
+    if (tab.value === 'rooms' || tab.value === 'overview') {
+      requests.push(auth.adminFetch(`/api/admin/rooms?${params}`))
+    } else {
+      requests.push(Promise.resolve({ rooms: rooms.value, liveCount: liveCount.value }))
+    }
+
+    const [s, i, u, r] = await Promise.all(requests)
     stats.value = s
-    users.value = u.users || []
     invites.value = i.invites || []
-    rooms.value = r.rooms || []
-    liveCount.value = Number(r.liveCount || 0)
+    if (u.users) users.value = u.users
+    if (r.rooms) {
+      rooms.value = r.rooms
+      liveCount.value = Number(r.liveCount || 0)
+    }
+    lastRefreshAt.value = new Date()
   } catch (e) {
-    error.value = e.message
+    if (!quiet) error.value = e.message
+  } finally {
+    refreshing.value = false
   }
+}
+
+function startAutoRefresh() {
+  clearInterval(refreshTimer)
+  refreshTimer = setInterval(() => {
+    if (document.hidden || !auth.isAdmin) return
+    loadAll({ quiet: true })
+    if (drawer.value?.type === 'room' && drawer.value?.code) {
+      openRoomDetail(drawer.value.code, { quiet: true })
+    }
+    if (drawer.value?.type === 'user' && drawer.value?.id) {
+      openUserDetail(drawer.value.id, { quiet: true })
+    }
+  }, REFRESH_MS)
 }
 
 async function submitLogin() {
@@ -81,6 +161,7 @@ async function submitLogin() {
     }
     loginPass.value = ''
     await loadAll()
+    startAutoRefresh()
   } catch (e) {
     error.value = e.message
   } finally {
@@ -143,6 +224,9 @@ async function setStatus(userId, status) {
       body: { status },
     })
     await loadAll()
+    if (drawer.value?.type === 'user' && drawer.value.id === userId) {
+      await openUserDetail(userId, { quiet: true })
+    }
   } catch (e) {
     error.value = e.message
   }
@@ -155,8 +239,11 @@ async function closeRoom(code) {
   note.value = ''
   try {
     await auth.adminFetch(`/api/admin/rooms/${code}/close`, { method: 'POST', body: {} })
-    note.value = `已关闭牌桌 ${code}，玩家端会提示离开`
+    note.value = `已关闭牌桌 ${code}`
     await loadAll()
+    if (drawer.value?.type === 'room' && drawer.value.code === code) {
+      await openRoomDetail(code, { quiet: true })
+    }
   } catch (e) {
     error.value = e.message
   } finally {
@@ -164,31 +251,93 @@ async function closeRoom(code) {
   }
 }
 
-async function searchUsers() {
+async function openRoomDetail(code, { quiet = false } = {}) {
+  if (!quiet) {
+    drawer.value = { type: 'room', code, loading: true, error: '', room: null, hands: [] }
+  } else if (drawer.value) {
+    drawer.value = { ...drawer.value, loading: true }
+  }
   try {
-    const data = await auth.adminFetch(
-      `/api/admin/users?limit=100&q=${encodeURIComponent(userQuery.value || '')}`,
-    )
-    users.value = data.users || []
+    const data = await auth.adminFetch(`/api/admin/rooms/${code}`)
+    drawer.value = {
+      type: 'room',
+      code,
+      loading: false,
+      error: '',
+      room: data.room,
+      hands: data.hands || [],
+    }
   } catch (e) {
-    error.value = e.message
+    drawer.value = {
+      type: 'room',
+      code,
+      loading: false,
+      error: e.message,
+      room: drawer.value?.room || null,
+      hands: drawer.value?.hands || [],
+    }
   }
 }
 
-async function searchRooms() {
+async function openUserDetail(userId, { quiet = false } = {}) {
+  if (!quiet) {
+    drawer.value = { type: 'user', id: userId, loading: true, error: '', user: null, hands: [], hostedRooms: [] }
+  } else if (drawer.value) {
+    drawer.value = { ...drawer.value, loading: true }
+  }
   try {
-    const params = new URLSearchParams({ limit: '100' })
-    if (roomStatus.value) params.set('status', roomStatus.value)
-    if (roomMode.value) params.set('mode', roomMode.value)
-    const data = await auth.adminFetch(`/api/admin/rooms?${params}`)
-    rooms.value = data.rooms || []
-    liveCount.value = Number(data.liveCount || 0)
+    const data = await auth.adminFetch(`/api/admin/users/${userId}`)
+    drawer.value = {
+      type: 'user',
+      id: userId,
+      loading: false,
+      error: '',
+      user: data.user,
+      hands: data.hands || [],
+      hostedRooms: data.hostedRooms || [],
+    }
   } catch (e) {
-    error.value = e.message
+    drawer.value = {
+      type: 'user',
+      id: userId,
+      loading: false,
+      error: e.message,
+      user: drawer.value?.user || null,
+      hands: drawer.value?.hands || [],
+      hostedRooms: drawer.value?.hostedRooms || [],
+    }
   }
 }
 
-onMounted(loadAll)
+function closeDrawer() {
+  drawer.value = null
+}
+
+async function logoutAdmin() {
+  clearInterval(refreshTimer)
+  refreshTimer = null
+  await auth.logout()
+  drawer.value = null
+  await loadAll()
+}
+
+watch([roomStatus, roomMode], () => {
+  if (auth.isAdmin && tab.value === 'rooms') loadAll({ quiet: true })
+})
+
+watch(tab, () => {
+  if (auth.isAdmin) loadAll({ quiet: true })
+})
+
+onMounted(async () => {
+  await loadAll()
+  if (auth.isAdmin) startAutoRefresh()
+})
+
+onBeforeUnmount(() => {
+  clearInterval(refreshTimer)
+  refreshTimer = null
+})
 </script>
 
 <template>
@@ -198,14 +347,16 @@ onMounted(loadAll)
         <p class="eyebrow">Admin Console</p>
         <h1>后台管理</h1>
         <p v-if="auth.isAdmin" class="head-sub">
-          {{ auth.user?.displayName || auth.user?.username }} · 内存中 {{ liveCount }} 桌进行中
+          {{ auth.user?.displayName || auth.user?.username }}
+          · 在线 {{ liveCount }} 桌
+          <span v-if="lastRefreshAt">· {{ refreshing ? '刷新中' : `已同步 ${formatTime(lastRefreshAt)}` }}</span>
         </p>
       </div>
       <div class="head-actions">
-        <button v-if="auth.isAdmin" type="button" class="ghost" @click="loadAll">刷新</button>
-        <button v-if="auth.isAdmin" type="button" class="ghost" @click="auth.logout().then(loadAll)">
-          退出
+        <button v-if="auth.isAdmin" type="button" class="ghost" :disabled="refreshing" @click="loadAll()">
+          {{ refreshing ? '刷新中' : '立即刷新' }}
         </button>
+        <button v-if="auth.isAdmin" type="button" class="ghost" @click="logoutAdmin">退出</button>
         <router-link class="ghost link-btn" :to="{ name: 'lobby' }">回大厅</router-link>
       </div>
     </header>
@@ -214,10 +365,10 @@ onMounted(loadAll)
     <p v-if="error" class="error banner">{{ error }}</p>
     <p v-if="note" class="ok banner">{{ note }}</p>
 
-    <section v-if="needLogin" class="panel login-panel">
+    <section v-if="needLogin" class="panel narrow">
       <h2>管理员登录</h2>
       <p class="muted">未登录或当前账号无管理权限。</p>
-      <form class="login-form" @submit.prevent="submitLogin">
+      <form class="form-grid" @submit.prevent="submitLogin">
         <label>
           账号
           <input v-model.trim="loginUser" autocomplete="username" />
@@ -248,7 +399,7 @@ onMounted(loadAll)
           <h2>修改管理员密码</h2>
           <p class="muted">当前账号：{{ auth.user?.username }}</p>
         </div>
-        <form class="login-form" @submit.prevent="submitPasswordChange">
+        <form class="form-grid" @submit.prevent="submitPasswordChange">
           <label>
             当前密码
             <input v-model="currentPassword" type="password" autocomplete="current-password" />
@@ -279,13 +430,14 @@ onMounted(loadAll)
           </article>
           <article class="stat-card">
             <h3>牌桌</h3>
-            <p class="stat">{{ stats.rooms.live_rooms }} / {{ stats.rooms.open_rooms }}</p>
+            <p class="stat">{{ liveCount }}</p>
             <p class="muted">
-              牌局中 / 开放 · 真人 {{ stats.rooms.human_rooms }} · 人机 {{ stats.rooms.bot_rooms }}
+              当前在线 · 库内开放 {{ stats.rooms.open_rooms }} · 人机 {{ stats.rooms.bot_rooms }}
             </p>
           </article>
         </div>
-        <p v-else class="muted panel">总览数据暂不可用（数据库未连接时仍可在「牌桌」看进行中房间）。</p>
+        <p v-else class="muted panel">总览依赖数据库；牌桌页仍可看内存中的在线桌。</p>
+        <p class="hint-line">每 {{ REFRESH_MS / 1000 }} 秒自动刷新，也可点右上角立即刷新。</p>
       </section>
 
       <section v-if="tab === 'invites'" class="panel">
@@ -306,55 +458,21 @@ onMounted(loadAll)
         </form>
 
         <div v-if="!invites.length" class="empty">还没有邀请码</div>
-        <div v-else class="table-wrap desktop-only">
-          <table>
-            <thead>
-              <tr>
-                <th>邀请码</th>
-                <th>用量</th>
-                <th>备注</th>
-                <th>状态</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="inv in invites" :key="inv.id">
-                <td><code>{{ inv.code }}</code></td>
-                <td>{{ inv.used_count }} / {{ inv.max_uses || '∞' }}</td>
-                <td>{{ inv.note || '—' }}</td>
-                <td>
-                  <span class="badge" :class="inv.revoked_at ? 'bad' : 'ok-badge'">
-                    {{ inv.revoked_at ? '已作废' : '有效' }}
-                  </span>
-                </td>
-                <td>
-                  <button
-                    v-if="!inv.revoked_at"
-                    type="button"
-                    class="ghost danger-btn"
-                    @click="revoke(inv.id)"
-                  >
-                    作废
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <ul v-if="invites.length" class="card-list mobile-only">
-          <li v-for="inv in invites" :key="`m-${inv.id}`" class="list-card">
-            <div class="list-card-top">
-              <code>{{ inv.code }}</code>
-              <span class="badge" :class="inv.revoked_at ? 'bad' : 'ok-badge'">
-                {{ inv.revoked_at ? '已作废' : '有效' }}
-              </span>
+        <ul v-else class="data-list">
+          <li v-for="inv in invites" :key="inv.id" class="data-row">
+            <div class="data-main">
+              <div class="data-title">
+                <code>{{ inv.code }}</code>
+                <span class="badge" :class="inv.revoked_at ? 'bad' : 'ok-badge'">
+                  {{ inv.revoked_at ? '已作废' : '有效' }}
+                </span>
+              </div>
+              <p class="meta">用量 {{ inv.used_count }} / {{ inv.max_uses || '∞' }} · {{ inv.note || '无备注' }}</p>
             </div>
-            <p class="meta">用量 {{ inv.used_count }} / {{ inv.max_uses || '∞' }}</p>
-            <p class="meta">{{ inv.note || '无备注' }}</p>
             <button
               v-if="!inv.revoked_at"
               type="button"
-              class="ghost full danger-btn"
+              class="ghost danger-btn"
               @click="revoke(inv.id)"
             >
               作废
@@ -366,9 +484,9 @@ onMounted(loadAll)
       <section v-if="tab === 'users'" class="panel">
         <div class="section-head">
           <h2>用户</h2>
-          <p class="muted">搜索、停用或启用账号</p>
+          <p class="muted">点击一行查看历史对局</p>
         </div>
-        <form class="toolbar" @submit.prevent="searchUsers">
+        <form class="toolbar" @submit.prevent="loadAll()">
           <label class="grow">
             搜索
             <input v-model.trim="userQuery" placeholder="用户名 / 显示名" />
@@ -377,83 +495,23 @@ onMounted(loadAll)
         </form>
 
         <div v-if="!users.length" class="empty">没有匹配用户</div>
-        <div v-else class="table-wrap desktop-only">
-          <table>
-            <thead>
-              <tr>
-                <th>用户</th>
-                <th>角色</th>
-                <th>状态</th>
-                <th>最近登录</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="u in users" :key="u.id">
-                <td>
-                  <strong>{{ u.displayName }}</strong>
-                  <div class="muted">@{{ u.username }}</div>
-                </td>
-                <td>{{ u.role }}</td>
-                <td>
-                  <span class="badge" :class="u.status === 'active' ? 'ok-badge' : 'bad'">
-                    {{ u.status === 'active' ? '正常' : '停用' }}
-                  </span>
-                </td>
-                <td>{{ u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : '—' }}</td>
-                <td>
-                  <button
-                    v-if="u.status === 'active' && u.role !== 'admin'"
-                    type="button"
-                    class="ghost danger-btn"
-                    @click="setStatus(u.id, 'disabled')"
-                  >
-                    停用
-                  </button>
-                  <button
-                    v-else-if="u.status === 'disabled'"
-                    type="button"
-                    class="ghost"
-                    @click="setStatus(u.id, 'active')"
-                  >
-                    启用
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <ul v-if="users.length" class="card-list mobile-only">
-          <li v-for="u in users" :key="`m-${u.id}`" class="list-card">
-            <div class="list-card-top">
-              <div>
+        <ul v-else class="data-list">
+          <li
+            v-for="u in users"
+            :key="u.id"
+            class="data-row clickable"
+            @click="openUserDetail(u.id)"
+          >
+            <div class="data-main">
+              <div class="data-title">
                 <strong>{{ u.displayName }}</strong>
-                <div class="muted">@{{ u.username }}</div>
+                <span class="badge" :class="u.status === 'active' ? 'ok-badge' : 'bad'">
+                  {{ u.status === 'active' ? '正常' : '停用' }}
+                </span>
               </div>
-              <span class="badge" :class="u.status === 'active' ? 'ok-badge' : 'bad'">
-                {{ u.status === 'active' ? '正常' : '停用' }}
-              </span>
+              <p class="meta">@{{ u.username }} · {{ u.role }} · 最近登录 {{ formatTime(u.lastLoginAt) }}</p>
             </div>
-            <p class="meta">角色 {{ u.role }}</p>
-            <p class="meta">
-              最近登录 {{ u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : '—' }}
-            </p>
-            <button
-              v-if="u.status === 'active' && u.role !== 'admin'"
-              type="button"
-              class="ghost full danger-btn"
-              @click="setStatus(u.id, 'disabled')"
-            >
-              停用
-            </button>
-            <button
-              v-else-if="u.status === 'disabled'"
-              type="button"
-              class="ghost full"
-              @click="setStatus(u.id, 'active')"
-            >
-              启用
-            </button>
+            <span class="chevron" aria-hidden="true">详情</span>
           </li>
         </ul>
       </section>
@@ -461,105 +519,201 @@ onMounted(loadAll)
       <section v-if="tab === 'rooms'" class="panel">
         <div class="section-head">
           <h2>牌桌</h2>
-          <p class="muted">强制关闭会立刻踢出桌内玩家并弹出提示</p>
+          <p class="muted">点击一行查看座位与牌局记录；强制关闭会提示桌内玩家</p>
         </div>
-        <form class="toolbar" @submit.prevent="searchRooms">
+        <form class="toolbar" @submit.prevent="loadAll()">
           <label class="field-sm">
             状态
-            <select v-model="roomStatus">
-              <option value="">全部</option>
-              <option value="open">等待中</option>
-              <option value="live">牌局中</option>
-              <option value="closed">已关闭</option>
-            </select>
+            <div class="select-wrap">
+              <select v-model="roomStatus">
+                <option value="">全部</option>
+                <option value="open">等待中</option>
+                <option value="live">牌局中</option>
+                <option value="closed">已关闭</option>
+              </select>
+            </div>
           </label>
           <label class="field-sm">
             模式
-            <select v-model="roomMode">
-              <option value="">全部</option>
-              <option value="human">真人</option>
-              <option value="bots">人机</option>
-            </select>
+            <div class="select-wrap">
+              <select v-model="roomMode">
+                <option value="">全部</option>
+                <option value="human">真人</option>
+                <option value="bots">人机</option>
+              </select>
+            </div>
           </label>
           <button class="toolbar-btn" type="submit">筛选</button>
         </form>
 
         <div v-if="!rooms.length" class="empty">没有牌桌记录</div>
-        <div v-else class="table-wrap desktop-only">
-          <table>
-            <thead>
-              <tr>
-                <th>编号</th>
-                <th>模式</th>
-                <th>状态</th>
-                <th>人数</th>
-                <th>房主</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in rooms" :key="r.id" :class="{ 'row-live': r.live || r.status === 'live' }">
-                <td><code>{{ r.code }}</code></td>
-                <td>{{ modeLabel(r.mode) }}</td>
-                <td>
-                  <span class="badge" :class="r.status === 'closed' ? 'bad' : 'ok-badge'">
-                    {{ statusLabel(r.status) }}{{ r.live ? ' · 实时' : '' }}
-                  </span>
-                </td>
-                <td>{{ r.human_count }}人 / {{ r.seat_count }}座</td>
-                <td>{{ r.host_display_name || r.host_username || '—' }}</td>
-                <td>
-                  <button
-                    v-if="r.status !== 'closed'"
-                    type="button"
-                    class="ghost danger-btn"
-                    :disabled="closingCode === r.code"
-                    @click="closeRoom(r.code)"
-                  >
-                    {{ closingCode === r.code ? '关闭中…' : '强制关闭' }}
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <ul v-if="rooms.length" class="card-list mobile-only">
+        <ul v-else class="data-list">
           <li
             v-for="r in rooms"
-            :key="`m-${r.id}`"
-            class="list-card"
-            :class="{ 'row-live': r.live || r.status === 'live' }"
+            :key="r.id || r.code"
+            class="data-row clickable"
+            :class="{ 'row-live': r.online || r.live }"
+            @click="openRoomDetail(r.code)"
           >
-            <div class="list-card-top">
-              <code>{{ r.code }}</code>
-              <span class="badge" :class="r.status === 'closed' ? 'bad' : 'ok-badge'">
-                {{ statusLabel(r.status) }}{{ r.live ? ' · 实时' : '' }}
-              </span>
+            <div class="data-main">
+              <div class="data-title">
+                <code>{{ r.code }}</code>
+                <span class="badge" :class="(r.online || r.live) ? 'ok-badge' : 'bad'">
+                  {{ statusLabel(r.status, r) }}
+                </span>
+                <span class="badge soft">{{ modeLabel(r.mode) }}</span>
+              </div>
+              <p class="meta">
+                {{ r.human_count }}人 / {{ r.seat_count }}座
+                · 房主 {{ r.host_display_name || r.host_username || '—' }}
+                <template v-if="r.stage"> · {{ r.stage }}</template>
+              </p>
             </div>
-            <p class="meta">
-              {{ modeLabel(r.mode) }} · {{ r.human_count }}人 / {{ r.seat_count }}座
-            </p>
-            <p class="meta">房主 {{ r.host_display_name || r.host_username || '—' }}</p>
-            <button
-              v-if="r.status !== 'closed'"
-              type="button"
-              class="ghost full danger-btn"
-              :disabled="closingCode === r.code"
-              @click="closeRoom(r.code)"
-            >
-              {{ closingCode === r.code ? '关闭中…' : '强制关闭' }}
-            </button>
+            <div class="row-actions" @click.stop>
+              <button
+                v-if="r.online || r.live || r.status !== 'closed'"
+                type="button"
+                class="ghost danger-btn"
+                :disabled="closingCode === r.code || !(r.online || r.live)"
+                @click="closeRoom(r.code)"
+              >
+                {{ closingCode === r.code ? '关闭中…' : '强制关闭' }}
+              </button>
+              <span class="chevron">详情</span>
+            </div>
           </li>
         </ul>
       </section>
     </template>
+
+    <div v-if="drawer" class="drawer-root" @click.self="closeDrawer">
+      <aside class="drawer" role="dialog" aria-modal="true">
+        <header class="drawer-head">
+          <div>
+            <p class="eyebrow">{{ drawer.type === 'room' ? '牌桌详情' : '用户详情' }}</p>
+            <h2>
+              <template v-if="drawer.type === 'room'">{{ drawer.code }}</template>
+              <template v-else>{{ drawer.user?.displayName || '加载中…' }}</template>
+            </h2>
+          </div>
+          <button type="button" class="ghost" @click="closeDrawer">关闭</button>
+        </header>
+
+        <p v-if="drawer.loading" class="muted">加载中…</p>
+        <p v-if="drawer.error" class="error">{{ drawer.error }}</p>
+
+        <template v-if="drawer.type === 'room' && drawer.room">
+          <div class="detail-grid">
+            <div><span class="k">模式</span>{{ modeLabel(drawer.room.mode) }}</div>
+            <div>
+              <span class="k">状态</span>{{ statusLabel(drawer.room.status, drawer.room) }}
+            </div>
+            <div><span class="k">阶段</span>{{ drawer.room.stage || '—' }}</div>
+            <div><span class="k">底池</span>{{ drawer.room.pot ?? '—' }}</div>
+            <div><span class="k">公共牌</span>{{ boardText(drawer.room.board) }}</div>
+            <div>
+              <span class="k">房主</span>
+              {{ drawer.room.host_display_name || drawer.room.host_username || '—' }}
+            </div>
+          </div>
+
+          <button
+            v-if="drawer.room.online || drawer.room.live"
+            type="button"
+            class="ghost danger-btn full"
+            :disabled="closingCode === drawer.code"
+            @click="closeRoom(drawer.code)"
+          >
+            {{ closingCode === drawer.code ? '关闭中…' : '强制关闭此桌' }}
+          </button>
+
+          <h3 class="block-title">座位</h3>
+          <ul class="mini-list">
+            <li v-for="seat in drawer.room.seats || []" :key="seat.index">
+              <template v-if="seat.empty">{{ seat.index + 1 }} 号空位</template>
+              <template v-else>
+                {{ seat.index + 1 }} · {{ seat.name }}
+                {{ seat.bot ? '（机）' : '' }}
+                · {{ seat.stack }}
+                · {{ seat.connected ? '在线' : '离线' }}
+              </template>
+            </li>
+          </ul>
+
+          <h3 class="block-title">最近牌局</h3>
+          <div v-if="!drawer.hands?.length" class="empty small">暂无已落库牌局（需数据库，且打完一手后才有）</div>
+          <ul v-else class="mini-list">
+            <li v-for="hand in drawer.hands" :key="hand.id">
+              #{{ hand.hand_no }} · {{ formatTime(hand.created_at) }}
+              <div class="meta">板面 {{ handSummary(hand).board }}</div>
+              <div class="meta">玩家 {{ handSummary(hand).players }}</div>
+              <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
+            </li>
+          </ul>
+        </template>
+
+        <template v-if="drawer.type === 'user' && drawer.user">
+          <div class="detail-grid">
+            <div><span class="k">账号</span>@{{ drawer.user.username }}</div>
+            <div><span class="k">角色</span>{{ drawer.user.role }}</div>
+            <div><span class="k">状态</span>{{ drawer.user.status === 'active' ? '正常' : '停用' }}</div>
+            <div><span class="k">最近登录</span>{{ formatTime(drawer.user.lastLoginAt) }}</div>
+          </div>
+
+          <div class="row-actions spread">
+            <button
+              v-if="drawer.user.status === 'active' && drawer.user.role !== 'admin'"
+              type="button"
+              class="ghost danger-btn"
+              @click="setStatus(drawer.user.id, 'disabled')"
+            >
+              停用账号
+            </button>
+            <button
+              v-else-if="drawer.user.status === 'disabled'"
+              type="button"
+              class="ghost"
+              @click="setStatus(drawer.user.id, 'active')"
+            >
+              启用账号
+            </button>
+          </div>
+
+          <h3 class="block-title">主持过的牌桌</h3>
+          <div v-if="!drawer.hostedRooms?.length" class="empty small">暂无</div>
+          <ul v-else class="mini-list">
+            <li
+              v-for="r in drawer.hostedRooms"
+              :key="r.id"
+              class="linkish"
+              @click="openRoomDetail(r.code)"
+            >
+              {{ r.code }} · {{ modeLabel(r.mode) }} · {{ statusLabel(r.status, r) }}
+            </li>
+          </ul>
+
+          <h3 class="block-title">历史对局</h3>
+          <div v-if="!drawer.hands?.length" class="empty small">
+            暂无记录。新打完的牌局会按账号归档；旧数据可能没有用户关联。
+          </div>
+          <ul v-else class="mini-list">
+            <li v-for="hand in drawer.hands" :key="hand.id">
+              桌 {{ hand.room_code }} · #{{ hand.hand_no }} · {{ formatTime(hand.created_at) }}
+              <div class="meta">板面 {{ handSummary(hand).board }}</div>
+              <div class="meta">玩家 {{ handSummary(hand).players }}</div>
+              <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
+            </li>
+          </ul>
+        </template>
+      </aside>
+    </div>
   </main>
 </template>
 
 <style scoped>
 .admin {
   box-sizing: border-box;
-  max-width: 1080px;
+  max-width: 960px;
   margin: 0 auto;
   padding:
     max(20px, calc(env(safe-area-inset-top, 0px) + 14px))
@@ -596,7 +750,14 @@ h1 {
   line-height: 1.15;
 }
 
-.head-sub {
+h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.head-sub,
+.hint-line,
+.meta {
   margin: 6px 0 0;
   color: var(--text-dim);
   font-size: 13px;
@@ -624,12 +785,10 @@ h1 {
   background: rgba(0, 0, 0, 0.16);
 }
 
-.banner.error,
 .error {
   color: var(--danger);
 }
 
-.banner.ok,
 .ok {
   color: #8fd4ff;
 }
@@ -644,15 +803,14 @@ h1 {
 
 .section-head h2 {
   margin: 0 0 4px;
-  font-size: 18px;
 }
 
-.login-form {
+.form-grid {
   display: grid;
   gap: 12px;
 }
 
-.login-form label,
+.form-grid label,
 .toolbar label {
   display: grid;
   gap: 4px;
@@ -723,7 +881,6 @@ h1 {
   margin: 0;
   font-size: 22px;
   font-weight: 650;
-  letter-spacing: -0.02em;
 }
 
 .toolbar {
@@ -740,7 +897,7 @@ h1 {
 }
 
 .field-sm {
-  min-width: 120px;
+  min-width: 140px;
 }
 
 .toolbar-btn {
@@ -748,100 +905,116 @@ h1 {
 }
 
 input,
-select {
+.select-wrap select {
   width: 100%;
   box-sizing: border-box;
   min-height: 40px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--text);
   font-size: 16px;
 }
 
-.table-wrap {
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+.select-wrap {
+  position: relative;
 }
 
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
+.select-wrap::after {
+  content: '';
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-dim);
+  border-bottom: 2px solid var(--text-dim);
+  transform: translateY(-65%) rotate(45deg);
+  pointer-events: none;
 }
 
-th,
-td {
-  text-align: left;
-  padding: 11px 8px;
-  border-bottom: 1px solid var(--line);
-  vertical-align: middle;
+.select-wrap select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  padding-right: 36px;
+  cursor: pointer;
 }
 
-th {
-  color: var(--text-dim);
-  font-weight: 500;
-  font-size: 12px;
+.select-wrap select:focus,
+input:focus {
+  outline: 2px solid rgba(226, 191, 114, 0.45);
+  outline-offset: 1px;
 }
 
-.row-live {
-  background: rgba(143, 212, 255, 0.05);
-}
-
-.muted {
-  color: var(--text-dim);
-  font-size: 12px;
-}
-
-.empty {
-  padding: 28px 12px;
-  text-align: center;
-  color: var(--text-dim);
-  font-size: 14px;
-  border: 1px dashed var(--line);
-  border-radius: 12px;
-}
-
-.mobile-only {
-  display: none;
-}
-
-.card-list {
+.data-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 
-.list-card {
-  display: grid;
-  gap: 8px;
-  padding: 14px;
+.data-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(0, 0, 0, 0.16);
+  background: rgba(0, 0, 0, 0.14);
 }
 
-.list-card-top {
+.data-row.clickable {
+  cursor: pointer;
+}
+
+.data-row.clickable:hover,
+.data-row.clickable:focus-visible {
+  border-color: rgba(226, 191, 114, 0.35);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.row-live {
+  border-color: rgba(143, 212, 255, 0.28);
+  background: rgba(143, 212, 255, 0.06);
+}
+
+.data-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.data-title {
   display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  align-items: start;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }
 
-.meta {
-  margin: 0;
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.row-actions.spread {
+  margin: 8px 0 4px;
+}
+
+.chevron {
   color: var(--text-dim);
-  font-size: 13px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .badge {
   display: inline-flex;
   align-items: center;
-  flex: none;
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -860,6 +1033,10 @@ th {
   color: var(--danger);
 }
 
+.badge.soft {
+  opacity: 0.9;
+}
+
 .danger-btn {
   color: var(--danger);
 }
@@ -867,6 +1044,115 @@ th {
 .full {
   width: 100%;
   min-height: 40px;
+  margin-top: 8px;
+}
+
+.empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 14px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+}
+
+.empty.small {
+  padding: 14px 10px;
+  font-size: 13px;
+}
+
+.muted {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.drawer-root {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.drawer {
+  width: min(440px, 100%);
+  height: 100%;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+  padding:
+    max(16px, calc(env(safe-area-inset-top, 0px) + 12px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px))
+    16px;
+  background: #121814;
+  border-left: 1px solid var(--line);
+  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.35);
+}
+
+.drawer-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.detail-grid > div {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+}
+
+.k {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.block-title {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  color: var(--gold);
+}
+
+.mini-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.mini-list li {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.16);
+  font-size: 13px;
+}
+
+.mini-list .meta {
+  margin-top: 4px;
+}
+
+.linkish {
+  cursor: pointer;
+}
+
+.linkish:hover {
+  border-color: rgba(226, 191, 114, 0.4);
 }
 
 @media (max-width: 800px) {
@@ -902,20 +1188,22 @@ th {
     width: 100%;
   }
 
-  .toolbar-btn {
+  .toolbar-btn,
+  .row-actions {
     width: 100%;
   }
 
-  .desktop-only {
-    display: none;
+  .data-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 
-  .mobile-only {
-    display: grid;
+  .detail-grid {
+    grid-template-columns: 1fr;
   }
 
-  .tabs button {
-    flex: 0 0 auto;
+  .drawer {
+    width: 100%;
   }
 }
 </style>
