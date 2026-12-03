@@ -1,17 +1,16 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useAdminRealtime } from '../stores/adminRealtime'
 import { useAuthStore } from '../stores/auth'
 
-const REFRESH_MS = 5000
-
 const auth = useAuthStore()
+const realtime = reactive(useAdminRealtime())
 
 const tab = ref('overview')
 const stats = ref(null)
 const users = ref([])
 const invites = ref([])
-const rooms = ref([])
-const liveCount = ref(0)
+const historyRooms = ref([])
 const error = ref('')
 const note = ref('')
 const inviteMaxUses = ref(1)
@@ -27,13 +26,15 @@ const newPassword = ref('')
 const newPassword2 = ref('')
 const pwdBusy = ref(false)
 const closingCode = ref('')
-const lastRefreshAt = ref(null)
 const refreshing = ref(false)
 
-const drawer = ref(null) // { type: 'room'|'user', loading, error, data }
+const drawer = ref(null) // { type: 'room'|'user', ... }
 
 const ready = computed(() => auth.ready)
 const needLogin = computed(() => ready.value && !auth.isAdmin)
+const liveCount = computed(() => realtime.liveCount)
+const lastRefreshAt = computed(() => realtime.lastPushAt || metaSyncedAt.value)
+const metaSyncedAt = ref(null)
 
 const tabs = [
   { id: 'overview', label: '总览' },
@@ -43,7 +44,37 @@ const tabs = [
   { id: 'account', label: '改密码' },
 ]
 
-let refreshTimer = null
+const rooms = computed(() => {
+  const liveMap = new Map(realtime.liveRooms.map((r) => [r.code, r]))
+  const merged = []
+  for (const r of realtime.liveRooms) {
+    merged.push({ ...r, online: true, live: true, stale: false })
+  }
+  for (const r of historyRooms.value) {
+    if (liveMap.has(r.code)) continue
+    merged.push({
+      ...r,
+      online: false,
+      live: false,
+      status: r.status === 'closed' ? 'closed' : 'closed',
+      stale: r.status !== 'closed',
+    })
+  }
+  return merged
+    .filter((r) => {
+      if (roomStatus.value === 'open') return r.online && r.status === 'open'
+      if (roomStatus.value === 'live') return r.online && r.status === 'live'
+      if (roomStatus.value === 'closed') return !r.online
+      if (roomMode.value && r.mode !== roomMode.value) return false
+      return true
+    })
+    .sort((a, b) => {
+      const aLive = a.online ? 1 : 0
+      const bLive = b.online ? 1 : 0
+      if (aLive !== bLive) return bLive - aLive
+      return String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
+    })
+})
 
 function statusLabel(status, row = null) {
   if (row?.online || row?.live) {
@@ -90,44 +121,36 @@ function handSummary(hand) {
   }
 }
 
-async function loadAll({ quiet = false } = {}) {
+function startRealtime() {
+  if (!auth.isAdmin) return
+  realtime.watch()
+}
+
+async function loadMeta({ quiet = false } = {}) {
   if (!auth.isAdmin && quiet) return
   await auth.refreshMe()
-  if (!auth.isAdmin) return
+  if (!auth.isAdmin) {
+    realtime.unwatch()
+    return
+  }
   if (!quiet) error.value = ''
   refreshing.value = true
   try {
     const requests = [
       auth.adminFetch('/api/admin/stats').catch(() => null),
       auth.adminFetch('/api/admin/invites?limit=100'),
+      auth.adminFetch(
+        `/api/admin/users?limit=100&q=${encodeURIComponent(userQuery.value || '')}`,
+      ),
+      auth.adminFetch('/api/admin/rooms?status=closed&limit=100').catch(() => ({ rooms: [] })),
     ]
-    if (tab.value === 'users' || tab.value === 'overview') {
-      requests.push(
-        auth.adminFetch(
-          `/api/admin/users?limit=100&q=${encodeURIComponent(userQuery.value || '')}`,
-        ),
-      )
-    } else {
-      requests.push(Promise.resolve({ users: users.value }))
-    }
-    const params = new URLSearchParams({ limit: '100' })
-    if (roomStatus.value) params.set('status', roomStatus.value)
-    if (roomMode.value) params.set('mode', roomMode.value)
-    if (tab.value === 'rooms' || tab.value === 'overview') {
-      requests.push(auth.adminFetch(`/api/admin/rooms?${params}`))
-    } else {
-      requests.push(Promise.resolve({ rooms: rooms.value, liveCount: liveCount.value }))
-    }
-
     const [s, i, u, r] = await Promise.all(requests)
     stats.value = s
     invites.value = i.invites || []
-    if (u.users) users.value = u.users
-    if (r.rooms) {
-      rooms.value = r.rooms
-      liveCount.value = Number(r.liveCount || 0)
-    }
-    lastRefreshAt.value = new Date()
+    users.value = u.users || []
+    historyRooms.value = (r.rooms || []).filter((row) => !row.online && !row.live)
+    metaSyncedAt.value = new Date()
+    startRealtime()
   } catch (e) {
     if (!quiet) error.value = e.message
   } finally {
@@ -135,18 +158,8 @@ async function loadAll({ quiet = false } = {}) {
   }
 }
 
-function startAutoRefresh() {
-  clearInterval(refreshTimer)
-  refreshTimer = setInterval(() => {
-    if (document.hidden || !auth.isAdmin) return
-    loadAll({ quiet: true })
-    if (drawer.value?.type === 'room' && drawer.value?.code) {
-      openRoomDetail(drawer.value.code, { quiet: true })
-    }
-    if (drawer.value?.type === 'user' && drawer.value?.id) {
-      openUserDetail(drawer.value.id, { quiet: true })
-    }
-  }, REFRESH_MS)
+async function loadAll({ quiet = false } = {}) {
+  await loadMeta({ quiet })
 }
 
 async function submitLogin() {
@@ -160,8 +173,7 @@ async function submitLogin() {
       return
     }
     loginPass.value = ''
-    await loadAll()
-    startAutoRefresh()
+    await loadMeta()
   } catch (e) {
     error.value = e.message
   } finally {
@@ -251,12 +263,9 @@ async function closeRoom(code) {
   }
 }
 
-async function openRoomDetail(code, { quiet = false } = {}) {
-  if (!quiet) {
-    drawer.value = { type: 'room', code, loading: true, error: '', room: null, hands: [] }
-  } else if (drawer.value) {
-    drawer.value = { ...drawer.value, loading: true }
-  }
+async function openRoomDetail(code) {
+  drawer.value = { type: 'room', code, loading: true, error: '', room: null, hands: [] }
+  realtime.watchRoom(code)
   try {
     const data = await auth.adminFetch(`/api/admin/rooms/${code}`)
     drawer.value = {
@@ -264,7 +273,7 @@ async function openRoomDetail(code, { quiet = false } = {}) {
       code,
       loading: false,
       error: '',
-      room: data.room,
+      room: realtime.roomDetail || data.room,
       hands: data.hands || [],
     }
   } catch (e) {
@@ -273,18 +282,15 @@ async function openRoomDetail(code, { quiet = false } = {}) {
       code,
       loading: false,
       error: e.message,
-      room: drawer.value?.room || null,
-      hands: drawer.value?.hands || [],
+      room: realtime.roomDetail || null,
+      hands: [],
     }
   }
 }
 
-async function openUserDetail(userId, { quiet = false } = {}) {
-  if (!quiet) {
-    drawer.value = { type: 'user', id: userId, loading: true, error: '', user: null, hands: [], hostedRooms: [] }
-  } else if (drawer.value) {
-    drawer.value = { ...drawer.value, loading: true }
-  }
+async function openUserDetail(userId) {
+  realtime.clearRoomWatch()
+  drawer.value = { type: 'user', id: userId, loading: true, error: '', user: null, hands: [], hostedRooms: [] }
   try {
     const data = await auth.adminFetch(`/api/admin/users/${userId}`)
     drawer.value = {
@@ -302,41 +308,58 @@ async function openUserDetail(userId, { quiet = false } = {}) {
       id: userId,
       loading: false,
       error: e.message,
-      user: drawer.value?.user || null,
-      hands: drawer.value?.hands || [],
-      hostedRooms: drawer.value?.hostedRooms || [],
+      user: null,
+      hands: [],
+      hostedRooms: [],
     }
   }
 }
 
 function closeDrawer() {
+  realtime.clearRoomWatch()
   drawer.value = null
 }
 
 async function logoutAdmin() {
-  clearInterval(refreshTimer)
-  refreshTimer = null
+  realtime.unwatch()
   await auth.logout()
   drawer.value = null
-  await loadAll()
+  historyRooms.value = []
+  users.value = []
+  invites.value = []
+  stats.value = null
 }
 
-watch([roomStatus, roomMode], () => {
-  if (auth.isAdmin && tab.value === 'rooms') loadAll({ quiet: true })
-})
+watch(
+  () => realtime.roomDetail,
+  (room) => {
+    if (!drawer.value || drawer.value.type !== 'room') return
+    if (realtime.watchingCode && realtime.watchingCode !== drawer.value.code) return
+    drawer.value = {
+      ...drawer.value,
+      loading: false,
+      room: room
+        ? { ...(drawer.value.room || {}), ...room, online: true, live: true }
+        : drawer.value.room
+          ? { ...drawer.value.room, online: false, live: false, status: 'closed' }
+          : null,
+    }
+  },
+)
 
 watch(tab, () => {
-  if (auth.isAdmin) loadAll({ quiet: true })
+  if (!auth.isAdmin) return
+  if (tab.value === 'users' || tab.value === 'invites' || tab.value === 'overview') {
+    loadMeta({ quiet: true })
+  }
 })
 
 onMounted(async () => {
-  await loadAll()
-  if (auth.isAdmin) startAutoRefresh()
+  await loadMeta()
 })
 
 onBeforeUnmount(() => {
-  clearInterval(refreshTimer)
-  refreshTimer = null
+  realtime.unwatch()
 })
 </script>
 
@@ -349,12 +372,16 @@ onBeforeUnmount(() => {
         <p v-if="auth.isAdmin" class="head-sub">
           {{ auth.user?.displayName || auth.user?.username }}
           · 在线 {{ liveCount }} 桌
-          <span v-if="lastRefreshAt">· {{ refreshing ? '刷新中' : `已同步 ${formatTime(lastRefreshAt)}` }}</span>
+          ·
+          <span :class="realtime.connected ? 'live-dot' : 'off-dot'">
+            {{ realtime.connected ? '实时连接' : '重连中…' }}
+          </span>
+          <span v-if="lastRefreshAt"> · 推送 {{ formatTime(lastRefreshAt) }}</span>
         </p>
       </div>
       <div class="head-actions">
-        <button v-if="auth.isAdmin" type="button" class="ghost" :disabled="refreshing" @click="loadAll()">
-          {{ refreshing ? '刷新中' : '立即刷新' }}
+        <button v-if="auth.isAdmin" type="button" class="ghost" :disabled="refreshing" @click="loadMeta()">
+          {{ refreshing ? '同步中' : '同步账号数据' }}
         </button>
         <button v-if="auth.isAdmin" type="button" class="ghost" @click="logoutAdmin">退出</button>
         <router-link class="ghost link-btn" :to="{ name: 'lobby' }">回大厅</router-link>
@@ -437,7 +464,7 @@ onBeforeUnmount(() => {
           </article>
         </div>
         <p v-else class="muted panel">总览依赖数据库；牌桌页仍可看内存中的在线桌。</p>
-        <p class="hint-line">每 {{ REFRESH_MS / 1000 }} 秒自动刷新，也可点右上角立即刷新。</p>
+        <p class="hint-line">牌桌状态走 WebSocket 实时推送；用户/邀请码点「同步账号数据」或切换页签时拉取。</p>
       </section>
 
       <section v-if="tab === 'invites'" class="panel">
@@ -1064,6 +1091,14 @@ input:focus {
 .muted {
   color: var(--text-dim);
   font-size: 12px;
+}
+
+.live-dot {
+  color: #8fd4ff;
+}
+
+.off-dot {
+  color: var(--danger);
 }
 
 .drawer-root {

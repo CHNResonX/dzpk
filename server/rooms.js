@@ -78,6 +78,8 @@ function send(socket, message) {
 
 export function createRoomHub({ getShareUrls = () => [] } = {}) {
   const rooms = new Map()
+  const adminSockets = new Set()
+  let adminNotifyTimer = null
   const store = createStore()
   store.attach(rooms)
   store.load().then((saved) => {
@@ -88,6 +90,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       syncRoomDb(room)
     }
     if (saved.length) console.log(`[dzpk] restored ${rooms.size} room(s)`)
+    scheduleAdminNotify()
   })
   const wss = new WebSocketServer({ noServer: true })
 
@@ -105,6 +108,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   wss.on('connection', (socket) => {
     let session = null
     socket.isAlive = true
+    socket.adminWatch = false
+    socket.adminRoomCode = null
     socket.on('pong', () => {
       socket.isAlive = true
     })
@@ -133,11 +138,96 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     })
 
     socket.on('close', () => {
+      adminSockets.delete(socket)
+      socket.adminWatch = false
+      socket.adminRoomCode = null
       if (session) disconnect(session.room, session.player, socket)
     })
   })
 
+  function sendAdminSnapshot(socket) {
+    const live = listLiveRooms()
+    send(socket, {
+      type: 'adminUpdate',
+      rooms: live,
+      liveCount: live.length,
+      at: Date.now(),
+    })
+    if (socket.adminRoomCode) {
+      send(socket, {
+        type: 'adminRoom',
+        code: socket.adminRoomCode,
+        room: getLiveRoomDetail(socket.adminRoomCode),
+        at: Date.now(),
+      })
+    }
+  }
+
+  function flushAdminNotify() {
+    adminNotifyTimer = null
+    if (!adminSockets.size) return
+    const live = listLiveRooms()
+    const payload = {
+      type: 'adminUpdate',
+      rooms: live,
+      liveCount: live.length,
+      at: Date.now(),
+    }
+    for (const socket of [...adminSockets]) {
+      if (socket.readyState !== socket.OPEN) {
+        adminSockets.delete(socket)
+        continue
+      }
+      send(socket, payload)
+      if (socket.adminRoomCode) {
+        send(socket, {
+          type: 'adminRoom',
+          code: socket.adminRoomCode,
+          room: getLiveRoomDetail(socket.adminRoomCode),
+          at: Date.now(),
+        })
+      }
+    }
+  }
+
+  function scheduleAdminNotify() {
+    if (!adminSockets.size) return
+    if (adminNotifyTimer) return
+    adminNotifyTimer = setTimeout(flushAdminNotify, 120)
+  }
+
   async function handleMessage(socket, session, message) {
+    if (message.type === 'adminWatch') {
+      const account = await authFromToken(message.token || '')
+      if (account?.user?.role !== 'admin') {
+        throw new RoomError('需要管理员权限')
+      }
+      socket.adminWatch = true
+      adminSockets.add(socket)
+      sendAdminSnapshot(socket)
+      return session
+    }
+
+    if (message.type === 'adminUnwatch') {
+      adminSockets.delete(socket)
+      socket.adminWatch = false
+      socket.adminRoomCode = null
+      return session
+    }
+
+    if (message.type === 'adminWatchRoom') {
+      if (!socket.adminWatch) throw new RoomError('请先订阅后台推送')
+      const code = String(message.code || '')
+      socket.adminRoomCode = /^\d{6}$/.test(code) ? code : null
+      send(socket, {
+        type: 'adminRoom',
+        code: socket.adminRoomCode,
+        room: socket.adminRoomCode ? getLiveRoomDetail(socket.adminRoomCode) : null,
+        at: Date.now(),
+      })
+      return session
+    }
+
     if (message.type === 'create' || message.type === 'join') {
       const account = await authFromToken(message.token || '')
       const mode = message.mode === 'bots' ? 'bots' : 'human'
@@ -848,6 +938,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       syncRoomDb(room, 'closed')
       closeRoomByCode(room.code).catch((error) => console.error('[dzpk] ttl close db', error))
       store.schedule()
+      scheduleAdminNotify()
     }, EMPTY_ROOM_TTL_MS)
   }
 
@@ -889,6 +980,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       syncRoomDb(room, 'closed')
       closeRoomByCode(room.code).catch((error) => console.error('[dzpk] close room db', error))
       store.schedule()
+      scheduleAdminNotify()
       return
     }
     if (room.hostId === player.id) {
@@ -1187,6 +1279,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
     syncRoomDb(room)
     store.schedule()
+    scheduleAdminNotify()
   }
 
   function forceCloseRoom(code, reason = '管理员已强制关闭此牌桌') {
@@ -1223,6 +1316,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     syncRoomDb(room, 'closed')
     closeRoomByCode(room.code).catch((error) => console.error('[dzpk] force close db', error))
     store.schedule()
+    scheduleAdminNotify()
     return true
   }
 
@@ -1297,6 +1391,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   function close() {
     clearInterval(heartbeat)
+    clearTimeout(adminNotifyTimer)
+    adminNotifyTimer = null
+    adminSockets.clear()
     for (const room of rooms.values()) {
       clearTimeout(room.cleanupTimer)
       clearTurnTimers(room)
