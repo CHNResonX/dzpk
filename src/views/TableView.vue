@@ -11,6 +11,7 @@ import AvatarPanel from '../components/AvatarPanel.vue'
 import CharacterPicker from '../components/CharacterPicker.vue'
 import CoachPanel from '../components/CoachPanel.vue'
 import SettingsPanel from '../components/SettingsPanel.vue'
+import { PrefKey, getFlag, setFlag } from '../prefs.js'
 import { useRoomStore } from '../stores/room'
 import { PokerScene } from '../three/PokerScene'
 import { getSavedSkyMode } from '../three/sky.js'
@@ -26,6 +27,8 @@ const copied = ref(false)
 const picking = ref(null)
 const muted = ref(isMuted())
 const skyMode = ref(getSavedSkyMode())
+const learnMode = ref(getFlag(PrefKey.learnMode, false))
+const termHints = ref(getFlag(PrefKey.termHints, false))
 const rosterOpen = ref(false)
 const settingsOpen = ref(false)
 const exchangeOpen = ref(false)
@@ -165,6 +168,16 @@ function setSkyMode(mode) {
   skyMode.value = scene?.setSkyMode?.(mode) ?? mode
 }
 
+function setLearnMode(on) {
+  learnMode.value = Boolean(on)
+  setFlag(PrefKey.learnMode, learnMode.value)
+}
+
+function setTermHints(on) {
+  termHints.value = Boolean(on)
+  setFlag(PrefKey.termHints, termHints.value)
+}
+
 function act(action) {
   unlockAudio()
   // Must speak synchronously in this click/space handler or the browser mutes it.
@@ -183,6 +196,15 @@ function unlockOnGesture() {
 const code = computed(() => String(route.params.code))
 const room = computed(() => store.room)
 const stage = computed(() => room.value?.stage ?? 'idle')
+const STAGE_LABELS = {
+  idle: '等待开局',
+  preflop: '翻牌前',
+  flop: '翻牌',
+  turn: '转牌',
+  river: '河牌',
+  showdown: '摊牌',
+}
+const stageLabel = computed(() => STAGE_LABELS[stage.value] || '')
 const seated = computed(() => room.value?.seats.filter((s) => s.playerId) ?? [])
 /** Five community slots. Undealt seats stay null so the HUD can draw a dashed placeholder. */
 const boardSlots = computed(() => {
@@ -204,6 +226,13 @@ const inviteUrl = computed(() => {
 })
 const handLive = computed(() => stage.value !== 'idle' && stage.value !== 'showdown')
 const game = computed(() => room.value?.game ?? null)
+const streetPauseHint = computed(() => {
+  const pause = game.value?.streetPause
+  if (pause === 'bets') return '看清下注…'
+  if (pause === 'deal') return '即将发牌…'
+  if (pause === 'showdown') return '即将摊牌…'
+  return ''
+})
 const mySeatState = computed(() => (store.mySeat === null ? null : room.value?.seats[store.mySeat]))
 const plaqueValue = computed(() => game.value?.plaqueValue ?? DEFAULT_PLAQUE_VALUE)
 const myLoose = computed(() =>
@@ -242,14 +271,83 @@ const coach = computed(() => {
 })
 const botStyles = computed(() => game.value?.botStyles ?? [])
 const result = computed(() => (stage.value === 'showdown' ? game.value?.result : null))
-const resultLines = computed(() =>
-  (result.value?.pots ?? []).map((pot, i, pots) => {
-    const names = pot.winners.map((w) => w.name).join('、')
-    const label = pots.length > 1 ? (i === 0 ? '主池' : `边池 ${i}`) : '底池'
-    const how = pot.handName ? `，${pot.handName}` : ''
-    return `${names} 赢得${label} ${formatChipValue(pot.amount)}${how}`
-  }),
+const resultPots = computed(() => {
+  const pots = result.value?.pots ?? []
+  return pots.map((pot, i) => ({
+    key: `${i}-${pot.amount}`,
+    names: pot.winners.map((w) => w.name).join('、'),
+    amount: formatChipValue(pot.amount),
+    handName: pot.handName || (result.value?.byFold ? '对手弃牌' : ''),
+    cards: pot.cards ?? [],
+  }))
+})
+
+function formatResultCard(code) {
+  if (!code || code.length < 2) return ''
+  const rank = code[0] === 'T' ? '10' : code[0]
+  return `${rank}${SUIT_SYMBOLS[code[1]] ?? ''}`
+}
+
+function resultCardClass(code) {
+  return RED_SUITS.has(code?.[1]) ? 'red' : 'black'
+}
+
+const nextHandAt = computed(() => game.value?.nextHandAt ?? null)
+const nextHandNeed = computed(() => game.value?.nextHandNeed ?? [])
+const nextHandReadyIds = computed(() => game.value?.nextHandReady ?? [])
+const showNextHandWait = computed(
+  () => stage.value === 'showdown' && !!nextHandAt.value && !!game.value?.autoDeal,
 )
+const iAmReadyNext = computed(() =>
+  Boolean(store.playerId && nextHandReadyIds.value.includes(store.playerId)),
+)
+const canReadyNext = computed(
+  () =>
+    showNextHandWait.value &&
+    store.mySeat !== null &&
+    nextHandNeed.value.includes(store.playerId) &&
+    !iAmReadyNext.value,
+)
+const nextHandReadyCount = computed(
+  () => nextHandNeed.value.filter((id) => nextHandReadyIds.value.includes(id)).length,
+)
+const nextHandNeedCount = computed(() => nextHandNeed.value.length)
+const nextHandSecondsLeft = ref(0)
+
+let nextHandTickTimer = null
+function syncNextHandCountdown() {
+  if (!showNextHandWait.value || !nextHandAt.value) {
+    nextHandSecondsLeft.value = 0
+    return
+  }
+  const ms = nextHandAt.value - (Date.now() + (store.clockOffset || 0))
+  nextHandSecondsLeft.value = Math.max(0, Math.ceil(ms / 1000))
+}
+watch(
+  [showNextHandWait, nextHandAt],
+  ([show]) => {
+    clearInterval(nextHandTickTimer)
+    nextHandTickTimer = null
+    syncNextHandCountdown()
+    if (!show) return
+    nextHandTickTimer = setInterval(syncNextHandCountdown, 200)
+  },
+  { immediate: true },
+)
+
+function readyNextHand() {
+  if (!canReadyNext.value) return
+  store.readyNextHand()
+}
+
+function onShowdownReadyKey(event) {
+  if (event.code !== 'Space' && event.key !== ' ') return
+  if (event.repeat) return
+  if (isTypingTarget(event.target)) return
+  if (!canReadyNext.value) return
+  event.preventDefault()
+  readyNextHand()
+}
 const myAvatar = computed(() => (store.me?.avatar?.characterId ? store.me.avatar : null))
 const showDeal = computed(
   () =>
@@ -263,6 +361,24 @@ const showDeal = computed(
 const showSeatSide = computed(
   () => store.mySeat !== null || watchSeat.value !== null || showDeal.value || canRebuy.value,
 )
+
+/** Local seat role this hand: 庄家 / 小盲 / 大盲 (heads-up SB is also button). */
+const myTableRole = computed(() => {
+  if (store.mySeat === null || !game.value) return ''
+  const seat = store.mySeat
+  const parts = []
+  if (room.value?.button === seat) parts.push('庄家')
+  if (stage.value !== 'idle') {
+    if (game.value.sbSeat === seat) parts.push('小盲')
+    if (game.value.bbSeat === seat) parts.push('大盲')
+  }
+  return [...new Set(parts)].join(' · ')
+})
+
+const blindsLabel = computed(() => {
+  if (!game.value) return ''
+  return `${formatChipValue(game.value.smallBlind)}/${formatChipValue(game.value.bigBlind)}`
+})
 
 function pushToScene() {
   if (!scene || !room.value) return
@@ -432,6 +548,7 @@ onMounted(async () => {
   pushToScene()
   window.addEventListener('keydown', onExchangeKeyDown)
   window.addEventListener('keyup', onExchangeKeyUp)
+  window.addEventListener('keydown', onShowdownReadyKey)
 
   if (store.roomCode === code.value) return
   if (!store.playerName) {
@@ -463,6 +580,9 @@ onBeforeUnmount(() => {
   clearTimeout(bKeyTimer)
   window.removeEventListener('keydown', onExchangeKeyDown)
   window.removeEventListener('keyup', onExchangeKeyUp)
+  window.removeEventListener('keydown', onShowdownReadyKey)
+  clearInterval(nextHandTickTimer)
+  nextHandTickTimer = null
   scene?.dispose()
   scene = null
 })
@@ -572,6 +692,7 @@ function dealManual() {
         </button>
       </div>
       <div class="board-strip" aria-label="公共牌">
+        <span v-if="stageLabel" class="stage-chip">{{ stageLabel }}</span>
         <span
           v-for="(slot, i) in boardSlots"
           :key="i"
@@ -584,6 +705,7 @@ function dealManual() {
           </template>
         </span>
       </div>
+      <p v-if="streetPauseHint" class="street-pause" aria-live="polite">{{ streetPauseHint }}</p>
     </header>
 
     <button
@@ -655,7 +777,7 @@ function dealManual() {
       </template>
     </aside>
 
-    <CoachPanel v-if="coach" v-bind="coach" />
+    <CoachPanel v-if="learnMode && coach" v-bind="coach" />
 
     <SettingsPanel
       v-if="room && game"
@@ -665,11 +787,15 @@ function dealManual() {
       :config="game"
       :muted="muted"
       :sky-mode="skyMode"
+      :learn-mode="learnMode"
+      :term-hints="termHints"
       @close="settingsOpen = false"
       @save="store.setConfig($event)"
       @toggle-auto-deal="store.setAutoDeal($event)"
       @toggle-mute="toggleMute"
       @set-sky-mode="setSkyMode"
+      @toggle-learn-mode="setLearnMode"
+      @toggle-term-hints="setTermHints"
     />
 
     <div v-if="exchangeOpen" class="exchange-layer">
@@ -741,14 +867,60 @@ function dealManual() {
       </div>
     </div>
 
-    <ActionCallout v-if="room" :seats="room.seats" :hand-id="room.handId" :my-seat="store.mySeat" />
+    <ActionCallout
+      v-if="room && termHints"
+      :seats="room.seats"
+      :hand-id="room.handId"
+      :my-seat="store.mySeat"
+    />
 
-    <div v-if="resultLines.length" class="result-banner">
-      <p v-for="line in resultLines" :key="line">{{ line }}</p>
+    <div v-if="resultPots.length" class="result-banner">
+      <div v-for="pot in resultPots" :key="pot.key" class="result-pot">
+        <p class="result-hand" v-if="pot.handName">{{ pot.handName }}</p>
+        <p class="result-main">{{ pot.names }} 赢得 {{ pot.amount }}</p>
+        <div v-if="pot.cards.length" class="result-cards" aria-label="成牌">
+          <span
+            v-for="code in pot.cards"
+            :key="code"
+            class="result-card"
+            :class="resultCardClass(code)"
+          >{{ formatResultCard(code) }}</span>
+        </div>
+      </div>
+      <div v-if="showNextHandWait" class="result-wait">
+        <div class="result-wait-row">
+          <span class="result-wait-count">{{ nextHandSecondsLeft }}s</span>
+          <span v-if="nextHandNeedCount" class="result-wait-ready">
+            就绪 {{ nextHandReadyCount }}/{{ nextHandNeedCount }}
+          </span>
+        </div>
+        <p class="result-wait-hint">
+          <template v-if="canReadyNext">按空格跳过等待</template>
+          <template v-else-if="iAmReadyNext">已就绪，等其他人…</template>
+          <template v-else>下一手倒计时</template>
+        </p>
+        <button
+          v-if="canReadyNext"
+          type="button"
+          class="result-wait-btn"
+          @click="readyNextHand"
+        >
+          空格 · 跳过
+        </button>
+      </div>
     </div>
 
-    <footer v-if="legal && mySeatState" class="hud hud-bottom">
+    <footer v-if="mySeatState && game" class="hud hud-bottom">
+      <div class="me-status" aria-label="我的筹码与位置">
+        <span class="me-stack">
+          筹码 <strong>{{ formatChipValue(mySeatState.stack) }}</strong>
+        </span>
+        <span v-if="myTableRole" class="me-role">{{ myTableRole }}</span>
+        <span class="me-blinds">盲注 {{ blindsLabel }}</span>
+        <span v-if="stage !== 'idle'" class="me-pot">底池 {{ formatChipValue(game.pot) }}</span>
+      </div>
       <ActionBar
+        v-if="legal"
         :legal="legal"
         :pot="game.pot"
         :stack="mySeatState.stack"
@@ -976,9 +1148,38 @@ function dealManual() {
   top: 50%;
   z-index: 2;
   display: flex;
+  align-items: center;
   gap: 4px;
   pointer-events: none;
   transform: translate(-50%, -50%);
+}
+
+.stage-chip {
+  margin-right: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  color: rgba(244, 231, 195, 0.9);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.street-pause {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 22px);
+  z-index: 2;
+  margin: 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #f3e6c8;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 
 .icon-btn {
@@ -1362,7 +1563,9 @@ function dealManual() {
   max-width: min(640px, calc(100vw - 24px));
   transform: translateX(-50%);
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   padding: 0;
   border: none;
   background: transparent;
@@ -1371,6 +1574,47 @@ function dealManual() {
 
 .hud-bottom > * {
   pointer-events: auto;
+}
+
+.me-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 6px 12px;
+  max-width: min(520px, calc(100vw - 28px));
+  padding: 7px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(8, 10, 12, 0.78);
+  backdrop-filter: blur(10px);
+  color: #e8edf4;
+  font-size: 13px;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+.me-stack strong {
+  color: #f3dfa6;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.me-role {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(214, 178, 94, 0.55);
+  background: rgba(214, 178, 94, 0.14);
+  color: #ffe08a;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.me-blinds,
+.me-pot {
+  color: #b8c0cc;
+  font-variant-numeric: tabular-nums;
 }
 
 .seat-side {
@@ -1428,20 +1672,114 @@ function dealManual() {
   left: 50%;
   transform: translateX(-50%);
   display: grid;
-  gap: 4px;
-  padding: 10px 22px;
-  border: 1px solid rgba(214, 178, 94, 0.6);
+  gap: 10px;
+  min-width: min(420px, 86vw);
+  padding: 12px 22px 14px;
+  border: 1px solid rgba(214, 178, 94, 0.7);
   border-radius: 14px;
-  background: rgba(12, 10, 6, 0.85);
+  background: rgba(12, 10, 6, 0.9);
   color: #f3dfa6;
-  font-size: 15px;
   text-align: center;
   pointer-events: none;
   animation: banner-in 0.35s ease-out;
 }
 
-.result-banner p {
+.result-pot {
+  display: grid;
+  gap: 4px;
+}
+
+.result-hand {
   margin: 0;
+  color: #ffe08a;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.result-main {
+  margin: 0;
+  font-size: 14px;
+  color: #e8d7a8;
+}
+
+.result-cards {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.result-card {
+  min-width: 2.1em;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.result-card.red {
+  color: #ff8d8d;
+}
+
+.result-card.black {
+  color: #f4efe4;
+}
+
+.result-wait {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(214, 178, 94, 0.28);
+}
+
+.result-wait-row {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.result-wait-count {
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffe08a;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.result-wait-ready {
+  font-size: 13px;
+  color: #cbb88a;
+}
+
+.result-wait-hint {
+  margin: 0;
+  font-size: 13px;
+  color: #a89870;
+}
+
+.result-wait-btn {
+  justify-self: center;
+  margin-top: 2px;
+  padding: 6px 14px;
+  border: 1px solid rgba(214, 178, 94, 0.55);
+  border-radius: 8px;
+  background: rgba(255, 220, 120, 0.12);
+  color: #f3dfa6;
+  font-size: 13px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.result-wait-btn:hover {
+  background: rgba(255, 220, 120, 0.22);
 }
 
 @keyframes banner-in {
@@ -1780,6 +2118,13 @@ function dealManual() {
 .table-page.phone-landscape .hud-bottom {
   bottom: max(6px, env(safe-area-inset-bottom, 0px));
   max-width: calc(100vw - 16px);
+}
+
+.table-page.phone-landscape .me-status {
+  max-width: min(420px, calc(100vw - 20px));
+  padding: 5px 10px;
+  font-size: 12px;
+  gap: 4px 8px;
 }
 
 .table-page.phone-landscape .watch-bar {

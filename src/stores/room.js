@@ -215,5 +215,6 @@ export const useRoomStore = defineStore('room', () => {
     removeBot: (playerId) => send({ type: 'removeBot', playerId }),
     setConfig: (config) => send({ type: 'setConfig', config }),
     setAutoDeal: (on) => send({ type: 'setAutoDeal', on }),
+    readyNextHand: () => send({ type: 'readyNextHand' }),
   }
 })

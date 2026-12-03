@@ -5,6 +5,7 @@ import { PrefKey, getJson, setJson } from '../prefs.js'
 import { usePanelOpen } from '../ui/panelOpen.js'
 import { DEALER_MODELS } from '../three/dealer.js'
 import { PLAYER_MODELS } from '../three/seatedCharacter.js'
+import savedSeatLayout from '../three/poseLab/saved-seat-layout.json'
 import { SeatLayoutLab } from '../three/SeatLayoutLab.js'
 
 const router = useRouter()
@@ -278,12 +279,18 @@ function resetAll() {
 onMounted(() => {
   if (!host.value) return
   lab = new SeatLayoutLab(host.value)
-  const saved = getJson(PrefKey.seatLayoutLab, null)
-  if (saved) {
-    try {
-      lab.importJSON(saved, { recordHistory: false })
-    } catch {
-      /* ignore bad cache */
+  // Prefer committed lab file over stale browser localStorage.
+  try {
+    lab.importJSON(savedSeatLayout, { recordHistory: false })
+    setJson(PrefKey.seatLayoutLab, savedSeatLayout)
+  } catch {
+    const saved = getJson(PrefKey.seatLayoutLab, null)
+    if (saved) {
+      try {
+        lab.importJSON(saved, { recordHistory: false })
+      } catch {
+        /* ignore bad cache */
+      }
     }
   }
   syncFromLab()

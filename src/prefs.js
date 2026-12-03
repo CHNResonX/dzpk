@@ -71,5 +71,9 @@ export const PrefKey = {
   skyMode: 'dzpk.skyMode',
   seatSlotLab: 'dzpk.seatSlotLab',
   shuffleCharges: 'dzpk.shuffleCharges',
+  /** Show CoachPanel (equity / outs / pot odds). */
+  learnMode: 'dzpk.learnMode',
+  /** Show ActionCallout English/中文 gloss flashes. */
+  termHints: 'dzpk.termHints',
   panel: (id) => `dzpk.panel.${id}`,
 }

@@ -29,7 +29,7 @@ export class PlayerFigure {
 
   applyFigureOffset() {
     if (!this.figure) return
-    const f = getActiveSitPose()?.figure || {}
+    const f = this.figure.userData.getFigureOffset?.() || getActiveSitPose()?.figure || {}
     this.figure.position.set(f.x ?? 0, f.y ?? 0, f.z ?? 0)
     this.figure.rotation.set(0, THREE.MathUtils.degToRad(f.yawDeg ?? 0), 0)
     const scale = f.scale ?? 1
@@ -62,7 +62,8 @@ export class PlayerFigure {
     if (id !== this.characterId) {
       this.clearFigure()
       this.characterId = id
-      const figure = createSeatedCharacter(id, { animate: true })
+      // Per-seat phase + pose jitter so a full table does not breathe in sync.
+      const figure = createSeatedCharacter(id, { animate: true, vary: true, seed: id })
       this.parent.add(figure)
       this.figure = figure
       this.hasArt = true
@@ -75,9 +76,18 @@ export class PlayerFigure {
     }
   }
 
-  update(_camera, time, _serverNow, _smoke) {
+  /**
+   * @param {'agree' | 'nod' | 'shake' | 'fold' | 'armsFolded'} kind
+   * @param {number} [duration]
+   */
+  playReaction(kind, duration) {
     if (!this.figure || this.hidden) return
-    this.figure.userData.update?.(time, 0)
+    this.figure.userData.playReaction?.(kind, duration)
+  }
+
+  update(_camera, time, _serverNow, _smoke, dt = 0) {
+    if (!this.figure || this.hidden) return
+    this.figure.userData.update?.(time, dt)
   }
 
   dispose() {

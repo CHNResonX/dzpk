@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isPresetId } from '../shared/avatars.js'
@@ -13,21 +13,46 @@ const SAVE_DEBOUNCE_MS = 400
 export function createStore() {
   let timer = null
   let rooms = null
+  /** False until `load()` finishes — prevents empty Map from wiping rooms.json. */
+  let ready = false
+  /** Serialize writers so debounce + flush never clobber the same temp file. */
+  let chain = Promise.resolve()
+  let seq = 0
 
   function schedule() {
+    if (!ready) return
     clearTimeout(timer)
     timer = setTimeout(() => {
-      write().catch((error) => console.error('[dzpk] save failed', error))
+      enqueueWrite().catch((error) => console.error('[dzpk] save failed', error))
     }, SAVE_DEBOUNCE_MS)
   }
 
+  function enqueueWrite() {
+    chain = chain.then(write, write)
+    return chain
+  }
+
   async function write() {
-    if (!rooms) return
+    if (!ready || !rooms) return
     await mkdir(DATA_DIR, { recursive: true })
-    const payload = JSON.stringify({ version: 1, savedAt: Date.now(), rooms: [...rooms.values()].map(serializeRoom) })
-    const temp = `${STORE_PATH}.${process.pid}.tmp`
+    const payload = JSON.stringify({
+      version: 1,
+      savedAt: Date.now(),
+      rooms: [...rooms.values()].map(serializeRoom),
+    })
+    const temp = `${STORE_PATH}.${process.pid}.${Date.now()}.${++seq}.tmp`
     await writeFile(temp, payload)
-    await rename(temp, STORE_PATH)
+    try {
+      await rename(temp, STORE_PATH)
+    } catch (error) {
+      // HMR / overlapping saves: fall back to direct write, then drop temp.
+      try {
+        await writeFile(STORE_PATH, payload)
+      } finally {
+        await unlink(temp).catch(() => {})
+      }
+      if (error?.code !== 'ENOENT') throw error
+    }
   }
 
   return {
@@ -36,16 +61,34 @@ export function createStore() {
     },
     schedule,
     async flush() {
+      if (!ready) return
       clearTimeout(timer)
-      await write()
+      await enqueueWrite()
     },
     async load() {
       try {
         const raw = await readFile(STORE_PATH, 'utf8')
-        return JSON.parse(raw).rooms ?? []
+        const parsed = JSON.parse(raw)
+        ready = true
+        return parsed.rooms ?? []
       } catch (error) {
-        if (error.code === 'ENOENT') return []
-        console.error('[dzpk] load failed', error)
+        if (error.code === 'ENOENT') {
+          ready = true
+          return []
+        }
+        // Preserve corrupt file instead of silently saving an empty map over it.
+        console.error('[dzpk] load failed — keeping rooms.json untouched', error)
+        try {
+          const backup = `${STORE_PATH}.corrupt.${Date.now()}`
+          await rename(STORE_PATH, backup)
+          console.error(`[dzpk] moved bad save to ${backup}`)
+        } catch (moveError) {
+          console.error('[dzpk] could not quarantine rooms.json', moveError)
+          // Refuse to write until process restart with a readable file.
+          ready = false
+          return []
+        }
+        ready = true
         return []
       }
     },

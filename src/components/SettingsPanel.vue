@@ -9,10 +9,22 @@ const props = defineProps({
   muted: { type: Boolean, default: false },
   /** 'day' | 'night' — client-local sky. */
   skyMode: { type: String, default: 'night' },
+  /** Client-local: show left practice coach panel. */
+  learnMode: { type: Boolean, default: false },
+  /** Client-local: show FOLD/CHECK terminology callout flashes. */
+  termHints: { type: Boolean, default: false },
   config: { type: Object, required: true },
 })
 
-const emit = defineEmits(['close', 'save', 'toggle-auto-deal', 'toggle-mute', 'set-sky-mode'])
+const emit = defineEmits([
+  'close',
+  'save',
+  'toggle-auto-deal',
+  'toggle-mute',
+  'set-sky-mode',
+  'toggle-learn-mode',
+  'toggle-term-hints',
+])
 
 const draft = reactive({
   smallBlind: 1000,
@@ -164,6 +176,34 @@ function save() {
           {{ autoDeal ? '暂停' : '开启' }}
         </button>
       </div>
+
+      <div class="auto">
+        <div>
+          <p class="auto-title">学习模式</p>
+          <p class="auto-hint">
+            {{ learnMode ? '左侧显示练习提示（胜率、听牌、底池赔率）' : '练习提示已隐藏（仅本机）' }}
+          </p>
+        </div>
+        <button type="button" class="ghost" @click="emit('toggle-learn-mode', !learnMode)">
+          {{ learnMode ? '关闭' : '开启' }}
+        </button>
+      </div>
+
+      <div class="auto">
+        <div>
+          <p class="auto-title">专业术语提示</p>
+          <p class="auto-hint">
+            {{
+              termHints
+                ? '行动时弹出 FOLD / CHECK 等英文对照说明'
+                : '术语对照面板已关闭（仅本机）'
+            }}
+          </p>
+        </div>
+        <button type="button" class="ghost" @click="emit('toggle-term-hints', !termHints)">
+          {{ termHints ? '关闭' : '开启' }}
+        </button>
+      </div>
     </aside>
   </div>
 </template>
@@ -187,6 +227,12 @@ function save() {
   top: 72px;
   right: 16px;
   width: min(320px, calc(100vw - 24px));
+  max-height: calc(100vh - 88px);
+  max-height: calc(100dvh - 88px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   display: grid;
   gap: 12px;
   padding: 16px;
@@ -263,11 +309,12 @@ h2 {
 
 @media (max-width: 720px) {
   .panel {
-    top: auto;
+    top: max(56px, calc(env(safe-area-inset-top, 0px) + 48px));
     right: 8px;
     left: 8px;
     bottom: max(12px, env(safe-area-inset-bottom, 0px));
     width: auto;
+    max-height: none;
   }
 }
 </style>

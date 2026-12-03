@@ -434,6 +434,9 @@ export function setCardBendControls(card, controls, _zSign = 1) {
 
   const edge = card.userData.edge
   if (edge) edge.visible = peak < 0.02
+  // Flat rim only — hide while curling, restore after.
+  const outline = card.userData.winOutline
+  if (outline) outline.visible = Boolean(card.userData.winOutlineOn) && peak < 0.02
 
   const amountScale = Math.max(1, Math.min(BEND_AMOUNT_MAX, peak))
   const maxLift = (faceDown ? 0.42 : 0.28) * CARD_SIZE.height * amountScale
@@ -936,6 +939,56 @@ function createCardEdge() {
   return edge
 }
 
+/** Rounded-rect path matching card stock, optionally inset/outset. */
+function roundedCardPath(pad = 0) {
+  const w = CARD_SIZE.width + pad * 2
+  const h = CARD_SIZE.height + pad * 2
+  const r = Math.min(CORNER_RADIUS + pad * 0.35, w / 2 - 1e-6, h / 2 - 1e-6)
+  const hw = w / 2
+  const hh = h / 2
+  const shape = new THREE.Shape()
+  shape.moveTo(-hw + r, -hh)
+  shape.lineTo(hw - r, -hh)
+  shape.absarc(hw - r, -hh + r, r, -Math.PI / 2, 0, false)
+  shape.lineTo(hw, hh - r)
+  shape.absarc(hw - r, hh - r, r, 0, Math.PI / 2, false)
+  shape.lineTo(-hw + r, hh)
+  shape.absarc(-hw + r, hh - r, r, Math.PI / 2, Math.PI, false)
+  shape.lineTo(-hw, -hh + r)
+  shape.absarc(-hw + r, -hh + r, r, Math.PI, Math.PI * 1.5, false)
+  return shape
+}
+
+/**
+ * Thin gold rim for category-defining showdown cards (sits just above the face).
+ * Outer pad + hole = stroke width around the card edge.
+ */
+function createWinOutline() {
+  const outerPad = 0.0045
+  const stroke = 0.0032
+  const frame = roundedCardPath(outerPad)
+  const hole = roundedCardPath(outerPad - stroke)
+  hole.holes = [] // ensure Path, not nested Shape holes
+  frame.holes.push(hole)
+
+  const geo = new THREE.ShapeGeometry(frame, 16)
+  geo.rotateX(-Math.PI / 2)
+  const mat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#e6c35a'),
+    toneMapped: false,
+    transparent: true,
+    opacity: 0.98,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  const mesh = new THREE.Mesh(geo, mat)
+  mesh.position.y = CARD_THICKNESS / 2 + 0.00035
+  mesh.renderOrder = 4
+  mesh.visible = false
+  mesh.name = 'winOutline'
+  return mesh
+}
+
 /**
  * A card lying flat on the table. Rotate the returned holder around y to aim
  * its top edge; `userData.flip.rotation.z` is π while face down, 0 face up.
@@ -959,6 +1012,7 @@ export function createCard() {
   back.position.y = -halfT
 
   const edge = createCardEdge()
+  const winOutline = createWinOutline()
   // Avoid depth flicker where the two faces meet the rim.
   front.renderOrder = 1
   back.renderOrder = 1
@@ -971,13 +1025,14 @@ export function createCard() {
 
   front.castShadow = true
   back.castShadow = true
-  flip.add(edge, front, back)
+  flip.add(edge, front, back, winOutline)
   holder.add(flip)
   holder.userData = {
     flip,
     front,
     back,
     edge,
+    winOutline,
     code: null,
     faceUp: false,
     landed: false,
@@ -1008,11 +1063,47 @@ export function setCardOpacity(card, opacity) {
   }
 }
 
+/** Unused showdown cards fade to this opacity (kickers stay solid via `hand`). */
+const SHOWDOWN_DIM_OPACITY = 0.5
+
+function resetCardFaceTint(card) {
+  for (const mesh of [card.userData.front, card.userData.back]) {
+    const mat = mesh?.material
+    if (!mat) continue
+    mat.emissive?.setRGB(CARD_SELF_LIGHT, CARD_SELF_LIGHT, CARD_SELF_LIGHT)
+    mat.color?.setRGB(CARD_LIT_SHARE, CARD_LIT_SHARE, CARD_LIT_SHARE)
+    mat.needsUpdate = true
+  }
+}
+
+function setWinOutlineVisible(card, on) {
+  const outline = card.userData.winOutline
+  if (!outline) return
+  card.userData.winOutlineOn = Boolean(on)
+  const bending = Math.abs(card.userData.bend || 0) >= 0.02
+  outline.visible = card.userData.winOutlineOn && !bending
+}
+
+/**
+ * Showdown emphasis:
+ * - `win` — solid + gold rim (pair / two-pair / high card / … defining cards)
+ * - `hand` — solid, no rim (kickers inside the best five)
+ * - `dim` — fade unused cards
+ * - null — reset
+ */
+export function setCardHighlight(card, mode) {
+  resetCardFaceTint(card)
+  setCardOpacity(card, mode === 'dim' ? SHOWDOWN_DIM_OPACITY : 1)
+  setWinOutlineVisible(card, mode === 'win')
+}
+
 export function disposeCard(card) {
   card.userData.front.material.dispose()
   card.userData.back?.material.dispose()
   card.userData.edge?.material.dispose()
+  card.userData.winOutline?.material?.dispose()
   card.userData.front.geometry?.dispose()
   card.userData.back?.geometry?.dispose()
   card.userData.edge?.geometry?.dispose()
+  card.userData.winOutline?.geometry?.dispose()
 }

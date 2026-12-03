@@ -13,33 +13,49 @@ import {
   DEFAULT_CONFIG,
   GameError,
   act,
+  clearStreetLinger,
+  continueAfterStreetLinger,
   emptyHand,
   forceFold,
   isHandLive,
+  isStreetLingering,
   legalActions,
   buildPots,
   potTotal,
   startHand,
   timeoutAction,
 } from './holdem.js'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DEFAULT_PEEK_ANIM, holeLookUntilMs } from '../shared/holeAnimBudget.js'
 import { BOT_STYLES, chooseBotAction } from './bot.js'
 import { createStore, recordHand, restoreRoom } from './persist.js'
 import { emptyStats, noteHandResult, statsView } from '../shared/stats.js'
 
 const EMPTY_ROOM_TTL_MS = 10 * 60 * 1000
 /** How long bots wait before acting — UI still shows the full shot clock. */
-const BOT_THINK_MS = { min: 2500, max: 6500 }
-const NEXT_HAND_MS = { showdown: 4500, idle: 1400 }
+const BOT_THINK_MS = { min: 900, max: 2200 }
+/** Showdown linger — long enough to read highlighted winning cards + banner. */
+const NEXT_HAND_MS = { showdown: 9000, idle: 1400 }
 const AWAY_ACTION_MS = 8000
-/**
- * Client hole anim budget (must stay in sync with PokerScene deal + 咪牌):
- * deal: (2n-1)*DEAL_STAGGER + DEAL_DURATION; peek ≈ delay+flip+bend+hold+settle.
- */
-const HOLE_DEAL_STAGGER_MS = 130
-const HOLE_DEAL_FLY_MS = 420
-const HOLE_PEEK_MS = 250 + 300 + 80 + 700 + 450 + 650 + 60
 const HEARTBEAT_MS = 30 * 1000
 const NAME_MAX_LENGTH = 12
+
+function loadPeekAnimFromLab() {
+  try {
+    const file = path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../src/three/poseLab/saved-hole-poses.json',
+    )
+    const peekAnim = JSON.parse(readFileSync(file, 'utf8')).peekAnim
+    return peekAnim && typeof peekAnim === 'object' ? { ...DEFAULT_PEEK_ANIM, ...peekAnim } : DEFAULT_PEEK_ANIM
+  } catch {
+    return DEFAULT_PEEK_ANIM
+  }
+}
+
+const PEEK_ANIM = loadPeekAnimFromLab()
 
 class RoomError extends Error {}
 
@@ -157,11 +173,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         requireControl(room, player, '修改发牌')
         room.config.autoDeal = Boolean(message.on)
         if (room.config.autoDeal) scheduleNextHand(room)
-        else {
-          clearTimeout(room.nextHandTimer)
-          room.nextHandTimer = null
-          room.nextHandAt = null
-        }
+        else clearNextHandWait(room)
         break
       case 'act':
         act(room, player.id, message.action)
@@ -175,6 +187,10 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       case 'exchangePlaques':
         exchangePlaques(room, player, message.count)
         break
+      case 'readyNextHand':
+        readyNextHand(room, player)
+        broadcast(room)
+        return session
       case 'chipPlay':
         // Flourish-only: broadcast to peers, no table-state rewrite.
         chipPlay(room, player, message)
@@ -232,31 +248,46 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return room.seats.filter((id) => id && room.players.get(id)?.stack > 0).length
   }
 
-  function dealNow(room) {
+  function clearNextHandWait(room) {
     clearTimeout(room.nextHandTimer)
     room.nextHandTimer = null
     room.nextHandAt = null
+    room.nextHandReady = new Set()
+  }
+
+  /** Seated humans who must Space-ready to skip the showdown linger. */
+  function humansWaitingNext(room) {
+    return room.seats.filter((id) => {
+      if (!id) return false
+      const player = room.players.get(id)
+      return Boolean(player && !player.bot && player.connected && player.seat != null)
+    })
+  }
+
+  function dealNow(room) {
+    clearNextHandWait(room)
     topUpBots(room)
     startHand(room, (size) => randomInt(size))
-    // Hold shot clock until client hole deal + 咪牌 finish (no extra fixed look).
-    const n = Math.max(2, room.hand.dealOrder?.length || 2)
-    const dealMs = (2 * n - 1) * HOLE_DEAL_STAGGER_MS + HOLE_DEAL_FLY_MS
-    room.hand.lookUntil = Date.now() + dealMs + HOLE_PEEK_MS + 200
+    // Hold shot clock until client hole deal + 咪牌 finish.
+    room.hand.lookUntil = Date.now() + holeLookUntilMs(room.hand.dealOrder?.length, PEEK_ANIM)
   }
 
   /** Auto-deal once two stacks are seated; after showdown wait a beat so the result can be read. */
   function scheduleNextHand(room) {
     flushPendingLeaves(room)
-    clearTimeout(room.nextHandTimer)
-    room.nextHandTimer = null
-    room.nextHandAt = null
+    clearNextHandWait(room)
     if (!room.config.autoDeal || isHandLive(room.hand) || playersReady(room) < 2) return
+    // Street linger still showing final bets / hiding new board — wait for scheduleTurn.
+    if (isStreetLingering(room.hand)) return
 
-    const delay = room.hand.stage === 'showdown' ? NEXT_HAND_MS.showdown : NEXT_HAND_MS.idle
+    const showdownWait = room.hand.stage === 'showdown'
+    const delay = showdownWait ? NEXT_HAND_MS.showdown : NEXT_HAND_MS.idle
     room.nextHandAt = Date.now() + delay
+    if (showdownWait) room.nextHandReady = new Set()
     room.nextHandTimer = setTimeout(() => {
       room.nextHandTimer = null
       room.nextHandAt = null
+      room.nextHandReady = new Set()
       if (!room.config.autoDeal || isHandLive(room.hand) || playersReady(room) < 2) {
         broadcast(room)
         return
@@ -270,6 +301,31 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         broadcast(room)
       }
     }, delay)
+  }
+
+  /** If every seated connected human is ready, skip the showdown linger. */
+  function trySkipShowdownWait(room) {
+    if (room.hand.stage !== 'showdown' || !room.nextHandAt) return false
+    const needed = humansWaitingNext(room)
+    const ready = room.nextHandReady ?? new Set()
+    if (!needed.length || !needed.every((id) => ready.has(id))) return false
+    try {
+      dealNow(room)
+      scheduleTurn(room)
+      return true
+    } catch (error) {
+      if (!isUserError(error)) console.error('[dzpk] ready next hand', error)
+      return false
+    }
+  }
+
+  /** Human pressed Space during showdown: mark ready; if everyone is ready, deal now. */
+  function readyNextHand(room, player) {
+    if (room.hand.stage !== 'showdown' || !room.nextHandAt) return
+    if (player.bot || player.seat == null) return
+    if (!room.nextHandReady) room.nextHandReady = new Set()
+    room.nextHandReady.add(player.id)
+    trySkipShowdownWait(room)
   }
 
   function setConfig(room, patch = {}) {
@@ -326,6 +382,30 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
    */
   function scheduleTurn(room) {
     const { hand } = room
+    // Hold after a street-closing bet/call so clients see chips before board/gather.
+    const lingerLeft = Math.max(0, (hand.streetLingerUntil ?? 0) - Date.now())
+    if (lingerLeft > 0) {
+      const lingerKey = `linger:${hand.id}:${hand.streetLingerUntil}`
+      if (room.turnKey === lingerKey) return
+      room.turnKey = lingerKey
+      clearTurnTimers(room)
+      hand.actionDeadline = null
+      hand.actionDurationMs = null
+      hand.actionPhase = null
+      hand.bankStartedAt = null
+      room.turnTimer = setTimeout(() => {
+        if (room.turnKey !== lingerKey) return
+        clearStreetLinger(hand)
+        continueAfterStreetLinger(room)
+        room.turnKey = ''
+        scheduleTurn(room)
+        scheduleNextHand(room)
+        broadcast(room)
+      }, lingerLeft)
+      return
+    }
+    if (hand.streetLingerUntil) clearStreetLinger(hand)
+
     const key = isHandLive(hand) && hand.toAct !== null ? `${hand.id}:${hand.toAct}:${room.turnSeq}` : ''
     if (key === room.turnKey) return
     room.turnKey = key
@@ -554,6 +634,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       botThinkTimer: null,
       nextHandTimer: null,
       nextHandAt: null,
+      nextHandReady: new Set(),
       turnKey: '',
       turnSeq: 0,
     }
@@ -603,6 +684,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       room.turnSeq++
       scheduleTurn(room)
     }
+    // Dropped humans no longer block the showdown Space-skip.
+    trySkipShowdownWait(room)
     broadcast(room)
 
     if (hasConnectedHuman(room)) return
@@ -752,6 +835,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       pots: result.pots.map((pot) => ({
         amount: pot.amount,
         handName: pot.handName,
+        cards: Array.isArray(pot.cards) ? pot.cards.slice() : [],
+        keyCards: Array.isArray(pot.keyCards) ? pot.keyCards.slice() : [],
         winners: pot.winners.map((id) => ({ seat: seatOf(id), name: nameOf(id) })),
       })),
       hands: Object.fromEntries(Object.entries(result.hands).map(([id, name]) => [seatOf(id), name])),
@@ -761,30 +846,46 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   function viewFor(room, viewerId) {
     const { hand } = room
     const host = room.players.get(room.hostId)
+    const linger = isStreetLingering(hand)
+    const viewStage = linger && hand.streetLingerStage != null ? hand.streetLingerStage : hand.stage
+    const viewBoard =
+      linger && hand.streetLingerBoardLen != null
+        ? hand.board.slice(0, hand.streetLingerBoardLen)
+        : hand.board
 
     return {
       code: room.code,
       hostId: room.hostId,
       canControl: viewerId === room.hostId || !host?.connected,
-      stage: hand.stage,
+      stage: viewStage,
       handId: hand.id,
-      board: hand.board,
+      board: viewBoard,
       button: room.button,
       dealOrder: hand.dealOrder,
       game: {
         ...room.config,
         pot: potTotal(hand),
         pots: livePots(hand),
-        currentBet: hand.currentBet,
-        toAct: hand.toAct,
+        currentBet: linger ? Math.max(...(hand.streetLingerBets ?? [0])) : hand.currentBet,
+        toAct: linger ? null : hand.toAct,
         actionDeadline: hand.actionDeadline ?? null,
         actionDurationMs: hand.actionDurationMs ?? null,
         actionPhase: hand.actionPhase ?? null,
         lookUntil: hand.lookUntil ?? null,
+        streetLingerUntil: hand.streetLingerUntil ?? null,
+        streetPause: linger
+          ? hand.stage === 'showdown'
+            ? 'showdown'
+            : hand.streetLingerBoardLen != null && hand.board.length > hand.streetLingerBoardLen
+              ? 'deal'
+              : 'bets'
+          : null,
         nextHandAt: room.nextHandAt,
+        nextHandReady: [...(room.nextHandReady ?? [])],
+        nextHandNeed: humansWaitingNext(room),
         sbSeat: hand.sbSeat,
         bbSeat: hand.bbSeat,
-        result: resultView(room),
+        result: linger ? null : resultView(room),
         legal: legalActions(room, viewerId),
         botStyles: BOT_STYLES,
       },
@@ -805,11 +906,13 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
           stack: player.stack,
           plaques: (syncPlayerPlaques(player, room), player.plaques),
           timeBank: Math.max(0, Math.round(Number(player.timeBank) || 0)),
-          bet: state?.bet ?? 0,
+          bet: linger ? (hand.streetLingerBets?.[index] ?? 0) : (state?.bet ?? 0),
           inHand: Boolean(state) && !state.folded,
           folded: Boolean(state?.folded),
           allIn: Boolean(state?.allIn),
-          lastAction: state?.lastAction ?? null,
+          lastAction: linger
+            ? (hand.streetLingerActions?.[index] ?? null)
+            : (state?.lastAction ?? null),
           stats: statsView(player.stats),
           cards: cardsFor(hand, playerId, viewerId),
         }
@@ -834,17 +937,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   function livePots(hand) {
     if (hand.stage === 'idle') return []
-    if (hand.result?.pots) {
-      return hand.result.pots.map((pot, i) => ({
-        label: hand.result.pots.length > 1 ? (i === 0 ? '主池' : `边池 ${i}`) : '底池',
-        amount: pot.amount,
-      }))
-    }
-    const pots = buildPots(hand)
-    return pots.map((pot, i) => ({
-      label: pots.length > 1 ? (i === 0 ? '主池' : `边池 ${i}`) : '底池',
-      amount: pot.amount,
-    }))
+    const pots = hand.result?.pots ?? buildPots(hand)
+    // UI only shows a single「底池」total — no 主池/边池 labels.
+    return pots.map((pot) => ({ label: '底池', amount: pot.amount }))
   }
 
   function applyHandStats(room) {

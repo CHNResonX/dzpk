@@ -62,3 +62,70 @@ export function evaluateHand(cards) {
   if (top[1] === 2) return result(1, [top[0], ...kickers([top[0]], 3)])
   return result(0, unique.slice(0, 5))
 }
+
+/**
+ * Cards that *define* the category (exclude kickers).
+ * 高牌→1 · 一对→2 · 两对→4 · 三条→3 · 四条→4 · 顺/同花/葫芦/同花顺→5
+ */
+export function keyCardsForHand(five, category, ranks) {
+  const list = (five ?? []).filter(Boolean)
+  if (!list.length) return []
+  const cat = category ?? 0
+  const primary = ranks?.[0]
+  const secondary = ranks?.[1]
+
+  if (cat === 0) {
+    // High card — only the highest rank.
+    const high = primary ?? Math.max(...list.map((c) => RANK_VALUE[c[0]]))
+    return list.filter((c) => RANK_VALUE[c[0]] === high).slice(0, 1)
+  }
+  if (cat === 1) {
+    return list.filter((c) => RANK_VALUE[c[0]] === primary)
+  }
+  if (cat === 2) {
+    return list.filter((c) => {
+      const v = RANK_VALUE[c[0]]
+      return v === primary || v === secondary
+    })
+  }
+  if (cat === 3) {
+    return list.filter((c) => RANK_VALUE[c[0]] === primary)
+  }
+  if (cat === 7) {
+    return list.filter((c) => RANK_VALUE[c[0]] === primary)
+  }
+  // Straight, flush, full house, straight flush — all five.
+  return list.slice()
+}
+
+/**
+ * Best 5-card hand from up to 7 cards, including the concrete card codes used
+ * and the subset that defines the category (for gold rim highlights).
+ */
+export function bestHand(cards) {
+  const list = cards.filter(Boolean)
+  const finish = (ev, five) => ({
+    ...ev,
+    cards: five.slice(),
+    keyCards: keyCardsForHand(five, ev.category, ev.ranks),
+  })
+  if (list.length <= 5) {
+    return finish(evaluateHand(list), list)
+  }
+  let best = null
+  const n = list.length
+  for (let a = 0; a < n - 4; a++) {
+    for (let b = a + 1; b < n - 3; b++) {
+      for (let c = b + 1; c < n - 2; c++) {
+        for (let d = c + 1; d < n - 1; d++) {
+          for (let e = d + 1; e < n; e++) {
+            const five = [list[a], list[b], list[c], list[d], list[e]]
+            const ev = evaluateHand(five)
+            if (!best || ev.score > best.score) best = finish(ev, five)
+          }
+        }
+      }
+    }
+  }
+  return best
+}

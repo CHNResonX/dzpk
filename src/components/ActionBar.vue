@@ -29,6 +29,24 @@ const raiseIsAllIn = computed(() => raiseTo.value >= props.legal.maxRaiseTo)
 const raiseVerb = computed(() => (props.legal.isBet ? '下注' : '加注到'))
 const sliderStep = computed(() => Math.max(1, Math.round((props.legal.maxRaiseTo - props.legal.minRaiseTo) / 100)))
 const canShowRaise = computed(() => props.legal.canRaise && !callAllIn.value)
+const potOddsLabel = computed(() => {
+  const call = Math.max(0, Number(props.legal.toCall) || 0)
+  if (call <= 0) return ''
+  const pot = Math.max(0, Number(props.pot) || 0)
+  const pct = Math.round((call / (pot + call)) * 100)
+  return Number.isFinite(pct) ? `${pct}%` : ''
+})
+const metaBits = computed(() => {
+  const bits = []
+  if (props.legal.canCheck) bits.push('可过牌')
+  else bits.push(`跟注 ${formatChipValue(props.legal.toCall)}`)
+  if (canShowRaise.value) {
+    bits.push(`最小${props.legal.isBet ? '下注' : '加注'} ${formatChipValue(props.legal.minRaiseTo)}`)
+  }
+  if (potOddsLabel.value) bits.push(`底池赔率 ${potOddsLabel.value}`)
+  bits.push(`筹码 ${formatChipValue(props.stack)}`)
+  return bits
+})
 
 /**
  * Selectable grid for WASD / IJKL:
@@ -196,6 +214,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 <template>
   <section class="action-bar">
+    <p class="action-meta" aria-label="行动信息">
+      <span v-for="(bit, i) in metaBits" :key="i">{{ bit }}</span>
+    </p>
     <div v-if="canShowRaise" class="raise">
       <div class="presets">
         <button
@@ -258,6 +279,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   backdrop-filter: blur(18px) saturate(1.25);
   -webkit-backdrop-filter: blur(18px) saturate(1.25);
   pointer-events: auto;
+}
+
+.action-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 0 2px;
+  color: rgba(244, 231, 195, 0.78);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.action-meta span:not(:last-child)::after {
+  content: none;
 }
 
 .raise {

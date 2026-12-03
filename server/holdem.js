@@ -1,6 +1,6 @@
 import { SEAT_COUNT, createDeck, shuffle } from '../shared/cards.js'
 import { DEFAULT_PLAQUE_VALUE } from '../shared/chips.js'
-import { evaluateHand } from '../shared/handEval.js'
+import { bestHand } from '../shared/handEval.js'
 
 export class GameError extends Error {}
 
@@ -20,6 +20,12 @@ export const DEFAULT_CONFIG = {
 
 const NEXT_STREET = { preflop: 'flop', flop: 'turn', turn: 'river' }
 const STREET_CARDS = { flop: 3, turn: 1, river: 1 }
+/** Keep final street bets on the felt so a same-tick call is readable before board/gather. */
+export const STREET_LINGER_MS = 1400
+/** Shorter hold before revealing showdown result (avoids “卡住”). */
+export const SHOWDOWN_BET_LINGER_MS = 900
+/** Pause between all-in runout streets (flop → turn → river). */
+export const RUNOUT_STREET_LINGER_MS = 1100
 
 export function emptyHand(id = 0) {
   return {
@@ -43,7 +49,30 @@ export function emptyHand(id = 0) {
     bankStartedAt: null,
     /** Epoch ms — no acts / shot clock until this (hole-card look window). */
     lookUntil: null,
+    /** Epoch ms — final bets linger before clients see cleared bets + new board. */
+    streetLingerUntil: null,
+    streetLingerBets: null,
+    streetLingerActions: null,
+    streetLingerBoardLen: null,
+    streetLingerStage: null,
+    /** All-in: finishRound will deal the next street after linger. */
+    runoutContinue: false,
+    /** After final runout street linger, call showdown. */
+    pendingShowdown: false,
   }
+}
+
+export function clearStreetLinger(hand) {
+  if (!hand) return
+  hand.streetLingerUntil = null
+  hand.streetLingerBets = null
+  hand.streetLingerActions = null
+  hand.streetLingerBoardLen = null
+  hand.streetLingerStage = null
+}
+
+export function isStreetLingering(hand) {
+  return Boolean(hand?.streetLingerUntil && Date.now() < hand.streetLingerUntil)
 }
 
 export function isHandLive(hand) {
@@ -160,6 +189,8 @@ export function legalActions(room, playerId) {
   if (!isHandLive(hand) || !state || state.seat !== hand.toAct) return null
   // Hole-card look window: deal finished, but the shot clock hasn't started.
   if (hand.lookUntil && Date.now() < hand.lookUntil) return null
+  // Street linger: final call/bet must stay visible before the next board/act.
+  if (isStreetLingering(hand)) return null
   const stack = room.players.get(playerId).stack
   const toCall = Math.max(0, hand.currentBet - state.bet)
   const maxRaiseTo = state.bet + stack
@@ -268,26 +299,92 @@ function advance(room) {
 
 function finishRound(room) {
   const hand = room.hand
-  for (const state of hand.players.values()) {
-    state.bet = 0
-    state.acted = false
-    if (!state.folded && !state.allIn) state.lastAction = null
+  const continuing = Boolean(hand.runoutContinue)
+  hand.runoutContinue = false
+
+  const lingerBets = Array(SEAT_COUNT).fill(0)
+  const lingerActions = Array(SEAT_COUNT).fill(null)
+  let hadBets = false
+  let boardBefore = hand.board.length
+  let stageBefore = hand.stage
+
+  if (!continuing) {
+    // Snapshot before clearing — bot call + street end often share one act/broadcast.
+    for (const state of hand.players.values()) {
+      lingerBets[state.seat] = state.bet || 0
+      lingerActions[state.seat] = state.lastAction
+    }
+    hadBets = lingerBets.some((amount) => amount > 0)
+    boardBefore = hand.board.length
+    stageBefore = hand.stage
+
+    for (const state of hand.players.values()) {
+      state.bet = 0
+      state.acted = false
+      if (!state.folded && !state.allIn) state.lastAction = null
+    }
+    hand.currentBet = 0
+    hand.minRaise = room.config.bigBlind
   }
-  hand.currentBet = 0
-  hand.minRaise = room.config.bigBlind
 
   const bettingOver = entries(hand).filter(canAct).length <= 1
-  while (NEXT_STREET[hand.stage]) {
+
+  // One street per call so all-in runouts pause between flop / turn / river.
+  if (NEXT_STREET[hand.stage]) {
     const next = NEXT_STREET[hand.stage]
     hand.deck.pop()
     for (let i = 0; i < STREET_CARDS[next]; i++) hand.board.push(hand.deck.pop())
     hand.stage = next
+
     if (!bettingOver) {
       hand.toAct = nextActor(hand, hand.button)
+      if (hadBets) {
+        armStreetLinger(hand, lingerBets, lingerActions, boardBefore, stageBefore, STREET_LINGER_MS)
+      }
       return
     }
+
+    hand.toAct = null
+    const moreStreets = Boolean(NEXT_STREET[hand.stage])
+    hand.runoutContinue = moreStreets
+    hand.pendingShowdown = !moreStreets
+    const ms = !continuing && hadBets ? STREET_LINGER_MS : RUNOUT_STREET_LINGER_MS
+    armStreetLinger(
+      hand,
+      continuing ? Array(SEAT_COUNT).fill(0) : lingerBets,
+      continuing ? Array(SEAT_COUNT).fill(null) : lingerActions,
+      boardBefore,
+      stageBefore,
+      ms,
+    )
+    return
   }
+
   showdown(room)
+  if (hadBets) {
+    armStreetLinger(hand, lingerBets, lingerActions, boardBefore, stageBefore, SHOWDOWN_BET_LINGER_MS)
+  }
+}
+
+function armStreetLinger(hand, bets, actions, boardLen, stage, ms = STREET_LINGER_MS) {
+  hand.streetLingerUntil = Date.now() + ms
+  hand.streetLingerBets = bets
+  hand.streetLingerActions = actions
+  hand.streetLingerBoardLen = boardLen
+  hand.streetLingerStage = stage
+}
+
+/** After street linger timer: continue all-in runout or reveal showdown. */
+export function continueAfterStreetLinger(room) {
+  const hand = room.hand
+  if (!hand) return
+  if (hand.pendingShowdown) {
+    hand.pendingShowdown = false
+    hand.runoutContinue = false
+    showdown(room)
+    return
+  }
+  if (hand.runoutContinue) finishRound(room)
 }
 
 /** Splits committed chips into a main pot and side pots by all-in level. */
@@ -335,13 +432,24 @@ function showdown(room) {
   hand.stage = 'showdown'
   hand.toAct = null
   const hands = new Map()
-  for (const p of contenders(hand)) hands.set(p.playerId, evaluateHand([...hand.holes.get(p.playerId), ...hand.board]))
+  for (const p of contenders(hand)) {
+    hands.set(p.playerId, bestHand([...(hand.holes.get(p.playerId) ?? []), ...hand.board]))
+  }
 
   const pots = buildPots(hand).map((pot) => {
     const best = Math.max(...pot.eligible.map((id) => hands.get(id).score))
     const winners = pot.eligible.filter((id) => hands.get(id).score === best)
     payout(room, pot, winners)
-    return { amount: pot.amount, winners, handName: hands.get(winners[0]).name }
+    // Full five for the banner; keyCards = category-defining subset for gold rims.
+    const cards = [...new Set(winners.flatMap((id) => hands.get(id).cards ?? []))]
+    const keyCards = [...new Set(winners.flatMap((id) => hands.get(id).keyCards ?? []))]
+    return {
+      amount: pot.amount,
+      winners,
+      handName: hands.get(winners[0]).name,
+      cards,
+      keyCards,
+    }
   })
   hand.result = {
     byFold: false,
@@ -362,7 +470,11 @@ function winByFold(room) {
   }
   hand.stage = 'showdown'
   hand.toAct = null
-  hand.result = { byFold: true, pots: [{ amount, winners: [winner.playerId], handName: null }], hands: {} }
+  hand.result = {
+    byFold: true,
+    pots: [{ amount, winners: [winner.playerId], handName: null, cards: [], keyCards: [] }],
+    hands: {},
+  }
 }
 
 export function potTotal(hand) {

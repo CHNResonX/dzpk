@@ -22,13 +22,8 @@ const props = defineProps({
   seatCount: { type: Number, default: 0 },
 })
 
-const compactDefault = (() => {
-  if (typeof window === 'undefined' || !window.matchMedia) return false
-  return window.matchMedia(
-    '(max-width: 720px), (orientation: landscape) and (max-height: 600px), (hover: none) and (max-width: 1100px)',
-  ).matches
-})()
-const { open, toggle } = usePanelOpen('coach', !compactDefault)
+// Default open when learning mode is on; localStorage still remembers collapse.
+const { open, toggle } = usePanelOpen('coach', true)
 const equity = shallowRef(null)
 let job = null
 let reqId = 0

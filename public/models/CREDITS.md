@@ -43,6 +43,19 @@
 | `slot-machine-stool.glb` | [Slot Machine Stool](https://polyfork.dev/asset/slot-machine-stool-c8af24) | 荷官座椅 |
 | `table-game-chair.glb` | [Table Game Chair](https://polyfork.dev/asset/table-game-chair-ffa6c1) | 备用 |
 
+## 动作 `anims/`
+
+摊牌反应用的附加剪辑（不在角色 GLB 内；Polyfork 从 [anim-index](https://polyfork.dev/cdn/anim-index.json) 提供）：
+
+| 本地文件 | 剪辑 | 用途 |
+| --- | --- | --- |
+| `anim-agree.json` | Agree | 赢家点头同意 |
+| `anim-head-shake.json` | Head shake | 摊牌输家摇头 |
+| `anim-arms-folded.json` | Arms folded | 中途弃牌抱臂 |
+
+来源：Quaternius Universal Animation Library，**CC0**；经 Polyfork 重定向到同一套 Mixamo 骨架。
+
 Credit line (for redistribution):
 
-> Models by [Polyfork](https://polyfork.dev), CC BY 4.0.
+> Models by [Polyfork](https://polyfork.dev), CC BY 4.0.  
+> Character reaction clips: Quaternius Universal Animation Library via Polyfork, CC0.

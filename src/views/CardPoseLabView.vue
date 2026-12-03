@@ -10,6 +10,7 @@ import {
   emptyBendState,
 } from '../three/cards.js'
 import { emptyPeekAnim } from '../three/holePoses.js'
+import savedHolePoses from '../three/poseLab/saved-hole-poses.json'
 import { CardPoseLab } from '../three/CardPoseLab.js'
 
 const router = useRouter()
@@ -317,6 +318,16 @@ onMounted(() => {
   if (!host.value) return
   lab = new CardPoseLab(host.value)
   lab.setTransformMode(mode.value)
+  // Prefer committed lab file over stale browser localStorage.
+  try {
+    const { stages, stage: nextStage, bendControlsByStage, peekAnim: anim } =
+      parsePosePayload(savedHolePoses)
+    lab.replaceAllPoses(stages, nextStage || stage.value, bendControlsByStage, anim)
+    setJson(PrefKey.holePoseLab, lab.snapshot())
+    note.value = '已载入仓库手牌姿态'
+  } catch {
+    /* keep code defaults if committed file is incomplete */
+  }
   refreshPanel()
   importText.value = lab.exportJSON()
   poll = window.setInterval(refreshPanel, 250)

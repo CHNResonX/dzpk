@@ -9,6 +9,7 @@ import {
   railCrownY,
   tableEdgeDistance,
 } from './table.js'
+import savedSeatLayout from './poseLab/saved-seat-layout.json'
 
 export { BETTING_LINE }
 
@@ -161,8 +162,20 @@ export const SEAT5_ZONE = {
  * Dealer root pose from seat-layout lab (world).
  * PokerScene places `createDealer()` here; figure local offset is DEALER_FIGURE.
  */
-export const DEALER_STAND = { x: 0, y: -0.0036, z: -1.32, yawDeg: 0, scale: 1 }
-export const DEALER_FIGURE = { x: 0, y: -0.0683, z: -0.0638 }
+const savedDealer = savedSeatLayout?.dealer ?? {}
+/** World pose from seat-layout lab (`saved-seat-layout.json`). */
+export const DEALER_STAND = {
+  x: Number(savedDealer.x) || 0,
+  y: Number.isFinite(Number(savedDealer.y)) ? Number(savedDealer.y) : -0.0036,
+  z: Number.isFinite(Number(savedDealer.z)) ? Number(savedDealer.z) : -1.32,
+  yawDeg: Number(savedDealer.yawDeg) || 0,
+  scale: Number(savedDealer.scale) || 1,
+}
+export const DEALER_FIGURE = {
+  x: Number(savedDealer.figureX) || 0,
+  y: Number.isFinite(Number(savedDealer.figureY)) ? Number(savedDealer.figureY) : -0.0683,
+  z: Number.isFinite(Number(savedDealer.figureZ)) ? Number(savedDealer.figureZ) : -0.0638,
+}
 
 /** @deprecated Kept empty for older lab JSON; zoning no longer uses per-seat nudges. */
 export const SEAT_CENTER_ARC_NUDGE = {}

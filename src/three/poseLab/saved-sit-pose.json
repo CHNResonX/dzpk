@@ -16,8 +16,9 @@
   "sitAmount": 0.7,
   "animate": {
     "breath": 0.012,
-    "shift": 0.03,
-    "lookY": 0.18
+    "shift": 0,
+    "lookY": 0,
+    "breathRate": 1.5
   },
   "bones": {
     "Hips": {

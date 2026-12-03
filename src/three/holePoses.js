@@ -1,13 +1,16 @@
 import * as THREE from 'three'
 import { CARD_SIZE, CARD_THICKNESS } from './cards.js'
 import { TABLE } from './table.js'
+import savedHolePoses from './poseLab/saved-hole-poses.json'
 
 /**
  * Shared my-hole pose configs — used by PokerScene and the pose lab.
- * Tune in `/pose-lab`, then paste exported JSON back here / into the agent.
+ * Source of truth: `poseLab/saved-hole-poses.json` (overwrite that file from lab export).
  */
 
 export const CARD_Y = TABLE.height + 0.004
+
+const savedDefaults = savedHolePoses?.codeDefaults ?? {}
 
 /** Settled face-up hand pose (parametric fallback). */
 export const MY_HOLE_REST = Object.freeze({
@@ -19,6 +22,10 @@ export const MY_HOLE_REST = Object.freeze({
   /** Face-up fan pivot (opposite of face-down D / `tr`). */
   hinge: 'bl',
   stackY: CARD_THICKNESS * 8,
+  ...(savedDefaults.MY_HOLE_REST && typeof savedDefaults.MY_HOLE_REST === 'object'
+    ? savedDefaults.MY_HOLE_REST
+    : {}),
+  stackY: CARD_THICKNESS * 8,
 })
 
 /** Face-down land pose — parametric fallback when no lab keyframe. */
@@ -28,10 +35,17 @@ export const MY_HOLE_FLAT = Object.freeze({
   pivotY: 0,
   roll: 0,
   hinge: 'tr',
+  ...(savedDefaults.MY_HOLE_FLAT && typeof savedDefaults.MY_HOLE_FLAT === 'object'
+    ? savedDefaults.MY_HOLE_FLAT
+    : {}),
+  stackY: CARD_THICKNESS * 8,
 })
 
+const savedPeekAnim = savedHolePoses?.peekAnim ?? {}
+const savedPeekDefaults = savedDefaults.MY_HOLE_PEEK ?? {}
+
 /**
- * 咪牌 → 翻开展示 timing（实验室左侧面板可调，再贴回这里）.
+ * 咪牌 → 翻开展示 timing（实验室左侧面板可调，再写入 saved-hole-poses.json）.
  * 状态2→3：位姿与翻面均走最短路径（直线插值 + 四元数 slerp），不做多余翻转。
  * - firstSlot: 0 左先 / 1 右先
  * - flipLift: 翻转时轻微抬起（不影响朝向）
@@ -45,6 +59,8 @@ export const MY_HOLE_PEEK = Object.freeze({
   tipAngle: 0.58,
   firstSlot: 1,
   flipLift: 0.08,
+  ...savedPeekDefaults,
+  ...savedPeekAnim,
 })
 
 export function emptyPeekAnim() {
@@ -164,69 +180,112 @@ export const HOLE_POSE_STAGES = Object.freeze(['flat', 'peek', 'rest'])
 /** Default lab seat — UI 5 号位 (0-based index 4). */
 export const POSE_LAB_SEAT = 4
 
+function freezeKeyframe(card, fallbackFaceUp) {
+  const local = card?.local ?? {}
+  return Object.freeze({
+    slot: Number(card?.slot) === 1 ? 1 : 0,
+    // y≥0 keeps centres above felt overlays (gold line / zone wash ≈ +0.0005).
+    local: Object.freeze({
+      right: Number(local.right) || 0,
+      out: Number(local.out) || 0,
+      y: Number(local.y) || 0,
+    }),
+    yawOffset: Number(card?.yawOffset) || 0,
+    tilt: Number(card?.tilt) || 0,
+    roll: Number(card?.roll) || 0,
+    scale: Number(card?.scale) || MY_HOLE_REST.scale,
+    faceUp: card?.faceUp == null ? fallbackFaceUp : Boolean(card.faceUp),
+  })
+}
+
+function keyframesFromSaved(stage, fallbackFaceUp) {
+  const cards = savedHolePoses?.stages?.[stage]
+  if (!Array.isArray(cards) || cards.length < 2) return null
+  return Object.freeze([freezeKeyframe(cards[0], fallbackFaceUp), freezeKeyframe(cards[1], fallbackFaceUp)])
+}
+
+function bendFromSaved(slot) {
+  const bend = savedHolePoses?.bendControlsByStage?.peek?.[slot]
+  if (!bend || typeof bend !== 'object') return null
+  return Object.freeze({
+    mode: bend.mode === 'cylinder' ? 'cylinder' : 'cylinder',
+    hingeT: Number(bend.hingeT) || 0.75,
+    tipT: Number(bend.tipT) || 0.25,
+    amount: Number(bend.amount) || 0,
+  })
+}
+
+/** User-tuned flat land (seat-relative) from saved-hole-poses.json. */
+export const HOLE_FLAT_KEYFRAMES =
+  keyframesFromSaved('flat', false) ??
+  Object.freeze([
+    Object.freeze({
+      slot: 0,
+      local: Object.freeze({ right: 0.00248, out: 0.01376, y: 0 }),
+      yawOffset: 0.44446,
+      tilt: 0,
+      roll: 0,
+      scale: 1.42,
+      faceUp: false,
+    }),
+    Object.freeze({
+      slot: 1,
+      local: Object.freeze({ right: -0.00614, out: 0.00475, y: 0.001 }),
+      yawOffset: 0.21612,
+      tilt: 0,
+      roll: 0,
+      scale: 1.42,
+      faceUp: false,
+    }),
+  ])
+
 /**
- * User-tuned flat land (seat-relative). Peek pose matches flat; curl is mesh bend.
- * From pose-lab export 2026-03-02 (refined bend 2026-03-02 evening).
+ * 咪牌 hold pose (seat-relative). Previously ignored — game always reused flat.
+ * Curl still comes from HOLE_PEEK_BEND_KEYFRAMES.
  */
-export const HOLE_FLAT_KEYFRAMES = Object.freeze([
-  Object.freeze({
-    slot: 0,
-    // y≥0 so centres stay above felt overlays (gold line / zone wash ≈ +0.0005).
-    local: Object.freeze({ right: 0.00248, out: 0.01376, y: 0 }),
-    yawOffset: 0.44446,
-    tilt: 0,
-    roll: 0,
-    scale: 1.42,
-    faceUp: false,
-  }),
-  Object.freeze({
-    slot: 1,
-    local: Object.freeze({ right: -0.00614, out: 0.00475, y: 0.001 }),
-    yawOffset: 0.21612,
-    tilt: 0,
-    roll: 0,
-    scale: 1.42,
-    faceUp: false,
-  }),
-])
+export const HOLE_PEEK_KEYFRAMES = keyframesFromSaved('peek', false) ?? HOLE_FLAT_KEYFRAMES
 
 /** Per-card 咪牌 cylinder curl (lab-tuned). `amount` is peak; animate 0→1 scales it. */
 export const HOLE_PEEK_BEND_KEYFRAMES = Object.freeze([
-  Object.freeze({
-    mode: 'cylinder',
-    hingeT: 0.5808927268997999,
-    tipT: 0.25,
-    amount: 4,
-  }),
-  Object.freeze({
-    mode: 'cylinder',
-    hingeT: 0.5198850322310182,
-    tipT: 0.22995151353563892,
-    amount: 4,
-  }),
+  bendFromSaved(0) ??
+    Object.freeze({
+      mode: 'cylinder',
+      hingeT: 0.5808927268997999,
+      tipT: 0.25,
+      amount: 4,
+    }),
+  bendFromSaved(1) ??
+    Object.freeze({
+      mode: 'cylinder',
+      hingeT: 0.5198850322310182,
+      tipT: 0.22995151353563892,
+      amount: 4,
+    }),
 ])
 
-/** User-tuned face-up rest (seat-relative). From pose-lab export 2026-03-03. */
-export const HOLE_REST_KEYFRAMES = Object.freeze([
-  Object.freeze({
-    slot: 0,
-    local: Object.freeze({ right: 0.0092, out: -0.02498, y: 0.06022 }),
-    yawOffset: 3.04459,
-    tilt: -0.70561,
-    roll: 0.09579,
-    scale: 1.42,
-    faceUp: true,
-  }),
-  Object.freeze({
-    slot: 1,
-    local: Object.freeze({ right: -0.01015, out: -0.01598, y: 0.06316 }),
-    yawOffset: -2.90965,
-    tilt: -0.72505,
-    roll: -0.1278,
-    scale: 1.42,
-    faceUp: true,
-  }),
-])
+/** User-tuned face-up rest (seat-relative) from saved-hole-poses.json. */
+export const HOLE_REST_KEYFRAMES =
+  keyframesFromSaved('rest', true) ??
+  Object.freeze([
+    Object.freeze({
+      slot: 0,
+      local: Object.freeze({ right: 0.0092, out: -0.02498, y: 0.06022 }),
+      yawOffset: 3.04459,
+      tilt: -0.70561,
+      roll: 0.00921,
+      scale: 1.42,
+      faceUp: true,
+    }),
+    Object.freeze({
+      slot: 1,
+      local: Object.freeze({ right: -0.01015, out: -0.01598, y: 0.06316 }),
+      yawOffset: -2.91631,
+      tilt: -0.69192,
+      roll: -0.14939,
+      scale: 1.42,
+      faceUp: true,
+    }),
+  ])
 
 /** Scale a peek bend keyframe by eased 0..1 progress. */
 export function peekBendAt(slot, t01 = 1) {
@@ -331,12 +390,38 @@ export function flatKeyframePlacement(layout, slot) {
   return placementFromKeyframe(layout, key)
 }
 
+export function peekKeyframePlacement(layout, slot) {
+  const key = HOLE_PEEK_KEYFRAMES[slot] ?? HOLE_PEEK_KEYFRAMES[0] ?? HOLE_FLAT_KEYFRAMES[0]
+  return placementFromKeyframe(layout, key)
+}
+
 export function restKeyframePlacement(layout, slot) {
   const key = HOLE_REST_KEYFRAMES[slot] ?? HOLE_REST_KEYFRAMES[0]
   return placementFromKeyframe(layout, key)
 }
 
-/** Peek pose matches flat land; bend is applied separately via peekBendAt. */
+/** Lab / game 咪牌 holder pose (bend applied separately via peekBendAt). */
 export function peekFromFlatKeyframe(layout, slot, _amount = 0) {
-  return flatKeyframePlacement(layout, slot)
+  return peekKeyframePlacement(layout, slot)
+}
+
+/** Lerp two placements (used flat→peek tip, peek→rest settle). */
+export function lerpHolePlacement(from, to, t01) {
+  const t = THREE.MathUtils.clamp(Number(t01) || 0, 0, 1)
+  if (!from || !to) return from || to
+  const position = from.position.clone().lerp(to.position, t)
+  return {
+    position,
+    yaw: from.yaw + shortestAngle(from.yaw, to.yaw) * t,
+    tilt: from.tilt + (to.tilt - from.tilt) * t,
+    roll: (from.roll || 0) + ((to.roll || 0) - (from.roll || 0)) * t,
+    scale: (from.scale ?? 1) + ((to.scale ?? 1) - (from.scale ?? 1)) * t,
+  }
+}
+
+function shortestAngle(from, to) {
+  let d = to - from
+  while (d > Math.PI) d -= Math.PI * 2
+  while (d < -Math.PI) d += Math.PI * 2
+  return d
 }
