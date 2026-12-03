@@ -22,6 +22,10 @@ const username = ref('')
 const password = ref('')
 const inviteCode = ref('')
 const displayName = ref('')
+const email = ref('')
+const emailCode = ref('')
+const codeCooldown = ref(0)
+let codeTimer = null
 
 const validCode = computed(() => /^\d{6}$/.test(code.value))
 const lanUrl = computed(() => store.shareUrls[0] ?? '')
@@ -69,6 +73,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   scene?.dispose()
   scene = null
+  clearInterval(codeTimer)
+  codeTimer = null
 })
 
 function onCodeInput(event) {
@@ -100,16 +106,40 @@ const createHuman = () => {
 const createBots = () => run(() => store.createBotRoom(name.value))
 const join = () => validCode.value && run(() => store.joinRoom(code.value, name.value))
 
+function startCodeCooldown(sec = 60) {
+  codeCooldown.value = sec
+  clearInterval(codeTimer)
+  codeTimer = setInterval(() => {
+    codeCooldown.value -= 1
+    if (codeCooldown.value <= 0) {
+      clearInterval(codeTimer)
+      codeTimer = null
+      codeCooldown.value = 0
+    }
+  }, 1000)
+}
+
+async function sendCode() {
+  error.value = ''
+  try {
+    await auth.sendEmailCode(email.value)
+    startCodeCooldown(60)
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
 async function submitAuth() {
   error.value = ''
   try {
     if (authTab.value === 'login') {
-      await auth.login(username.value, password.value)
+      await auth.login(username.value || email.value, password.value)
     } else {
       await auth.register({
-        username: username.value,
+        email: email.value,
+        emailCode: emailCode.value,
         password: password.value,
-        displayName: displayName.value || username.value,
+        displayName: displayName.value,
         inviteCode: inviteCode.value,
       })
     }
@@ -189,21 +219,54 @@ async function submitAuth() {
             </button>
           </div>
           <form class="auth-form" @submit.prevent="submitAuth">
-            <label class="field">
-              <span>用户名</span>
-              <input v-model.trim="username" autocomplete="username" placeholder="字母数字下划线" />
+            <label v-if="authTab === 'login'" class="field">
+              <span>QQ 邮箱 / 账号</span>
+              <input
+                v-model.trim="username"
+                autocomplete="username"
+                placeholder="注册邮箱或管理员账号"
+              />
             </label>
-            <label v-if="authTab === 'register'" class="field">
-              <span>显示名</span>
-              <input v-model.trim="displayName" maxlength="24" placeholder="桌上显示的名字" />
-            </label>
+            <template v-else>
+              <label class="field">
+                <span>QQ 邮箱</span>
+                <input
+                  v-model.trim="email"
+                  type="email"
+                  autocomplete="email"
+                  placeholder="必须 @qq.com"
+                />
+              </label>
+              <div class="code-row">
+                <label class="field grow">
+                  <span>邮箱验证码</span>
+                  <input v-model.trim="emailCode" inputmode="numeric" maxlength="6" placeholder="6 位数字" />
+                </label>
+                <button
+                  type="button"
+                  class="ghost code-btn"
+                  :disabled="auth.busy || codeCooldown > 0 || !email"
+                  @click="sendCode"
+                >
+                  {{ codeCooldown > 0 ? `${codeCooldown}s` : '发送验证码' }}
+                </button>
+              </div>
+              <label class="field">
+                <span>用户名称</span>
+                <input
+                  v-model.trim="displayName"
+                  maxlength="10"
+                  placeholder="最多 5 个汉字 / 约 10 个英文，禁表情"
+                />
+              </label>
+              <label class="field">
+                <span>邀请码</span>
+                <input v-model.trim="inviteCode" placeholder="后台发放的邀请码" />
+              </label>
+            </template>
             <label class="field">
               <span>密码</span>
               <input v-model="password" type="password" autocomplete="current-password" />
-            </label>
-            <label v-if="authTab === 'register'" class="field">
-              <span>邀请码</span>
-              <input v-model.trim="inviteCode" placeholder="后台发放的邀请码" />
             </label>
             <button class="primary" type="submit" :disabled="auth.busy">
               {{ authTab === 'login' ? '登录' : '注册并登录' }}
@@ -413,6 +476,23 @@ input:focus {
 .auth-form {
   display: grid;
   gap: 12px;
+}
+
+.code-row {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+
+.code-row .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.code-btn {
+  flex: none;
+  min-height: 44px;
+  white-space: nowrap;
 }
 
 .lan,

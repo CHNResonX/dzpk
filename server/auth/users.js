@@ -1,15 +1,19 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
+import { validateDisplayName, validateQqEmail } from '../../shared/names.js'
 import { query, withTransaction } from '../db/pool.js'
 import { hashPassword, hashToken, newInviteCode, newSessionToken, verifyPassword } from './crypto.js'
+import { mailConfigured, sendQqVerificationEmail } from './mail.js'
 
-const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/
 const SESSION_DAYS = () => Math.max(1, Number(process.env.SESSION_DAYS || 30))
+const CODE_TTL_MS = 5 * 60 * 1000
+const CODE_COOLDOWN_MS = 60 * 1000
 
 export function publicUser(row) {
   if (!row) return null
   return {
     id: row.id,
     username: row.username,
+    email: row.email || null,
     displayName: row.display_name,
     role: row.role,
     status: row.status,
@@ -21,6 +25,18 @@ export function publicUser(row) {
 export async function findUserByUsername(username) {
   const { rows } = await query('SELECT * FROM users WHERE username = $1', [String(username || '').trim()])
   return rows[0] || null
+}
+
+export async function findUserByEmail(email) {
+  const { rows } = await query('SELECT * FROM users WHERE email = $1', [String(email || '').trim().toLowerCase()])
+  return rows[0] || null
+}
+
+export async function findUserByLogin(login) {
+  const value = String(login || '').trim()
+  if (!value) return null
+  if (value.includes('@')) return findUserByEmail(value.toLowerCase())
+  return findUserByUsername(value)
 }
 
 export async function findUserById(id) {
@@ -71,71 +87,153 @@ export async function authFromToken(token) {
 }
 
 export async function login(username, password, meta = {}) {
-  const user = await findUserByUsername(username)
-  if (!user) throw Object.assign(new Error('用户名或密码不对'), { status: 401 })
+  const user = await findUserByLogin(username)
+  if (!user) throw Object.assign(new Error('邮箱/账号或密码不对'), { status: 401 })
   if (user.status !== 'active') throw Object.assign(new Error('账号已停用'), { status: 403 })
   const ok = await verifyPassword(password, user.password_hash)
-  if (!ok) throw Object.assign(new Error('用户名或密码不对'), { status: 401 })
+  if (!ok) throw Object.assign(new Error('邮箱/账号或密码不对'), { status: 401 })
   await query('UPDATE users SET last_login_at = now(), updated_at = now() WHERE id = $1', [user.id])
   const session = await createSession(user.id, meta)
   return { user: publicUser(user), ...session }
 }
 
-export async function registerWithInvite({ username, password, displayName, inviteCode }, meta = {}) {
-  const cleanUser = String(username || '').trim()
-  const cleanPass = String(password || '')
-  const cleanName = String(displayName || cleanUser).trim().slice(0, 24) || cleanUser
-  const code = String(inviteCode || '').trim().toUpperCase()
+function sixDigitCode() {
+  return String(randomInt(100000, 1000000))
+}
 
-  if (!USERNAME_RE.test(cleanUser)) {
-    throw Object.assign(new Error('用户名需 3–24 位字母数字或下划线'), { status: 400 })
+export async function requestRegisterEmailCode(emailRaw, meta = {}) {
+  const emailCheck = validateQqEmail(emailRaw)
+  if (!emailCheck.ok) throw Object.assign(new Error(emailCheck.error), { status: 400 })
+  if (!mailConfigured()) {
+    throw Object.assign(new Error('邮件服务未配置，请联系管理员'), { status: 503 })
   }
+
+  const email = emailCheck.email
+  const existing = await findUserByEmail(email)
+  if (existing) throw Object.assign(new Error('该 QQ 邮箱已注册'), { status: 409 })
+
+  const { rows: recent } = await query(
+    `SELECT created_at FROM email_verifications
+     WHERE email = $1 AND purpose = 'register'
+     ORDER BY created_at DESC LIMIT 1`,
+    [email],
+  )
+  if (recent[0]) {
+    const elapsed = Date.now() - new Date(recent[0].created_at).getTime()
+    if (elapsed < CODE_COOLDOWN_MS) {
+      const wait = Math.ceil((CODE_COOLDOWN_MS - elapsed) / 1000)
+      throw Object.assign(new Error(`发送太频繁，请 ${wait} 秒后再试`), { status: 429 })
+    }
+  }
+
+  const code = sixDigitCode()
+  const codeHash = hashToken(code)
+  await query(
+    `INSERT INTO email_verifications (email, purpose, code_hash, expires_at, ip)
+     VALUES ($1, 'register', $2, now() + ($3::text || ' milliseconds')::interval, $4)`,
+    [email, codeHash, String(CODE_TTL_MS), meta.ip || null],
+  )
+  await sendQqVerificationEmail(email, code)
+  return { ok: true, email, expiresInSec: Math.floor(CODE_TTL_MS / 1000) }
+}
+
+async function consumeRegisterEmailCode(client, email, codeRaw) {
+  const code = String(codeRaw || '').trim()
+  if (!/^\d{6}$/.test(code)) {
+    throw Object.assign(new Error('请输入 6 位邮箱验证码'), { status: 400 })
+  }
+  const { rows } = await client.query(
+    `SELECT * FROM email_verifications
+     WHERE email = $1 AND purpose = 'register' AND consumed_at IS NULL
+     ORDER BY created_at DESC
+     LIMIT 1
+     FOR UPDATE`,
+    [email],
+  )
+  const row = rows[0]
+  if (!row) throw Object.assign(new Error('请先获取邮箱验证码'), { status: 400 })
+  if (new Date(row.expires_at).getTime() <= Date.now()) {
+    throw Object.assign(new Error('验证码已过期，请重新获取'), { status: 400 })
+  }
+  if (row.attempts >= 8) {
+    throw Object.assign(new Error('验证码尝试过多，请重新获取'), { status: 400 })
+  }
+  await client.query(`UPDATE email_verifications SET attempts = attempts + 1 WHERE id = $1`, [row.id])
+  if (row.code_hash !== hashToken(code)) {
+    throw Object.assign(new Error('邮箱验证码不正确'), { status: 400 })
+  }
+  await client.query(`UPDATE email_verifications SET consumed_at = now() WHERE id = $1`, [row.id])
+}
+
+export async function registerWithInvite(
+  { email, emailCode, password, displayName, inviteCode },
+  meta = {},
+) {
+  const emailCheck = validateQqEmail(email)
+  if (!emailCheck.ok) throw Object.assign(new Error(emailCheck.error), { status: 400 })
+  const nameCheck = validateDisplayName(displayName)
+  if (!nameCheck.ok) throw Object.assign(new Error(nameCheck.error), { status: 400 })
+
+  const cleanPass = String(password || '')
+  const invite = String(inviteCode || '').trim().toUpperCase()
   if (cleanPass.length < 8 || cleanPass.length > 72) {
     throw Object.assign(new Error('密码需 8–72 位'), { status: 400 })
   }
-  if (!code) throw Object.assign(new Error('需要邀请码才能注册'), { status: 400 })
+  if (!invite) throw Object.assign(new Error('需要邀请码才能注册'), { status: 400 })
 
+  const qqEmail = emailCheck.email
+  const cleanName = nameCheck.name
+  // Login id = QQ email; keeps one identity for mid-scale accounts.
+  const username = qqEmail
   const passwordHash = await hashPassword(cleanPass)
 
   const result = await withTransaction(async (client) => {
-    const inviteRes = await client.query(
-      `SELECT * FROM invite_codes WHERE code = $1 FOR UPDATE`,
-      [code],
-    )
-    const invite = inviteRes.rows[0]
-    if (!invite || invite.revoked_at) {
+    await consumeRegisterEmailCode(client, qqEmail, emailCode)
+
+    const inviteRes = await client.query(`SELECT * FROM invite_codes WHERE code = $1 FOR UPDATE`, [
+      invite,
+    ])
+    const inviteRow = inviteRes.rows[0]
+    if (!inviteRow || inviteRow.revoked_at) {
       throw Object.assign(new Error('邀请码无效'), { status: 400 })
     }
-    if (invite.expires_at && new Date(invite.expires_at).getTime() <= Date.now()) {
+    if (inviteRow.expires_at && new Date(inviteRow.expires_at).getTime() <= Date.now()) {
       throw Object.assign(new Error('邀请码已过期'), { status: 400 })
     }
-    if (invite.max_uses > 0 && invite.used_count >= invite.max_uses) {
+    if (inviteRow.max_uses > 0 && inviteRow.used_count >= inviteRow.max_uses) {
       throw Object.assign(new Error('邀请码已用完'), { status: 400 })
     }
 
-    const exists = await client.query('SELECT 1 FROM users WHERE username = $1', [cleanUser])
-    if (exists.rowCount) throw Object.assign(new Error('用户名已被占用'), { status: 409 })
+    const exists = await client.query(
+      `SELECT 1 FROM users WHERE username = $1 OR email = $2`,
+      [username, qqEmail],
+    )
+    if (exists.rowCount) throw Object.assign(new Error('该 QQ 邮箱已注册'), { status: 409 })
 
     const userRes = await client.query(
-      `INSERT INTO users (username, password_hash, display_name, role, status)
-       VALUES ($1, $2, $3, 'user', 'active')
+      `INSERT INTO users (username, email, password_hash, display_name, role, status)
+       VALUES ($1, $2, $3, $4, 'user', 'active')
        RETURNING *`,
-      [cleanUser, passwordHash, cleanName],
+      [username, qqEmail, passwordHash, cleanName],
     )
     const user = userRes.rows[0]
 
-    await client.query(
-      `INSERT INTO invite_redemptions (invite_id, user_id) VALUES ($1, $2)`,
-      [invite.id, user.id],
-    )
-    await client.query(
-      `UPDATE invite_codes SET used_count = used_count + 1 WHERE id = $1`,
-      [invite.id],
-    )
+    await client.query(`INSERT INTO invite_redemptions (invite_id, user_id) VALUES ($1, $2)`, [
+      inviteRow.id,
+      user.id,
+    ])
+    await client.query(`UPDATE invite_codes SET used_count = used_count + 1 WHERE id = $1`, [
+      inviteRow.id,
+    ])
     await client.query(
       `INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, detail, ip)
        VALUES ($1, 'user.register', 'user', $2, $3::jsonb, $4)`,
-      [user.id, user.id, JSON.stringify({ inviteId: invite.id, code }), meta.ip || null],
+      [
+        user.id,
+        user.id,
+        JSON.stringify({ inviteId: inviteRow.id, code: invite, email: qqEmail }),
+        meta.ip || null,
+      ],
     )
     return user
   })

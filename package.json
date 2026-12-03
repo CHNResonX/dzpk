@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
+    "nodemailer": "^10.6.3",
     "pg": "^8.23.1",
     "pinia": "^4.1.0",
     "three": "^0.187.0",

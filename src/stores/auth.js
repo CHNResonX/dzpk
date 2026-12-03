@@ -81,13 +81,29 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function register({ username, password, displayName, inviteCode }) {
+  async function sendEmailCode(email) {
+    busy.value = true
+    error.value = ''
+    try {
+      return await api('/api/auth/email-code', {
+        method: 'POST',
+        body: { email },
+      })
+    } catch (e) {
+      error.value = e.message
+      throw e
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function register({ email, emailCode, password, displayName, inviteCode }) {
     busy.value = true
     error.value = ''
     try {
       const data = await api('/api/auth/register', {
         method: 'POST',
-        body: { username, password, displayName, inviteCode },
+        body: { email, emailCode, password, displayName, inviteCode },
       })
       persistToken(data.token)
       user.value = data.user
@@ -126,6 +142,7 @@ export const useAuthStore = defineStore('auth', () => {
     canCreateHumanRoom,
     refreshMe,
     login,
+    sendEmailCode,
     register,
     logout,
     adminFetch,

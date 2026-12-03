@@ -5,6 +5,7 @@ import {
   listUsers,
   login,
   registerWithInvite,
+  requestRegisterEmailCode,
   revokeInvite,
   revokeSessionByToken,
   setUserStatus,
@@ -55,11 +56,19 @@ export async function handleApiRequest(req, res, ctx = {}) {
       return true
     }
 
+    if (method === 'POST' && path === '/api/auth/email-code') {
+      const body = (await readBody(req)) || {}
+      const result = await requestRegisterEmailCode(body.email, meta(req))
+      sendJson(res, 200, result)
+      return true
+    }
+
     if (method === 'POST' && path === '/api/auth/register') {
       const body = (await readBody(req)) || {}
       const result = await registerWithInvite(
         {
-          username: body.username,
+          email: body.email,
+          emailCode: body.emailCode,
           password: body.password,
           displayName: body.displayName,
           inviteCode: body.inviteCode,
@@ -77,7 +86,7 @@ export async function handleApiRequest(req, res, ctx = {}) {
 
     if (method === 'POST' && path === '/api/auth/login') {
       const body = (await readBody(req)) || {}
-      const result = await login(body.username, body.password, meta(req))
+      const result = await login(body.username || body.email, body.password, meta(req))
       setSessionCookie(res, result.token, result.expiresAt)
       sendJson(res, 200, {
         user: result.user,
