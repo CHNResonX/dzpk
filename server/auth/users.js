@@ -19,6 +19,7 @@ export function publicUser(row) {
     status: row.status,
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,
+    lastSeenAt: row.last_seen_at || null,
   }
 }
 
@@ -42,6 +43,18 @@ export async function findUserByLogin(login) {
 export async function findUserById(id) {
   const { rows } = await query('SELECT * FROM users WHERE id = $1', [id])
   return rows[0] || null
+}
+
+export async function getUserLastSeenAt(userId) {
+  const { rows } = await query(
+    `SELECT last_seen_at
+     FROM sessions
+     WHERE user_id = $1
+     ORDER BY last_seen_at DESC
+     LIMIT 1`,
+    [userId],
+  )
+  return rows[0]?.last_seen_at || null
 }
 
 export async function createSession(userId, { ip, userAgent } = {}) {
@@ -322,15 +335,23 @@ export async function listUsers({ limit = 50, offset = 0, q = '' } = {}) {
   let where = ''
   if (needle) {
     params.push(`%${needle}%`)
-    where = `WHERE username ILIKE $1 OR display_name ILIKE $1`
+    where = `WHERE u.username ILIKE $1 OR u.display_name ILIKE $1 OR COALESCE(u.email::text, '') ILIKE $1`
   }
   params.push(Math.min(200, Math.max(1, Number(limit) || 50)))
   params.push(Math.max(0, Number(offset) || 0))
   const { rows } = await query(
-    `SELECT id, username, display_name, role, status, created_at, last_login_at
-     FROM users
+    `SELECT u.id, u.username, u.email, u.display_name, u.role, u.status,
+            u.created_at, u.last_login_at, s.last_seen_at
+     FROM users u
+     LEFT JOIN LATERAL (
+       SELECT last_seen_at
+       FROM sessions
+       WHERE user_id = u.id
+       ORDER BY last_seen_at DESC
+       LIMIT 1
+     ) s ON true
      ${where}
-     ORDER BY created_at DESC
+     ORDER BY u.created_at DESC
      LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
   )

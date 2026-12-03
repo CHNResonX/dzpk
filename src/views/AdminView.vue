@@ -34,10 +34,34 @@ const modalStack = ref([]) // [{ type: 'room'|'user', ... }, ...]
 const ready = computed(() => auth.ready)
 const needLogin = computed(() => ready.value && !auth.isAdmin)
 const liveCount = computed(() => realtime.liveCount)
+const onlineUserCount = computed(() => realtime.onlineUserCount)
 const lastRefreshAt = computed(() => realtime.lastPushAt || metaSyncedAt.value)
 const metaSyncedAt = ref(null)
 const drawer = computed(() => modalStack.value[modalStack.value.length - 1] || null)
 const canGoBack = computed(() => modalStack.value.length > 1)
+
+const onlineByUserId = computed(() => {
+  const map = new Map()
+  for (const row of realtime.onlineUsers || []) {
+    if (row?.userId) map.set(row.userId, row)
+  }
+  return map
+})
+
+const usersView = computed(() => {
+  const list = (users.value || []).map((u) => {
+    const presence = onlineByUserId.value.get(u.id) || null
+    return {
+      ...u,
+      online: Boolean(presence?.connected),
+      presence,
+    }
+  })
+  return list.sort((a, b) => {
+    if (a.online !== b.online) return a.online ? -1 : 1
+    return String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || ''))
+  })
+})
 
 const tabs = [
   { id: 'overview', label: '总览' },
@@ -98,6 +122,19 @@ function modeLabel(mode) {
 function roleLabel(role) {
   if (role === 'admin') return '管理员'
   return '用户'
+}
+
+function presenceLabel(user) {
+  if (user?.online || user?.presence?.connected) {
+    const code = user.presence?.roomCode
+    const mode = user.presence?.mode ? modeLabel(user.presence.mode) : ''
+    const stage = user.presence?.stage ? stageLabel(user.presence.stage) : ''
+    return ['在线', code ? `桌 ${code}` : null, mode, stage].filter(Boolean).join(' · ')
+  }
+  if (user?.presence && !user.presence.connected) {
+    return user.presence.roomCode ? `离线（仍在桌 ${user.presence.roomCode}）` : '离线'
+  }
+  return '离线'
 }
 
 function stageLabel(stage) {
@@ -558,6 +595,22 @@ watch(
   },
 )
 
+watch(
+  () => realtime.onlineUsers,
+  (rows) => {
+    const top = drawer.value
+    if (!top || top.type !== 'user' || !top.user?.id) return
+    const presence = (rows || []).find((u) => u.userId === top.user.id) || null
+    setTopModal({
+      user: {
+        ...top.user,
+        online: Boolean(presence?.connected),
+        presence,
+      },
+    })
+  },
+)
+
 watch(tab, () => {
   if (!auth.isAdmin) return
   if (tab.value === 'users' || tab.value === 'invites' || tab.value === 'overview' || tab.value === 'rooms') {
@@ -613,7 +666,7 @@ onBeforeUnmount(() => {
         <h1>后台管理</h1>
         <p v-if="auth.isAdmin" class="head-sub">
           {{ auth.user?.displayName || auth.user?.username }}
-          · 在线 {{ liveCount }} 桌
+          · 在线 {{ liveCount }} 桌 / {{ onlineUserCount }} 人
           ·
           <span :class="realtime.connected ? 'live-dot' : 'off-dot'">
             {{ realtime.connected ? '实时已连接' : '正在重连…' }}
@@ -677,6 +730,11 @@ onBeforeUnmount(() => {
             <p class="muted">活跃 / 总数 · 管理员 {{ stats.users.admins }}</p>
           </article>
           <article class="stat-card">
+            <h3>在线玩家</h3>
+            <p class="stat">{{ onlineUserCount }}</p>
+            <p class="muted">已登录且当前在牌桌中</p>
+          </article>
+          <article class="stat-card">
             <h3>邀请码</h3>
             <p class="stat">{{ stats.invites.invites_usable }}</p>
             <p class="muted">可用 · 未作废 {{ stats.invites.invites_active }}</p>
@@ -690,7 +748,7 @@ onBeforeUnmount(() => {
           </article>
         </div>
         <p v-else class="muted panel">总览需要数据库；牌桌页仍可查看当前在线桌。</p>
-        <p class="hint-line">牌桌状态实时推送；用户与邀请码可点「同步账号数据」，或切换页签时自动拉取。</p>
+        <p class="hint-line">牌桌与用户在线状态实时推送；邀请码可点「同步账号数据」，或切换页签时自动拉取。</p>
       </section>
 
       <section v-if="tab === 'invites'" class="panel">
@@ -737,33 +795,40 @@ onBeforeUnmount(() => {
       <section v-if="tab === 'users'" class="panel">
         <div class="section-head">
           <h2>用户</h2>
-          <p class="muted">点击一行查看历史对局</p>
+          <p class="muted">在线状态实时更新 · 当前在线 {{ onlineUserCount }} 人</p>
         </div>
         <form class="toolbar" @submit.prevent="loadAll()">
           <label class="grow">
             搜索
-            <input v-model.trim="userQuery" placeholder="用户名 / 显示名" />
+            <input v-model.trim="userQuery" placeholder="用户名 / 显示名 / 邮箱" />
           </label>
           <button class="toolbar-btn" type="submit">查找</button>
         </form>
 
-        <div v-if="!users.length" class="empty">没有匹配用户</div>
+        <div v-if="!usersView.length" class="empty">没有匹配用户</div>
         <ul v-else class="data-list">
           <li
-            v-for="u in users"
+            v-for="u in usersView"
             :key="u.id"
             class="data-row clickable"
+            :class="{ 'row-live': u.online }"
             @click="openUserDetail(u.id)"
           >
             <div class="data-main">
               <div class="data-title">
                 <strong>{{ u.displayName }}</strong>
+                <span class="badge" :class="u.online ? 'ok-badge' : 'soft'">
+                  {{ u.online ? '在线' : '离线' }}
+                </span>
                 <span class="badge" :class="u.status === 'active' ? 'ok-badge' : 'bad'">
                   {{ u.status === 'active' ? '正常' : '停用' }}
                 </span>
               </div>
               <p class="meta">
-                @{{ u.username }} · {{ roleLabel(u.role) }} · 最近登录 {{ formatTime(u.lastLoginAt) }}
+                @{{ u.username }} · {{ roleLabel(u.role) }}
+                · {{ presenceLabel(u) }}
+                · 最近登录 {{ formatTime(u.lastLoginAt) }}
+                <template v-if="u.lastSeenAt"> · 会话 {{ formatTime(u.lastSeenAt) }}</template>
               </p>
             </div>
             <span class="chevron" aria-hidden="true">详情</span>
@@ -1132,8 +1197,33 @@ onBeforeUnmount(() => {
               <div><span class="k">账号</span>@{{ drawer.user.username }}</div>
               <div><span class="k">显示名</span>{{ drawer.user.displayName || '—' }}</div>
               <div><span class="k">角色</span>{{ roleLabel(drawer.user.role) }}</div>
-              <div><span class="k">状态</span>{{ drawer.user.status === 'active' ? '正常' : '停用' }}</div>
+              <div><span class="k">账号状态</span>{{ drawer.user.status === 'active' ? '正常' : '停用' }}</div>
+              <div>
+                <span class="k">在线状态</span>
+                <span :class="drawer.user.online ? 'live-dot' : 'off-dot'">
+                  {{ presenceLabel(drawer.user) }}
+                </span>
+              </div>
+              <div>
+                <span class="k">当前牌桌</span>
+                <template v-if="drawer.user.presence?.roomCode">
+                  <button
+                    type="button"
+                    class="ghost linkish-btn"
+                    @click="openRoomDetail(drawer.user.presence.roomCode, { push: true })"
+                  >
+                    {{ drawer.user.presence.roomCode }}
+                  </button>
+                  · {{ modeLabel(drawer.user.presence.mode) }}
+                  · {{ stageLabel(drawer.user.presence.stage) }}
+                  <template v-if="drawer.user.presence.seat != null">
+                    · {{ Number(drawer.user.presence.seat) + 1 }} 号
+                  </template>
+                </template>
+                <template v-else>—</template>
+              </div>
               <div><span class="k">最近登录</span>{{ formatTime(drawer.user.lastLoginAt) }}</div>
+              <div><span class="k">会话活跃</span>{{ formatTime(drawer.user.lastSeenAt) }}</div>
               <div><span class="k">用户 ID</span><code class="id-chip">{{ drawer.user.id }}</code></div>
             </div>
 
@@ -1932,6 +2022,17 @@ input:focus {
 
 .mini-list .meta {
   margin-top: 4px;
+}
+
+.linkish-btn {
+  display: inline;
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--gold);
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .linkish {

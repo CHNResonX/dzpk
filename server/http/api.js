@@ -5,6 +5,7 @@ import {
   createInvite,
   createSession,
   findUserById,
+  getUserLastSeenAt,
   listInvites,
   listUsers,
   login,
@@ -155,12 +156,31 @@ export async function handleApiRequest(req, res, ctx = {}) {
 
     if (method === 'GET' && path === '/api/admin/users') {
       await requireAdmin(req)
-      const users = await listUsers({
-        limit: url.searchParams.get('limit'),
-        offset: url.searchParams.get('offset'),
-        q: url.searchParams.get('q'),
+      const onlineUsers = ctx.hub?.listOnlineUsers?.() || []
+      const onlineById = new Map(onlineUsers.map((u) => [u.userId, u]))
+      const users = (
+        await listUsers({
+          limit: url.searchParams.get('limit'),
+          offset: url.searchParams.get('offset'),
+          q: url.searchParams.get('q'),
+        })
+      ).map((user) => {
+        const presence = onlineById.get(user.id)
+        return {
+          ...user,
+          online: Boolean(presence?.connected),
+          presence: presence || null,
+        }
       })
-      sendJson(res, 200, { users })
+      users.sort((a, b) => {
+        if (a.online !== b.online) return a.online ? -1 : 1
+        return String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || ''))
+      })
+      sendJson(res, 200, {
+        users,
+        onlineUsers,
+        onlineUserCount: onlineUsers.filter((u) => u.connected).length,
+      })
       return true
     }
 
@@ -178,14 +198,23 @@ export async function handleApiRequest(req, res, ctx = {}) {
       }
       let hostedRooms = []
       let hands = []
+      let lastSeenAt = null
       try {
         hostedRooms = await listRoomsByHostUserId(userId, { limit: 80 })
         hands = await listHandsByUserId(userId, { limit: 80 })
+        lastSeenAt = await getUserLastSeenAt(userId)
       } catch (error) {
         console.error('[dzpk] admin user detail db', error)
       }
+      const presence =
+        (ctx.hub?.listOnlineUsers?.() || []).find((u) => u.userId === userId) || null
       sendJson(res, 200, {
-        user: publicUser(row),
+        user: {
+          ...publicUser(row),
+          lastSeenAt,
+          online: Boolean(presence?.connected),
+          presence,
+        },
         hostedRooms,
         hands,
       })

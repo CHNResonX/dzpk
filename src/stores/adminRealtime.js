@@ -14,6 +14,8 @@ export function useAdminRealtime() {
   const connected = ref(false)
   const liveRooms = ref([])
   const liveCount = ref(0)
+  const onlineUsers = ref([])
+  const onlineUserCount = ref(0)
   const lastPushAt = ref(null)
   const watchingCode = ref('')
   const roomDetail = ref(null)
@@ -38,6 +40,10 @@ export function useAdminRealtime() {
           stale: false,
         }))
         liveCount.value = Number(message.liveCount ?? liveRooms.value.length)
+        onlineUsers.value = Array.isArray(message.onlineUsers) ? message.onlineUsers : []
+        onlineUserCount.value = Number(
+          message.onlineUserCount ?? onlineUsers.value.filter((u) => u.connected).length,
+        )
         lastPushAt.value = new Date(message.at || Date.now())
         break
       case 'adminRoom':
@@ -134,6 +140,8 @@ export function useAdminRealtime() {
     connected,
     liveRooms,
     liveCount,
+    onlineUsers,
+    onlineUserCount,
     lastPushAt,
     watchingCode,
     roomDetail,

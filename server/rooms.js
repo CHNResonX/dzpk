@@ -147,10 +147,13 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   function sendAdminSnapshot(socket) {
     const live = listLiveRooms()
+    const onlineUsers = listOnlineUsers()
     send(socket, {
       type: 'adminUpdate',
       rooms: live,
       liveCount: live.length,
+      onlineUsers,
+      onlineUserCount: onlineUsers.length,
       at: Date.now(),
     })
     if (socket.adminRoomCode) {
@@ -167,10 +170,13 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     adminNotifyTimer = null
     if (!adminSockets.size) return
     const live = listLiveRooms()
+    const onlineUsers = listOnlineUsers()
     const payload = {
       type: 'adminUpdate',
       rooms: live,
       liveCount: live.length,
+      onlineUsers,
+      onlineUserCount: onlineUsers.length,
       at: Date.now(),
     }
     for (const socket of [...adminSockets]) {
@@ -1455,6 +1461,33 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return [...rooms.values()].map(liveRoomSummary)
   }
 
+  /** Logged-in humans currently in a live room (by account id). */
+  function listOnlineUsers() {
+    const byUser = new Map()
+    for (const room of rooms.values()) {
+      for (const player of room.players.values()) {
+        if (player.bot || !player.userId) continue
+        const prev = byUser.get(player.userId)
+        // Prefer a connected presence over a stale offline seat in another room.
+        if (prev?.connected && !player.connected) continue
+        byUser.set(player.userId, {
+          userId: player.userId,
+          name: player.name,
+          connected: Boolean(player.connected),
+          roomCode: room.code,
+          mode: room.mode === 'bots' ? 'bots' : 'human',
+          stage: room.hand?.stage || 'idle',
+          seat: player.seat,
+          stack: player.stack,
+        })
+      }
+    }
+    return [...byUser.values()].sort((a, b) => {
+      if (a.connected !== b.connected) return a.connected ? -1 : 1
+      return String(a.roomCode).localeCompare(String(b.roomCode))
+    })
+  }
+
   function getLiveRoomDetail(code) {
     const room = rooms.get(String(code ?? ''))
     if (!room) return null
@@ -1542,7 +1575,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     wss.close()
   }
 
-  return { handleUpgrade, close, forceCloseRoom, listLiveRooms, getLiveRoomDetail }
+  return { handleUpgrade, close, forceCloseRoom, listLiveRooms, listOnlineUsers, getLiveRoomDetail }
 }
 
 export function isRoomSocketRequest(request) {
