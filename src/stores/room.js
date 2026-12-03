@@ -8,6 +8,7 @@ const PLAYER_ID_KEY = 'dzpk.playerId'
 const RECONNECT_DELAY_MS = 1500
 const ERROR_VISIBLE_MS = 3000
 const REPLACED_CLOSE_CODE = 4000
+const ROOM_CLOSED_CODE = 4001
 
 function socketUrl() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -69,6 +70,7 @@ export const useRoomStore = defineStore('room', () => {
   const playerName = ref(getString(PrefKey.name, ''))
   const lastError = ref('')
   const replaced = ref(false)
+  const roomClosedReason = ref('')
   const clockOffset = ref(0)
   /** Ephemeral seat flourishes `{ seat, action, reverse, playerId, _t }`. */
   const chipPlayEvent = shallowRef(null)
@@ -126,6 +128,9 @@ export const useRoomStore = defineStore('room', () => {
           _t: Date.now(),
         }
         break
+      case 'roomClosed':
+        markRoomClosed(message.reason || '这张牌桌已被关闭')
+        break
       case 'error':
         if (pendingJoin) {
           pendingJoin.reject(new Error(message.message))
@@ -135,6 +140,14 @@ export const useRoomStore = defineStore('room', () => {
         }
         break
     }
+  }
+
+  function markRoomClosed(reason) {
+    stayInRoom = false
+    clearTimeout(reconnectTimer)
+    roomClosedReason.value = String(reason || '这张牌桌已被关闭')
+    room.value = null
+    roomCode.value = ''
   }
 
   function connect() {
@@ -165,6 +178,10 @@ export const useRoomStore = defineStore('room', () => {
         if (event.code === REPLACED_CLOSE_CODE) {
           replaced.value = true
           stayInRoom = false
+          return
+        }
+        if (event.code === ROOM_CLOSED_CODE) {
+          if (!roomClosedReason.value) markRoomClosed('管理员已强制关闭此牌桌')
           return
         }
         if (stayInRoom) scheduleReconnect()
@@ -210,6 +227,7 @@ export const useRoomStore = defineStore('room', () => {
     playerName.value = message.name
     setString(PrefKey.name, message.name)
     replaced.value = false
+    roomClosedReason.value = ''
     await connect()
     const joinId =
       message.type === 'join' ? readRoomPlayerId(message.code) || playerId.value : playerId.value
@@ -242,6 +260,7 @@ export const useRoomStore = defineStore('room', () => {
     }
     room.value = null
     roomCode.value = ''
+    roomClosedReason.value = ''
   }
 
   return {
@@ -253,6 +272,7 @@ export const useRoomStore = defineStore('room', () => {
     playerName,
     lastError,
     replaced,
+    roomClosedReason,
     clockOffset,
     chipPlayEvent,
     mySeat,

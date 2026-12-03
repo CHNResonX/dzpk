@@ -83,7 +83,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   store.load().then((saved) => {
     for (const snapshot of saved) {
       if (!snapshot?.code || rooms.has(snapshot.code)) continue
-      rooms.set(snapshot.code, restoreRoom(snapshot))
+      const room = restoreRoom(snapshot)
+      rooms.set(snapshot.code, room)
+      syncRoomDb(room)
     }
     if (saved.length) console.log(`[dzpk] restored ${rooms.size} room(s)`)
   })
@@ -1176,26 +1178,64 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     store.schedule()
   }
 
-  function forceCloseRoom(code) {
+  function forceCloseRoom(code, reason = '管理员已强制关闭此牌桌') {
     const room = rooms.get(String(code ?? ''))
     if (!room) return false
     clearTimeout(room.cleanupTimer)
     clearTurnTimers(room)
     clearTimeout(room.nextHandTimer)
+    const message = {
+      type: 'roomClosed',
+      code: room.code,
+      reason: String(reason || '管理员已强制关闭此牌桌'),
+    }
     for (const player of room.players.values()) {
-      if (player.socket) {
+      if (!player.socket) continue
+      try {
+        send(player.socket, message)
+      } catch {
+        // ignore
+      }
+    }
+    // Give clients a tick to paint the notice before the socket drops.
+    setTimeout(() => {
+      for (const player of room.players.values()) {
+        if (!player.socket) continue
         try {
           player.socket.close(4001, 'room closed')
         } catch {
           // ignore
         }
       }
-    }
+    }, 120)
     rooms.delete(room.code)
     syncRoomDb(room, 'closed')
     closeRoomByCode(room.code).catch((error) => console.error('[dzpk] force close db', error))
     store.schedule()
     return true
+  }
+
+  /** Admin-facing live snapshot (works even when Postgres is down). */
+  function listLiveRooms() {
+    return [...rooms.values()].map((room) => {
+      const counts = roomCounts(room)
+      const host = room.hostId ? room.players.get(room.hostId) : null
+      return {
+        id: room.dbId || `live:${room.code}`,
+        code: room.code,
+        mode: room.mode === 'bots' ? 'bots' : 'human',
+        status: isHandLive(room.hand) ? 'live' : 'open',
+        title: room.title || '',
+        human_count: counts.humanCount,
+        seat_count: counts.seatCount,
+        player_count: counts.playerCount,
+        host_user_id: room.hostUserId || null,
+        host_display_name: host?.name || null,
+        host_username: null,
+        updated_at: new Date().toISOString(),
+        live: true,
+      }
+    })
   }
 
   function handleUpgrade(request, socket, head) {
@@ -1214,7 +1254,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     wss.close()
   }
 
-  return { handleUpgrade, close, forceCloseRoom }
+  return { handleUpgrade, close, forceCloseRoom, listLiveRooms }
 }
 
 export function isRoomSocketRequest(request) {

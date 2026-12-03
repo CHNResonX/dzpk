@@ -190,14 +190,37 @@ export async function handleApiRequest(req, res, ctx = {}) {
 
     if (method === 'GET' && path === '/api/admin/rooms') {
       await requireAdmin(req)
-      const rooms = await listRooms({
-        status: url.searchParams.get('status'),
-        mode: url.searchParams.get('mode'),
-        q: url.searchParams.get('q'),
-        limit: url.searchParams.get('limit'),
-        offset: url.searchParams.get('offset'),
+      const status = url.searchParams.get('status')
+      const mode = url.searchParams.get('mode')
+      const q = String(url.searchParams.get('q') || '').trim().toLowerCase()
+      const live = ctx.hub?.listLiveRooms?.() || []
+      let dbRooms = []
+      try {
+        dbRooms = await listRooms({
+          status,
+          mode,
+          q: url.searchParams.get('q'),
+          limit: url.searchParams.get('limit'),
+          offset: url.searchParams.get('offset'),
+        })
+      } catch (error) {
+        console.error('[dzpk] admin listRooms db failed', error)
+      }
+      const byCode = new Map()
+      for (const row of dbRooms) byCode.set(row.code, row)
+      for (const row of live) {
+        if (status && row.status !== status) continue
+        if (mode && row.mode !== mode) continue
+        if (q && !`${row.code} ${row.title || ''}`.toLowerCase().includes(q)) continue
+        byCode.set(row.code, { ...(byCode.get(row.code) || {}), ...row })
+      }
+      const rooms = [...byCode.values()].sort((a, b) => {
+        const aLive = a.live || a.status === 'live' || a.status === 'open' ? 1 : 0
+        const bLive = b.live || b.status === 'live' || b.status === 'open' ? 1 : 0
+        if (aLive !== bLive) return bLive - aLive
+        return String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
       })
-      sendJson(res, 200, { rooms })
+      sendJson(res, 200, { rooms, liveCount: live.length })
       return true
     }
 

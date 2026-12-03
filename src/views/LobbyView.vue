@@ -1,10 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { PrefKey, getString } from '../prefs.js'
+import { PrefKey, getFlag, getString, setFlag } from '../prefs.js'
 import { useAuthStore } from '../stores/auth'
 import { useRoomStore } from '../stores/room'
 import { PokerScene } from '../three/PokerScene'
+
+const LAB_OPEN_KEY = 'dzpk.labsOpen'
 
 const store = useRoomStore()
 const auth = useAuthStore()
@@ -17,6 +19,7 @@ const busy = ref(false)
 const error = ref('')
 const stageEl = ref(null)
 const showLabs = import.meta.env.DEV
+const labsOpen = ref(showLabs ? getFlag(LAB_OPEN_KEY, false) : false)
 const authTab = ref('login')
 const username = ref('')
 const password = ref('')
@@ -25,7 +28,16 @@ const displayName = ref('')
 const email = ref('')
 const emailCode = ref('')
 const codeCooldown = ref(0)
+const acceptedTerms = ref(false)
 let codeTimer = null
+
+const labLinks = [
+  { name: 'pose-lab', label: '手牌姿态' },
+  { name: 'seat-lab', label: '座位布局' },
+  { name: 'char-pose-lab', label: '角色坐姿' },
+  { name: 'table-lab', label: '牌桌' },
+  { name: 'seat-slot-lab', label: '座位分区' },
+]
 
 const validCode = computed(() => /^\d{6}$/.test(code.value))
 const lanUrl = computed(() => store.shareUrls[0] ?? '')
@@ -34,8 +46,13 @@ const tableName = computed(() =>
   auth.isLoggedIn ? String(auth.user?.displayName || '').trim() : String(name.value || '').trim(),
 )
 const canEnter = computed(() => Boolean(tableName.value))
+const canSubmitAuth = computed(() => acceptedTerms.value && !auth.busy)
 
 let scene = null
+
+watch(labsOpen, (open) => {
+  if (showLabs) setFlag(LAB_OPEN_KEY, open)
+})
 
 onMounted(async () => {
   await auth.refreshMe()
@@ -136,6 +153,10 @@ async function sendCode() {
 
 async function submitAuth() {
   error.value = ''
+  if (!acceptedTerms.value) {
+    error.value = '请先阅读并勾选须知规定'
+    return
+  }
   try {
     if (authTab.value === 'login') {
       await auth.login(username.value || email.value, password.value)
@@ -159,6 +180,27 @@ async function submitAuth() {
   <main class="lobby">
     <div ref="stageEl" class="lobby-stage" aria-hidden="true" />
     <div class="lobby-frost" aria-hidden="true" />
+
+    <div v-if="showLabs" class="labs-dock">
+      <button
+        type="button"
+        class="labs-toggle"
+        :aria-expanded="labsOpen"
+        @click="labsOpen = !labsOpen"
+      >
+        {{ labsOpen ? '收起实验室' : '实验室' }}
+      </button>
+      <nav v-if="labsOpen" class="labs-panel" aria-label="开发实验室">
+        <router-link
+          v-for="lab in labLinks"
+          :key="lab.name"
+          class="labs-link"
+          :to="{ name: lab.name }"
+        >
+          {{ lab.label }}
+        </router-link>
+      </nav>
+    </div>
 
     <div class="lobby-content">
       <section class="intro">
@@ -190,6 +232,7 @@ async function submitAuth() {
           </p>
 
           <button
+            v-if="auth.isLoggedIn"
             type="button"
             class="primary"
             :disabled="busy || !canEnter || !auth.canCreateHumanRoom"
@@ -198,24 +241,26 @@ async function submitAuth() {
             创建真人牌局
           </button>
           <button type="button" :disabled="busy || !canEnter" @click="createBots">进入人机练习房</button>
-          <p v-if="!auth.canCreateHumanRoom" class="hint">没有账号？用邀请码注册后即可开真人桌。</p>
+          <p v-if="!auth.isLoggedIn" class="hint">登录后可创建/加入真人牌局；游客只能进人机练习房。</p>
 
-          <div class="divider"><span>或者加入朋友的牌桌</span></div>
+          <template v-if="auth.isLoggedIn">
+            <div class="divider"><span>或者加入朋友的牌桌</span></div>
 
-          <label class="field">
-            <span>牌桌编号</span>
-            <input
-              :value="code"
-              inputmode="numeric"
-              maxlength="6"
-              placeholder="6 位数字"
-              class="code-input"
-              @input="onCodeInput"
-            />
-          </label>
-          <button type="submit" :disabled="busy || !canEnter || !validCode">加入牌桌</button>
+            <label class="field">
+              <span>牌桌编号</span>
+              <input
+                :value="code"
+                inputmode="numeric"
+                maxlength="6"
+                placeholder="6 位数字"
+                class="code-input"
+                @input="onCodeInput"
+              />
+            </label>
+            <button type="submit" :disabled="busy || !canEnter || !validCode">加入牌桌</button>
+          </template>
 
-          <p v-if="error" class="error">{{ error }}</p>
+          <p v-if="error && auth.isLoggedIn" class="error">{{ error }}</p>
         </form>
 
         <section v-if="!auth.isLoggedIn" class="panel auth-panel">
@@ -281,22 +326,42 @@ async function submitAuth() {
               <span>密码</span>
               <input v-model="password" type="password" autocomplete="current-password" />
             </label>
-            <button class="primary" type="submit" :disabled="auth.busy">
+
+            <div class="terms-box">
+              <p class="terms-title">须知规定</p>
+              <ul class="terms-list">
+                <li>本站仅供亲友娱乐与规则练习，不涉及真实货币下注或兑换。</li>
+                <li>禁止利用本站从事任何赌博、诈骗或违法活动。</li>
+                <li>账号仅限本人使用；昵称、发言请文明，管理员可停用违规账号。</li>
+                <li>邀请码注册为私人邀请制，请勿公开传播邀请码。</li>
+                <li>服务可能随时调整或中断，不对游戏结果与数据完整性作保证。</li>
+              </ul>
+              <label class="terms-check">
+                <input v-model="acceptedTerms" type="checkbox" />
+                <span>我已阅读并同意上述须知规定</span>
+              </label>
+            </div>
+
+            <button class="primary" type="submit" :disabled="!canSubmitAuth">
               {{ authTab === 'login' ? '登录' : '注册并登录' }}
             </button>
+            <p v-if="error" class="error">{{ error }}</p>
           </form>
         </section>
       </div>
 
-      <p v-if="lanUrl" class="lan">
+      <p v-if="auth.isLoggedIn && lanUrl" class="lan">
         朋友在浏览器打开 <code>{{ lanUrl }}</code>，输入编号即可加入
       </p>
 
-      <template v-if="showLabs">
-        <p class="dev-link">
-          <router-link :to="{ name: 'pose-lab' }">手牌姿态实验室</router-link>
+      <footer class="disclaimer">
+        <p>
+          <strong>免责声明：</strong>
+          本网站为私人娱乐与德州扑克规则练习用途，不提供真实货币赌博、充值、提现或任何形式的有奖竞技。
+          页面中的筹码与输赢仅为虚拟演示，不具有财产价值。使用者应遵守所在地法律法规；如当地禁止相关内容，请立即停止访问。
+          站方不对因使用本站产生的任何直接或间接损失承担责任。
         </p>
-      </template>
+      </footer>
     </div>
   </main>
 </template>
@@ -308,7 +373,7 @@ async function submitAuth() {
   width: 100%;
   min-height: 100vh;
   min-height: 100dvh;
-  overflow: clip;
+  overflow-x: clip;
 }
 
 .lobby-stage {
@@ -336,6 +401,57 @@ async function submitAuth() {
   -webkit-backdrop-filter: blur(16px) saturate(1.15);
 }
 
+.labs-dock {
+  position: fixed;
+  z-index: 5;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  left: max(12px, env(safe-area-inset-left, 0px));
+  display: grid;
+  gap: 8px;
+  max-width: min(280px, calc(100vw - 24px));
+}
+
+.labs-toggle {
+  justify-self: start;
+  min-height: 36px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(14, 20, 17, 0.72);
+  color: var(--gold);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 13px;
+}
+
+.labs-panel {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(14, 20, 17, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.labs-link {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 14px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.labs-link:hover,
+.labs-link.router-link-active {
+  color: var(--gold);
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .lobby-content {
   position: relative;
   z-index: 2;
@@ -343,17 +459,18 @@ async function submitAuth() {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
   align-content: center;
-  align-items: start;
+  align-items: center;
   gap: 48px 64px;
   max-width: 980px;
   min-height: 100vh;
   min-height: 100dvh;
   margin: 0 auto;
-  padding: 64px 32px;
+  padding: 64px 32px 28px;
 }
 
 .intro {
   min-width: 0;
+  align-self: center;
 }
 
 .eyebrow {
@@ -392,6 +509,7 @@ h1 {
 .side {
   display: grid;
   gap: 14px;
+  align-self: center;
 }
 
 .panel {
@@ -518,27 +636,101 @@ input:focus {
   white-space: nowrap;
 }
 
-.lan,
-.dev-link {
+.terms-box {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.terms-title {
+  margin: 0;
+  font-size: 13px;
+  color: var(--gold);
+}
+
+.terms-list {
+  margin: 0;
+  padding-left: 1.1em;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.terms-list li + li {
+  margin-top: 4px;
+}
+
+.terms-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.terms-check input {
+  width: auto;
+  margin-top: 2px;
+  flex: none;
+}
+
+.lan {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--text-dim);
   font-size: 14px;
 }
 
-.dev-link a {
-  color: var(--gold);
+.disclaimer {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(8, 12, 10, 0.45);
+}
+
+.disclaimer p {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.disclaimer strong {
+  color: rgba(255, 255, 255, 0.78);
+  font-weight: 600;
 }
 
 @media (max-width: 760px) {
   .lobby-content {
     grid-template-columns: 1fr;
+    align-content: start;
+    align-items: stretch;
     gap: 20px;
     padding:
-      max(24px, calc(env(safe-area-inset-top, 0px) + 16px))
+      max(64px, calc(env(safe-area-inset-top, 0px) + 56px))
       max(16px, env(safe-area-inset-right, 0px))
       max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px))
       max(16px, env(safe-area-inset-left, 0px));
+  }
+
+  .intro {
+    align-self: start;
+  }
+
+  .labs-dock {
+    max-width: min(220px, calc(100vw - 88px));
+  }
+
+  .labs-panel {
+    max-height: min(50vh, 320px);
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
   }
 }
 </style>

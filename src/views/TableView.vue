@@ -1175,9 +1175,17 @@ function dealManual() {
 
     <p v-if="store.lastError" class="toast">{{ store.lastError }}</p>
 
-    <div v-if="joinError || store.replaced" class="blocker">
+    <div v-if="joinError || store.replaced || store.roomClosedReason" class="blocker">
       <div class="blocker-card">
-        <p>{{ store.replaced ? '你在另一个窗口进入了这张牌桌' : `进不去这张牌桌：${joinError}` }}</p>
+        <p>
+          {{
+            store.roomClosedReason
+              ? store.roomClosedReason
+              : store.replaced
+                ? '你在另一个窗口进入了这张牌桌'
+                : `进不去这张牌桌：${joinError}`
+          }}
+        </p>
         <button type="button" class="primary" @click="leave">回到大厅</button>
       </div>
     </div>
