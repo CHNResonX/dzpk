@@ -28,13 +28,15 @@ const pwdBusy = ref(false)
 const closingCode = ref('')
 const refreshing = ref(false)
 
-const drawer = ref(null) // { type: 'room'|'user', ... }
+const modalStack = ref([]) // [{ type: 'room'|'user', ... }, ...]
 
 const ready = computed(() => auth.ready)
 const needLogin = computed(() => ready.value && !auth.isAdmin)
 const liveCount = computed(() => realtime.liveCount)
 const lastRefreshAt = computed(() => realtime.lastPushAt || metaSyncedAt.value)
 const metaSyncedAt = ref(null)
+const drawer = computed(() => modalStack.value[modalStack.value.length - 1] || null)
+const canGoBack = computed(() => modalStack.value.length > 1)
 
 const tabs = [
   { id: 'overview', label: '总览' },
@@ -247,6 +249,19 @@ async function revoke(inviteId) {
   }
 }
 
+function setTopModal(patch) {
+  const stack = modalStack.value
+  if (!stack.length) return
+  const top = stack[stack.length - 1]
+  modalStack.value = [...stack.slice(0, -1), { ...top, ...patch }]
+}
+
+function syncRoomWatchForTop() {
+  const top = drawer.value
+  if (top?.type === 'room' && top.code) realtime.watchRoom(top.code)
+  else realtime.clearRoomWatch()
+}
+
 async function setStatus(userId, status) {
   try {
     await auth.adminFetch(`/api/admin/users/${userId}`, {
@@ -255,7 +270,7 @@ async function setStatus(userId, status) {
     })
     await loadAll()
     if (drawer.value?.type === 'user' && drawer.value.id === userId) {
-      await openUserDetail(userId, { quiet: true })
+      await openUserDetail(userId, { replace: true })
     }
   } catch (e) {
     error.value = e.message
@@ -272,7 +287,7 @@ async function closeRoom(code) {
     note.value = `已关闭牌桌 ${code}`
     await loadAll()
     if (drawer.value?.type === 'room' && drawer.value.code === code) {
-      await openRoomDetail(code, { quiet: true })
+      await openRoomDetail(code, { replace: true })
     }
   } catch (e) {
     error.value = e.message
@@ -281,67 +296,92 @@ async function closeRoom(code) {
   }
 }
 
-async function openRoomDetail(code) {
-  drawer.value = { type: 'room', code, loading: true, error: '', room: null, hands: [] }
+async function openRoomDetail(code, { push = false, replace = false } = {}) {
+  const entry = { type: 'room', code, loading: true, error: '', room: null, hands: [] }
+  if (replace && modalStack.value.length) setTopModal(entry)
+  else if (push && modalStack.value.length) modalStack.value = [...modalStack.value, entry]
+  else modalStack.value = [entry]
+
   realtime.watchRoom(code)
   try {
     const data = await auth.adminFetch(`/api/admin/rooms/${code}`)
-    drawer.value = {
-      type: 'room',
-      code,
+    if (drawer.value?.type !== 'room' || drawer.value.code !== code) return
+    setTopModal({
       loading: false,
       error: '',
       room: realtime.roomDetail || data.room,
       hands: data.hands || [],
-    }
+    })
   } catch (e) {
-    drawer.value = {
-      type: 'room',
-      code,
+    if (drawer.value?.type !== 'room' || drawer.value.code !== code) return
+    setTopModal({
       loading: false,
       error: e.message,
       room: realtime.roomDetail || null,
       hands: [],
-    }
+    })
   }
 }
 
-async function openUserDetail(userId) {
-  realtime.clearRoomWatch()
-  drawer.value = { type: 'user', id: userId, loading: true, error: '', user: null, hands: [], hostedRooms: [] }
+async function openUserDetail(userId, { push = false, replace = false } = {}) {
+  const entry = {
+    type: 'user',
+    id: userId,
+    loading: true,
+    error: '',
+    user: null,
+    hands: [],
+    hostedRooms: [],
+  }
+  if (replace && modalStack.value.length) setTopModal(entry)
+  else if (push && modalStack.value.length) modalStack.value = [...modalStack.value, entry]
+  else modalStack.value = [entry]
+
+  if (drawer.value?.type !== 'room') realtime.clearRoomWatch()
   try {
     const data = await auth.adminFetch(`/api/admin/users/${userId}`)
-    drawer.value = {
-      type: 'user',
-      id: userId,
+    if (drawer.value?.type !== 'user' || drawer.value.id !== userId) return
+    setTopModal({
       loading: false,
       error: '',
       user: data.user,
       hands: data.hands || [],
       hostedRooms: data.hostedRooms || [],
-    }
+    })
   } catch (e) {
-    drawer.value = {
-      type: 'user',
-      id: userId,
+    if (drawer.value?.type !== 'user' || drawer.value.id !== userId) return
+    setTopModal({
       loading: false,
       error: e.message,
       user: null,
       hands: [],
       hostedRooms: [],
-    }
+    })
   }
 }
 
-function closeDrawer() {
+function goBackModal() {
+  if (modalStack.value.length <= 1) {
+    closeAllModals()
+    return
+  }
+  modalStack.value = modalStack.value.slice(0, -1)
+  syncRoomWatchForTop()
+}
+
+function closeAllModals() {
   realtime.clearRoomWatch()
-  drawer.value = null
+  modalStack.value = []
+}
+
+function closeDrawer() {
+  closeAllModals()
 }
 
 async function logoutAdmin() {
   realtime.unwatch()
   await auth.logout()
-  drawer.value = null
+  closeAllModals()
   historyRooms.value = []
   users.value = []
   invites.value = []
@@ -351,17 +391,17 @@ async function logoutAdmin() {
 watch(
   () => realtime.roomDetail,
   (room) => {
-    if (!drawer.value || drawer.value.type !== 'room') return
-    if (realtime.watchingCode && realtime.watchingCode !== drawer.value.code) return
-    drawer.value = {
-      ...drawer.value,
+    const top = drawer.value
+    if (!top || top.type !== 'room') return
+    if (realtime.watchingCode && realtime.watchingCode !== top.code) return
+    setTopModal({
       loading: false,
       room: room
-        ? { ...(drawer.value.room || {}), ...room, online: true, live: true }
-        : drawer.value.room
-          ? { ...drawer.value.room, online: false, live: false, status: 'closed' }
+        ? { ...(top.room || {}), ...room, online: true, live: true }
+        : top.room
+          ? { ...top.room, online: false, live: false, status: 'closed' }
           : null,
-    }
+    })
   },
 )
 
@@ -660,7 +700,10 @@ onBeforeUnmount(() => {
                 <template v-else>{{ drawer.user?.displayName || '加载中…' }}</template>
               </h2>
             </div>
-            <button type="button" class="ghost" @click="closeDrawer">关闭</button>
+            <div class="modal-head-actions">
+              <button v-if="canGoBack" type="button" class="ghost" @click="goBackModal">返回上一级</button>
+              <button type="button" class="ghost" @click="closeDrawer">关闭</button>
+            </div>
           </header>
 
           <p v-if="drawer.loading" class="muted">加载中…</p>
@@ -750,7 +793,7 @@ onBeforeUnmount(() => {
                 v-for="r in drawer.hostedRooms"
                 :key="r.id"
                 class="linkish"
-                @click="openRoomDetail(r.code)"
+                @click="openRoomDetail(r.code, { push: true })"
               >
                 {{ r.code }} · {{ modeLabel(r.mode) }} · {{ statusLabel(r.status, r) }}
               </li>
@@ -761,7 +804,12 @@ onBeforeUnmount(() => {
               暂无记录。新打完的牌局会按账号归档；旧数据可能没有用户关联。
             </div>
             <ul v-else class="mini-list">
-              <li v-for="hand in drawer.hands" :key="hand.id">
+              <li
+                v-for="hand in drawer.hands"
+                :key="hand.id"
+                class="linkish"
+                @click="openRoomDetail(hand.room_code, { push: true })"
+              >
                 桌 {{ hand.room_code }} · 第 {{ hand.hand_no }} 手 · {{ formatTime(hand.created_at) }}
                 <div class="meta">公共牌 {{ handSummary(hand).board }}</div>
                 <div class="meta">玩家 {{ handSummary(hand).players }}</div>
@@ -1267,6 +1315,13 @@ input:focus {
   gap: 12px;
   align-items: start;
   margin-bottom: 16px;
+}
+
+.modal-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 .detail-grid {
