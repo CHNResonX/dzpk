@@ -649,9 +649,9 @@ onBeforeUnmount(() => {
     </template>
     </template>
 
-    <div v-if="drawer" class="drawer-root" @click.self="closeDrawer">
-      <aside class="drawer" role="dialog" aria-modal="true">
-        <header class="drawer-head">
+    <div v-if="drawer" class="modal-root" @click.self="closeDrawer">
+      <section class="modal" role="dialog" aria-modal="true">
+        <header class="modal-head">
           <div>
             <p class="eyebrow">{{ drawer.type === 'room' ? '牌桌详情' : '用户详情' }}</p>
             <h2>
@@ -768,7 +768,7 @@ onBeforeUnmount(() => {
             </li>
           </ul>
         </template>
-      </aside>
+      </section>
     </div>
   </main>
 </template>
@@ -796,7 +796,7 @@ onBeforeUnmount(() => {
 
 .admin-watermark {
   position: fixed;
-  inset: -8%;
+  inset: 0;
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
@@ -804,11 +804,9 @@ onBeforeUnmount(() => {
   background-image:
     radial-gradient(ellipse 70% 50% at 50% 18%, rgba(31, 122, 80, 0.16), transparent 62%),
     radial-gradient(ellipse 45% 35% at 88% 82%, rgba(226, 191, 114, 0.07), transparent 55%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cg font-family='Georgia,%20Times%20New%20Roman,%20serif' font-size='32'%3E%3Ctext x='24' y='48' fill='rgba(232,237,240,0.11)'%3E%E2%99%A0%3C/text%3E%3Ctext x='118' y='48' fill='rgba(196,91,91,0.14)'%3E%E2%99%A5%3C/text%3E%3Ctext x='70' y='108' fill='rgba(232,237,240,0.11)'%3E%E2%99%A3%3C/text%3E%3Ctext x='164' y='108' fill='rgba(196,91,91,0.14)'%3E%E2%99%A6%3C/text%3E%3Ctext x='24' y='168' fill='rgba(196,91,91,0.12)'%3E%E2%99%A5%3C/text%3E%3Ctext x='118' y='168' fill='rgba(232,237,240,0.11)'%3E%E2%99%A0%3C/text%3E%3C/g%3E%3C/svg%3E");
-  background-size: auto, auto, 200px 200px;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='280' height='280' viewBox='0 0 280 280'%3E%3Cg font-family='Georgia,%20Times%20New%20Roman,%20serif' font-size='56'%3E%3Ctext x='28' y='72' fill='rgba(232,237,240,0.12)'%3E%E2%99%A0%3C/text%3E%3Ctext x='168' y='72' fill='rgba(196,91,91,0.15)'%3E%E2%99%A5%3C/text%3E%3Ctext x='98' y='152' fill='rgba(232,237,240,0.12)'%3E%E2%99%A3%3C/text%3E%3Ctext x='228' y='152' fill='rgba(196,91,91,0.15)'%3E%E2%99%A6%3C/text%3E%3Ctext x='28' y='232' fill='rgba(196,91,91,0.13)'%3E%E2%99%A5%3C/text%3E%3Ctext x='168' y='232' fill='rgba(232,237,240,0.12)'%3E%E2%99%A0%3C/text%3E%3C/g%3E%3C/svg%3E");
+  background-size: auto, auto, 280px 280px;
   background-repeat: no-repeat, no-repeat, repeat;
-  transform: rotate(-9deg);
-  transform-origin: center center;
 }
 
 .admin.is-login {
@@ -1230,32 +1228,36 @@ input:focus {
   color: var(--danger);
 }
 
-.drawer-root {
+.modal-root {
   position: fixed;
   inset: 0;
   z-index: 40;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  justify-content: flex-end;
+  display: grid;
+  place-items: center;
+  padding:
+    max(16px, env(safe-area-inset-top, 0px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
+  background: rgba(0, 0, 0, 0.58);
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
-.drawer {
-  width: min(440px, 100%);
-  height: 100%;
+.modal {
+  width: min(560px, 100%);
+  max-height: min(860px, calc(100dvh - 32px));
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   box-sizing: border-box;
-  padding:
-    max(16px, calc(env(safe-area-inset-top, 0px) + 12px))
-    max(16px, env(safe-area-inset-right, 0px))
-    max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px))
-    16px;
-  background: #121814;
-  border-left: 1px solid var(--line);
-  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.35);
+  padding: 18px 16px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  background: rgba(14, 20, 17, 0.96);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
 }
 
-.drawer-head {
+.modal-head {
   display: flex;
   justify-content: space-between;
   gap: 12px;
@@ -1366,8 +1368,10 @@ input:focus {
     grid-template-columns: 1fr;
   }
 
-  .drawer {
+  .modal {
     width: 100%;
+    max-height: calc(100dvh - 24px);
+    border-radius: 16px;
   }
 }
 </style>
