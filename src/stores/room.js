@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import { PrefKey, getString, setString } from '../prefs.js'
 
-/** Per-tab identity — sessionStorage so two tabs count as two players. */
+/** Persisted identity — localStorage so refresh / reopen can reclaim the same seat. */
 const PLAYER_ID_KEY = 'dzpk.playerId'
 const RECONNECT_DELAY_MS = 1500
 const ERROR_VISIBLE_MS = 3000
@@ -13,13 +13,42 @@ function socketUrl() {
   return `${protocol}//${location.host}/ws`
 }
 
+function readPlayerId() {
+  try {
+    const fromLocal = localStorage.getItem(PLAYER_ID_KEY)
+    if (fromLocal) return fromLocal
+    // Migrate older session-only ids so one refresh still reconnects.
+    const fromSession = sessionStorage.getItem(PLAYER_ID_KEY)
+    if (fromSession) {
+      localStorage.setItem(PLAYER_ID_KEY, fromSession)
+      return fromSession
+    }
+  } catch {
+    // private mode / blocked storage
+  }
+  return ''
+}
+
+function writePlayerId(id) {
+  try {
+    localStorage.setItem(PLAYER_ID_KEY, id)
+  } catch {
+    // ignore
+  }
+  try {
+    sessionStorage.setItem(PLAYER_ID_KEY, id)
+  } catch {
+    // ignore
+  }
+}
+
 export const useRoomStore = defineStore('room', () => {
   const connection = ref('idle')
   const shareUrls = ref([])
   const room = ref(null)
   const roomCode = ref('')
-  // Per-tab identity so two tabs on one machine count as two players.
-  const playerId = ref(sessionStorage.getItem(PLAYER_ID_KEY) ?? '')
+  // Same browser keeps one identity; a second tab replaces the first connection.
+  const playerId = ref(readPlayerId())
   const playerName = ref(getString(PrefKey.name, ''))
   const lastError = ref('')
   const replaced = ref(false)
@@ -61,7 +90,7 @@ export const useRoomStore = defineStore('room', () => {
       case 'joined':
         roomCode.value = message.code
         playerId.value = message.playerId
-        sessionStorage.setItem(PLAYER_ID_KEY, message.playerId)
+        writePlayerId(message.playerId)
         pendingJoin?.resolve(message.code)
         pendingJoin = null
         break

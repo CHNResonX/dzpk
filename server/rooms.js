@@ -13,7 +13,6 @@ import {
   DEFAULT_CONFIG,
   GameError,
   act,
-  canFoldNow,
   clearStreetLinger,
   continueAfterStreetLinger,
   emptyHand,
@@ -176,23 +175,12 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         if (room.config.autoDeal) scheduleNextHand(room)
         else clearNextHandWait(room)
         break
-      case 'act': {
-        const toActBefore = room.hand.toAct
-        const seat = player.seat
+      case 'act':
         act(room, player.id, message.action)
-        // Out-of-turn fold must not restart the current player's shot clock.
-        const outOfTurnFold =
-          message.action?.type === 'fold' &&
-          seat !== toActBefore &&
-          room.hand.toAct === toActBefore &&
-          isHandLive(room.hand)
-        if (!outOfTurnFold) {
-          // Only burn bank time after an on-turn action succeeds.
-          consumeTimeBank(room, player.id)
-          room.turnSeq++
-        }
+        // Only burn bank time after an on-turn action succeeds.
+        consumeTimeBank(room, player.id)
+        room.turnSeq++
         break
-      }
       case 'rebuy':
         rebuy(room, player)
         break
@@ -654,8 +642,21 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return room
   }
 
+  /** Offline human with the same nickname — reclaim seat after refresh / new device. */
+  function reclaimOfflinePlayer(room, name) {
+    const want = cleanName(name)
+    if (!want) return null
+    const offline = [...room.players.values()].filter(
+      (p) => !p.bot && !p.connected && !p.pendingLeave && cleanName(p.name) === want,
+    )
+    if (!offline.length) return null
+    return offline.find((p) => p.seat != null) ?? offline[0]
+  }
+
   function attachPlayer(room, socket, message) {
-    let player = message.playerId ? room.players.get(message.playerId) : null
+    let player = message.playerId ? room.players.get(String(message.playerId)) : null
+    // Lost / new browser id: take back the offline seat that still holds this nickname.
+    if (!player) player = reclaimOfflinePlayer(room, message.name)
     if (!player) {
       player = {
         id: randomUUID(),
@@ -676,9 +677,10 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (player.plaques == null) player.plaques = 0
     syncPlayerPlaques(player, room)
     const previousSocket = player.socket
-    player.name = cleanName(message.name)
+    player.name = cleanName(message.name) || player.name
     player.socket = socket
     player.connected = true
+    player.pendingLeave = false
     if (previousSocket && previousSocket !== socket) previousSocket.close(4000, 'replaced')
 
     if (!room.players.has(room.hostId)) room.hostId = player.id
@@ -934,9 +936,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         sbSeat: hand.sbSeat,
         bbSeat: hand.bbSeat,
         result: linger ? null : resultView(room),
-        legal:
-          legalActions(room, viewerId) ??
-          (canFoldNow(room, viewerId) ? { foldOnly: true } : null),
+        legal: legalActions(room, viewerId),
         botStyles: BOT_STYLES,
       },
       seats: room.seats.map((playerId, index) => {

@@ -1,7 +1,7 @@
 /**
  * Local preferences (localStorage) — survives refresh & browser restart.
- * Use for client UX only. Keep true session/ephemeral state in memory
- * (or sessionStorage when a value must stay per-tab, e.g. playerId).
+ * Use for client UX only. Keep true ephemeral UI state in memory.
+ * Player identity also lives in localStorage (see stores/room.js).
  */
 
 export function getJson(key, fallback = null) {

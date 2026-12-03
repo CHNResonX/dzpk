@@ -206,33 +206,20 @@ export function legalActions(room, playerId) {
   }
 }
 
-/** Fold is allowed out of turn (still in hand, not all-in). */
-export function canFoldNow(room, playerId) {
-  const hand = room.hand
-  const state = hand.players.get(playerId)
-  if (!isHandLive(hand) || !state || state.folded || state.allIn) return false
-  if (isStreetLingering(hand)) return false
-  return true
-}
-
 export function act(room, playerId, action) {
   const hand = room.hand
   const state = hand.players.get(playerId)
   const type = action?.type
 
-  // Fold anytime: no need to wait for the shot clock seat.
+  const legal = legalActions(room, playerId)
+  if (!legal) throw new GameError('还没轮到你')
   if (type === 'fold') {
-    if (!canFoldNow(room, playerId)) throw new GameError('现在不能弃牌')
-    const wasToAct = state.seat === hand.toAct
     state.folded = true
     state.lastAction = '弃牌'
     state.acted = true
-    if (wasToAct || contenders(hand).length <= 1) advance(room)
+    advance(room)
     return
   }
-
-  const legal = legalActions(room, playerId)
-  if (!legal) throw new GameError('还没轮到你')
   if (type === 'check') {
     if (!legal.canCheck) throw new GameError(`需要跟注 ${legal.toCall}`)
     state.lastAction = '过牌'
