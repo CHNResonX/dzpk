@@ -1,6 +1,8 @@
 import {
   authFromToken,
+  changePassword,
   createInvite,
+  createSession,
   listInvites,
   listUsers,
   login,
@@ -108,6 +110,21 @@ export async function handleApiRequest(req, res, ctx = {}) {
       const token = bearerToken(req)
       const auth = await authFromToken(token)
       sendJson(res, 200, { user: auth?.user || null })
+      return true
+    }
+
+    if (method === 'POST' && path === '/api/auth/change-password') {
+      const auth = await requireUser(req)
+      const body = (await readBody(req)) || {}
+      await changePassword(auth.user.id, body.currentPassword, body.newPassword)
+      // Re-issue a fresh session after wiping old ones.
+      const session = await createSession(auth.user.id, meta(req))
+      setSessionCookie(res, session.token, session.expiresAt)
+      sendJson(res, 200, {
+        ok: true,
+        token: session.token,
+        expiresAt: session.expiresAt,
+      })
       return true
     }
 

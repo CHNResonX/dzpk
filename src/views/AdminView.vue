@@ -19,6 +19,10 @@ const roomMode = ref('')
 const loginUser = ref('admin')
 const loginPass = ref('')
 const loginBusy = ref(false)
+const currentPassword = ref('')
+const newPassword = ref('')
+const newPassword2 = ref('')
+const pwdBusy = ref(false)
 
 const ready = computed(() => auth.ready)
 const needLogin = computed(() => ready.value && !auth.isAdmin)
@@ -59,6 +63,27 @@ async function submitLogin() {
     error.value = e.message
   } finally {
     loginBusy.value = false
+  }
+}
+
+async function submitPasswordChange() {
+  note.value = ''
+  error.value = ''
+  if (newPassword.value !== newPassword2.value) {
+    error.value = '两次输入的新密码不一致'
+    return
+  }
+  pwdBusy.value = true
+  try {
+    await auth.changePassword(currentPassword.value, newPassword.value)
+    currentPassword.value = ''
+    newPassword.value = ''
+    newPassword2.value = ''
+    note.value = '密码已修改，请牢记新密码'
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    pwdBusy.value = false
   }
 }
 
@@ -178,7 +203,28 @@ onMounted(loadAll)
       <button type="button" :class="{ active: tab === 'invites' }" @click="tab = 'invites'">邀请码</button>
       <button type="button" :class="{ active: tab === 'users' }" @click="tab = 'users'">用户</button>
       <button type="button" :class="{ active: tab === 'rooms' }" @click="tab = 'rooms'">牌桌</button>
+      <button type="button" :class="{ active: tab === 'account' }" @click="tab = 'account'">改密码</button>
     </nav>
+
+    <section v-if="tab === 'account'" class="panel login-panel">
+      <h2>修改管理员密码</h2>
+      <p class="muted">当前账号：{{ auth.user?.username }}</p>
+      <form class="login-form" @submit.prevent="submitPasswordChange">
+        <label>
+          当前密码
+          <input v-model="currentPassword" type="password" autocomplete="current-password" />
+        </label>
+        <label>
+          新密码（至少 8 位）
+          <input v-model="newPassword" type="password" autocomplete="new-password" />
+        </label>
+        <label>
+          再输入一次新密码
+          <input v-model="newPassword2" type="password" autocomplete="new-password" />
+        </label>
+        <button class="primary" type="submit" :disabled="pwdBusy">保存新密码</button>
+      </form>
+    </section>
 
     <section v-if="tab === 'overview' && stats" class="cards">
       <article>

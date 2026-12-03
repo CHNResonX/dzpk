@@ -126,6 +126,25 @@ export const useAuthStore = defineStore('auth', () => {
     persistToken('')
   }
 
+  async function changePassword(currentPassword, newPassword) {
+    busy.value = true
+    error.value = ''
+    try {
+      const data = await api('/api/auth/change-password', {
+        method: 'POST',
+        token: token.value,
+        body: { currentPassword, newPassword },
+      })
+      if (data.token) persistToken(data.token)
+      return true
+    } catch (e) {
+      error.value = e.message
+      throw e
+    } finally {
+      busy.value = false
+    }
+  }
+
   function adminFetch(path, options = {}) {
     if (!token.value) return Promise.reject(new Error('请先登录'))
     return api(path, { ...options, token: token.value })
@@ -145,6 +164,7 @@ export const useAuthStore = defineStore('auth', () => {
     sendEmailCode,
     register,
     logout,
+    changePassword,
     adminFetch,
   }
 })
