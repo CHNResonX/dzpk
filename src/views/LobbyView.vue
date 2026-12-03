@@ -29,12 +29,17 @@ let codeTimer = null
 
 const validCode = computed(() => /^\d{6}$/.test(code.value))
 const lanUrl = computed(() => store.shareUrls[0] ?? '')
+/** Logged-in players always use account nickname; guests type a temp name for bot rooms. */
+const tableName = computed(() =>
+  auth.isLoggedIn ? String(auth.user?.displayName || '').trim() : String(name.value || '').trim(),
+)
+const canEnter = computed(() => Boolean(tableName.value))
 
 let scene = null
 
 onMounted(async () => {
   await auth.refreshMe()
-  if (auth.user?.displayName && !name.value) name.value = auth.user.displayName
+  if (auth.user?.displayName) name.value = auth.user.displayName
 
   store.connect().catch((e) => {
     error.value = e.message
@@ -82,7 +87,7 @@ function onCodeInput(event) {
 }
 
 async function run(action) {
-  if (!name.value || busy.value) return
+  if (!canEnter.value || busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -101,10 +106,10 @@ const createHuman = () => {
     authTab.value = 'register'
     return
   }
-  return run(() => store.createRoom(name.value, { mode: 'human' }))
+  return run(() => store.createRoom(tableName.value, { mode: 'human' }))
 }
-const createBots = () => run(() => store.createBotRoom(name.value))
-const join = () => validCode.value && run(() => store.joinRoom(code.value, name.value))
+const createBots = () => run(() => store.createBotRoom(tableName.value))
+const join = () => validCode.value && run(() => store.joinRoom(code.value, tableName.value))
 
 function startCodeCooldown(sec = 60) {
   codeCooldown.value = sec
@@ -171,20 +176,28 @@ async function submitAuth() {
 
       <div class="side">
         <form class="panel" @submit.prevent="join">
-          <label class="field">
+          <label v-if="!auth.isLoggedIn" class="field">
             <span>牌桌显示名</span>
-            <input v-model.trim="name" maxlength="12" placeholder="最多 12 个字" autocomplete="nickname" />
+            <input
+              v-model.trim="name"
+              maxlength="10"
+              placeholder="人机房临时昵称"
+              autocomplete="nickname"
+            />
           </label>
+          <p v-else class="nick-line">
+            桌上昵称 <strong>{{ auth.user.displayName }}</strong>
+          </p>
 
           <button
             type="button"
             class="primary"
-            :disabled="busy || !name || !auth.canCreateHumanRoom"
+            :disabled="busy || !canEnter || !auth.canCreateHumanRoom"
             @click="createHuman"
           >
             创建真人牌局
           </button>
-          <button type="button" :disabled="busy || !name" @click="createBots">进入人机练习房</button>
+          <button type="button" :disabled="busy || !canEnter" @click="createBots">进入人机练习房</button>
           <p v-if="!auth.canCreateHumanRoom" class="hint">没有账号？用邀请码注册后即可开真人桌。</p>
 
           <div class="divider"><span>或者加入朋友的牌桌</span></div>
@@ -200,7 +213,7 @@ async function submitAuth() {
               @input="onCodeInput"
             />
           </label>
-          <button type="submit" :disabled="busy || !name || !validCode">加入牌桌</button>
+          <button type="submit" :disabled="busy || !canEnter || !validCode">加入牌桌</button>
 
           <p v-if="error" class="error">{{ error }}</p>
         </form>
@@ -433,6 +446,16 @@ input:focus {
   margin: -4px 0 0;
   color: var(--text-dim);
   font-size: 12px;
+}
+
+.nick-line {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+.nick-line strong {
+  color: var(--text);
 }
 
 .divider {
