@@ -62,6 +62,8 @@ export const PrefKey = {
   muted: 'dzpk.muted',
   name: 'dzpk.name',
   lastRoomCode: 'dzpk.lastRoomCode',
+  /** Map of room code → playerId for reliable rejoin. */
+  roomPlayerIds: 'dzpk.roomPlayerIds',
   railLayout: 'dzpk.railLayout',
   cameraTunes: 'dzpk.cameraTunes',
   holePoseLab: 'dzpk.holePoseLab',

@@ -656,21 +656,51 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return room
   }
 
-  /** Offline human with the same nickname — reclaim seat after refresh / new device. */
-  function reclaimOfflinePlayer(room, name) {
+  /**
+   * Find an offline human with this nickname.
+   * `seatedOnly` → must still hold a seat (the usual “I refreshed” case).
+   * Default nickname「玩家」is ambiguous — only match when unique.
+   */
+  function findOfflineByName(room, name, { seatedOnly = false } = {}) {
     const want = cleanName(name)
     if (!want) return null
     const offline = [...room.players.values()].filter(
-      (p) => !p.bot && !p.connected && !p.pendingLeave && cleanName(p.name) === want,
+      (p) =>
+        !p.bot &&
+        !p.connected &&
+        !p.pendingLeave &&
+        cleanName(p.name) === want &&
+        (!seatedOnly || p.seat != null),
     )
     if (!offline.length) return null
+    if (want === '玩家' && offline.length > 1) return null
     return offline.find((p) => p.seat != null) ?? offline[0]
   }
 
+  /** Drop a spectator-only shell left behind by a failed rejoin. */
+  function discardOrphanPlayer(room, player) {
+    if (!player || player.bot || player.seat != null || player.pendingLeave) return
+    if (isHandLive(room.hand) && room.hand.players.has(player.id)) return
+    room.players.delete(player.id)
+    if (room.hostId === player.id) {
+      const humans = [...room.players.values()].filter((p) => !p.bot)
+      room.hostId = (humans.find((p) => p.connected) ?? humans[0])?.id ?? null
+    }
+  }
+
   function attachPlayer(room, socket, message) {
-    let player = message.playerId ? room.players.get(String(message.playerId)) : null
-    // Lost / new browser id: take back the offline seat that still holds this nickname.
-    if (!player) player = reclaimOfflinePlayer(room, message.name)
+    const name = cleanName(message.name)
+    let byId = message.playerId ? room.players.get(String(message.playerId)) : null
+    const offlineSeated = findOfflineByName(room, name, { seatedOnly: true })
+
+    let player = byId
+    // Common bug: a previous rejoin created a new spectator id while the real
+    // seat is still held by the offline identity — always prefer that seat.
+    if (offlineSeated && (!player || (player.seat == null && player !== offlineSeated))) {
+      if (player && player !== offlineSeated) discardOrphanPlayer(room, player)
+      player = offlineSeated
+    }
+    if (!player) player = findOfflineByName(room, name, { seatedOnly: false })
     if (!player) {
       player = {
         id: randomUUID(),
@@ -691,7 +721,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (player.plaques == null) player.plaques = 0
     syncPlayerPlaques(player, room)
     const previousSocket = player.socket
-    player.name = cleanName(message.name) || player.name
+    player.name = name || player.name
     player.socket = socket
     player.connected = true
     player.pendingLeave = false
@@ -700,6 +730,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (!room.players.has(room.hostId)) room.hostId = player.id
     clearTimeout(room.cleanupTimer)
     room.cleanupTimer = null
+    // Back on their own clock seat: leave the short away timer and restore a full shot.
+    if (isHandLive(room.hand) && player.seat != null && room.hand.toAct === player.seat) {
+      room.turnSeq++
+      scheduleTurn(room)
+    }
     return player
   }
 

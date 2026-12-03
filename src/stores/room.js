@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import { PrefKey, getString, setString } from '../prefs.js'
+import { PrefKey, getJson, getString, setJson, setString } from '../prefs.js'
 
 /** Persisted identity — localStorage so refresh / reopen can reclaim the same seat. */
 const PLAYER_ID_KEY = 'dzpk.playerId'
@@ -40,6 +40,22 @@ function writePlayerId(id) {
   } catch {
     // ignore
   }
+}
+
+function readRoomPlayerId(code) {
+  const key = String(code ?? '')
+  if (!/^\d{6}$/.test(key)) return readPlayerId()
+  const map = getJson(PrefKey.roomPlayerIds, {}) || {}
+  return map[key] || readPlayerId()
+}
+
+function writeRoomPlayerId(code, id) {
+  writePlayerId(id)
+  const key = String(code ?? '')
+  if (!/^\d{6}$/.test(key) || !id) return
+  const map = { ...(getJson(PrefKey.roomPlayerIds, {}) || {}) }
+  map[key] = id
+  setJson(PrefKey.roomPlayerIds, map)
 }
 
 export const useRoomStore = defineStore('room', () => {
@@ -90,7 +106,7 @@ export const useRoomStore = defineStore('room', () => {
       case 'joined':
         roomCode.value = message.code
         playerId.value = message.playerId
-        writePlayerId(message.playerId)
+        writeRoomPlayerId(message.code, message.playerId)
         pendingJoin?.resolve(message.code)
         pendingJoin = null
         break
@@ -161,7 +177,9 @@ export const useRoomStore = defineStore('room', () => {
     reconnectTimer = setTimeout(async () => {
       try {
         await connect()
-        send({ type: 'join', code: roomCode.value, name: playerName.value, playerId: playerId.value })
+        const code = roomCode.value
+        const id = readRoomPlayerId(code) || playerId.value
+        send({ type: 'join', code, name: playerName.value, playerId: id })
       } catch {
         // The close handler schedules the next attempt.
       }
@@ -178,9 +196,11 @@ export const useRoomStore = defineStore('room', () => {
     setString(PrefKey.name, message.name)
     replaced.value = false
     await connect()
+    const joinId =
+      message.type === 'join' ? readRoomPlayerId(message.code) || playerId.value : playerId.value
     const code = await new Promise((resolve, reject) => {
       pendingJoin = { resolve, reject }
-      send({ ...message, playerId: playerId.value })
+      send({ ...message, playerId: joinId })
     })
     stayInRoom = true
     if (code) setString(PrefKey.lastRoomCode, code)
