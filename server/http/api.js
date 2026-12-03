@@ -170,8 +170,8 @@ export async function handleApiRequest(req, res, ctx = {}) {
       let hostedRooms = []
       let hands = []
       try {
-        hostedRooms = await listRoomsByHostUserId(userId, { limit: 40 })
-        hands = await listHandsByUserId(userId, { limit: 40 })
+        hostedRooms = await listRoomsByHostUserId(userId, { limit: 80 })
+        hands = await listHandsByUserId(userId, { limit: 80 })
       } catch (error) {
         console.error('[dzpk] admin user detail db', error)
       }
@@ -294,7 +294,7 @@ export async function handleApiRequest(req, res, ctx = {}) {
       let hands = []
       try {
         dbRoom = await getRoomByCode(code)
-        hands = await listHandsByRoomCode(code, { limit: 40 })
+        hands = await listHandsByRoomCode(code, { limit: 100 })
       } catch (error) {
         console.error('[dzpk] admin room detail db', error)
       }

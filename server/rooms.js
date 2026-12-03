@@ -1254,40 +1254,12 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       recordHand(room)
       room.recordedHandId = room.hand.id
       if (room.dbId) {
-        const participants = [...room.hand.players.keys()].map((id) => {
-          const p = room.players.get(id)
-          const state = room.hand.players.get(id)
-          return {
-            playerId: id,
-            userId: p?.userId || null,
-            name: p?.name || '已离开',
-            seat: state?.seat ?? p?.seat ?? null,
-            bot: Boolean(p?.bot),
-          }
-        })
         insertHandRecord({
           roomId: room.dbId,
           roomCode: room.code,
           handNo: room.hand.id,
           board: room.hand.board,
-          result: {
-            ...room.hand.result,
-            players: participants,
-            // Persist winner names so admin history does not show raw bot/player ids.
-            pots: (room.hand.result.pots || []).map((pot) => ({
-              ...pot,
-              winners: (pot.winners || []).map((id) => {
-                const p = room.players.get(id)
-                const state = room.hand.players.get(id)
-                return {
-                  id,
-                  name: p?.name || '已离开',
-                  bot: Boolean(p?.bot),
-                  seat: state?.seat ?? p?.seat ?? null,
-                }
-              }),
-            })),
-          },
+          result: buildAdminHandSnapshot(room),
         }).catch((error) => console.error('[dzpk] hand record db', error))
       }
     }
@@ -1359,6 +1331,82 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
   }
 
+  /** Full hand archive for admin history (holes, pots, win reason). */
+  function buildAdminHandSnapshot(room) {
+    const hand = room.hand
+    const result = hand.result || {}
+    const potsRaw = Array.isArray(result.pots) ? result.pots : []
+
+    const wonAmount = new Map()
+    for (const pot of potsRaw) {
+      const winnerIds = (pot.winners || []).map((w) => (typeof w === 'string' ? w : w?.id)).filter(Boolean)
+      if (!winnerIds.length) continue
+      const share = Math.floor(pot.amount / winnerIds.length)
+      let remainder = pot.amount - share * winnerIds.length
+      for (const id of winnerIds) {
+        const extra = remainder > 0 ? 1 : 0
+        remainder -= extra
+        wonAmount.set(id, (wonAmount.get(id) || 0) + share + extra)
+      }
+    }
+
+    const players = [...hand.players.keys()]
+      .map((id) => {
+        const p = room.players.get(id)
+        const state = hand.players.get(id)
+        return {
+          playerId: id,
+          userId: p?.userId || null,
+          name: p?.name || '已离开',
+          seat: state?.seat ?? p?.seat ?? null,
+          bot: Boolean(p?.bot),
+          folded: Boolean(state?.folded),
+          allIn: Boolean(state?.allIn),
+          total: Number(state?.total) || 0,
+          lastAction: state?.lastAction ?? null,
+          holes: [...(hand.holes.get(id) || [])],
+          handName: result.hands?.[id] ?? null,
+          won: wonAmount.get(id) || 0,
+        }
+      })
+      .sort((a, b) => (a.seat ?? 99) - (b.seat ?? 99))
+
+    const pots = potsRaw.map((pot, index) => ({
+      index,
+      amount: pot.amount,
+      handName: pot.handName || null,
+      cards: Array.isArray(pot.cards) ? [...pot.cards] : [],
+      keyCards: Array.isArray(pot.keyCards) ? [...pot.keyCards] : [],
+      winners: (pot.winners || []).map((w) => {
+        const id = typeof w === 'string' ? w : w?.id
+        const p = id ? room.players.get(id) : null
+        const state = id ? hand.players.get(id) : null
+        return {
+          id,
+          name: p?.name || w?.name || '已离开',
+          bot: Boolean(p?.bot ?? w?.bot),
+          seat: state?.seat ?? p?.seat ?? w?.seat ?? null,
+        }
+      }),
+    }))
+
+    return {
+      byFold: Boolean(result.byFold),
+      winReason: result.byFold
+        ? '弃牌获胜'
+        : pots.map((p) => p.handName).filter(Boolean).join(' / ') || '摊牌',
+      button: hand.button ?? room.button ?? null,
+      sbSeat: hand.sbSeat ?? null,
+      bbSeat: hand.bbSeat ?? null,
+      stageEnded: hand.stage || 'showdown',
+      boardLen: (hand.board || []).length,
+      potTotal: pots.reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
+      players,
+      pots,
+      hands: result.hands || {},
+    }
+  }
+
   /** Admin-facing live snapshot (works even when Postgres is down). */
   function listLiveRooms() {
     return [...rooms.values()].map(liveRoomSummary)
@@ -1368,27 +1416,45 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     const room = rooms.get(String(code ?? ''))
     if (!room) return null
     const summary = liveRoomSummary(room)
-    const players = [...room.players.values()].map((p) => ({
-      playerId: p.id,
-      userId: p.userId || null,
-      name: p.name,
-      seat: p.seat,
-      stack: p.stack,
-      bot: Boolean(p.bot),
-      connected: Boolean(p.connected),
-      stats: p.stats || null,
-    }))
+    const hand = room.hand
+    const players = [...room.players.values()].map((p) => {
+      const state = hand?.players?.get(p.id)
+      return {
+        playerId: p.id,
+        userId: p.userId || null,
+        name: p.name,
+        seat: p.seat,
+        stack: p.stack,
+        bot: Boolean(p.bot),
+        connected: Boolean(p.connected),
+        pendingLeave: Boolean(p.pendingLeave),
+        stats: p.stats || null,
+        folded: Boolean(state?.folded),
+        allIn: Boolean(state?.allIn),
+        bet: state?.bet ?? 0,
+        total: state?.total ?? 0,
+        lastAction: state?.lastAction ?? null,
+        holes: [...(hand?.holes?.get(p.id) || [])],
+        handName: hand?.result?.hands?.[p.id] ?? null,
+      }
+    })
     return {
       ...summary,
       config: room.config,
       button: room.button,
-      board: room.hand?.board || [],
-      pot: potTotal(room.hand),
-      to_act: room.hand?.toAct ?? null,
+      sbSeat: hand?.sbSeat ?? null,
+      bbSeat: hand?.bbSeat ?? null,
+      board: hand?.board || [],
+      pot: potTotal(hand),
+      to_act: hand?.toAct ?? null,
+      action_phase: hand?.actionPhase ?? null,
+      action_deadline: hand?.actionDeadline ?? null,
+      result: hand?.result ? buildAdminHandSnapshot(room) : null,
       players,
       seats: room.seats.map((id, index) => {
         if (!id) return { index, empty: true }
         const p = room.players.get(id)
+        const state = hand?.players?.get(id)
         return {
           index,
           empty: false,
@@ -1397,6 +1463,18 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
           stack: p?.stack ?? 0,
           bot: Boolean(p?.bot),
           connected: Boolean(p?.connected),
+          pendingLeave: Boolean(p?.pendingLeave),
+          folded: Boolean(state?.folded),
+          allIn: Boolean(state?.allIn),
+          bet: state?.bet ?? 0,
+          total: state?.total ?? 0,
+          lastAction: state?.lastAction ?? null,
+          holes: [...(hand?.holes?.get(id) || [])],
+          handName: hand?.result?.hands?.[id] ?? null,
+          isButton: room.button === index,
+          isSb: hand?.sbSeat === index,
+          isBb: hand?.bbSeat === index,
+          toAct: hand?.toAct === index,
         }
       }),
     }
