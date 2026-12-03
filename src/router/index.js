@@ -1,6 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import LobbyView from '../views/LobbyView.vue'
-import { useAuthStore } from '../stores/auth'
 
 const labRoutes = [
   {
@@ -47,7 +46,6 @@ const router = createRouter({
       path: '/admin',
       name: 'admin',
       component: () => import('../views/AdminView.vue'),
-      meta: { requiresAdmin: true },
     },
     ...(import.meta.env.DEV ? labRoutes : []),
     {
@@ -55,14 +53,6 @@ const router = createRouter({
       redirect: '/',
     },
   ],
-})
-
-router.beforeEach(async (to) => {
-  if (!to.meta?.requiresAdmin) return true
-  const auth = useAuthStore()
-  if (!auth.ready) await auth.refreshMe()
-  if (!auth.isAdmin) return { name: 'lobby' }
-  return true
 })
 
 export default router

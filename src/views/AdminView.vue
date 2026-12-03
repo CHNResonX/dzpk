@@ -1,10 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
-const router = useRouter()
 
 const tab = ref('overview')
 const stats = ref(null)
@@ -18,20 +16,16 @@ const inviteNote = ref('')
 const userQuery = ref('')
 const roomStatus = ref('')
 const roomMode = ref('')
+const loginUser = ref('admin')
+const loginPass = ref('')
+const loginBusy = ref(false)
 
 const ready = computed(() => auth.ready)
-
-async function guard() {
-  await auth.refreshMe()
-  if (!auth.isAdmin) {
-    router.replace({ name: 'lobby' })
-    return false
-  }
-  return true
-}
+const needLogin = computed(() => ready.value && !auth.isAdmin)
 
 async function loadAll() {
-  if (!(await guard())) return
+  await auth.refreshMe()
+  if (!auth.isAdmin) return
   error.value = ''
   try {
     const [s, u, i, r] = await Promise.all([
@@ -46,6 +40,25 @@ async function loadAll() {
     rooms.value = r.rooms || []
   } catch (e) {
     error.value = e.message
+  }
+}
+
+async function submitLogin() {
+  loginBusy.value = true
+  error.value = ''
+  try {
+    await auth.login(loginUser.value, loginPass.value)
+    if (!auth.isAdmin) {
+      error.value = '这个账号不是管理员'
+      await auth.logout()
+      return
+    }
+    loginPass.value = ''
+    await loadAll()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loginBusy.value = false
   }
 }
 
@@ -131,7 +144,10 @@ onMounted(loadAll)
         <h1>后台管理</h1>
       </div>
       <div class="head-actions">
-        <button type="button" class="ghost" @click="loadAll">刷新</button>
+        <button v-if="auth.isAdmin" type="button" class="ghost" @click="loadAll">刷新</button>
+        <button v-if="auth.isAdmin" type="button" class="ghost" @click="auth.logout().then(loadAll)">
+          退出
+        </button>
         <router-link class="ghost link-btn" :to="{ name: 'lobby' }">回大厅</router-link>
       </div>
     </header>
@@ -140,6 +156,23 @@ onMounted(loadAll)
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="note" class="ok">{{ note }}</p>
 
+    <section v-if="needLogin" class="panel login-panel">
+      <h2>管理员登录</h2>
+      <p class="muted">未登录或当前账号无管理权限。请使用管理员账号进入后台。</p>
+      <form class="login-form" @submit.prevent="submitLogin">
+        <label>
+          账号
+          <input v-model.trim="loginUser" autocomplete="username" />
+        </label>
+        <label>
+          密码
+          <input v-model="loginPass" type="password" autocomplete="current-password" />
+        </label>
+        <button class="primary" type="submit" :disabled="loginBusy">登录后台</button>
+      </form>
+    </section>
+
+    <template v-if="auth.isAdmin">
     <nav class="tabs">
       <button type="button" :class="{ active: tab === 'overview' }" @click="tab = 'overview'">总览</button>
       <button type="button" :class="{ active: tab === 'invites' }" @click="tab = 'invites'">邀请码</button>
@@ -313,6 +346,7 @@ onMounted(loadAll)
         </tbody>
       </table>
     </section>
+    </template>
   </main>
 </template>
 
@@ -352,6 +386,28 @@ h1 {
   text-decoration: none;
   display: inline-flex;
   align-items: center;
+}
+
+.login-panel {
+  max-width: 420px;
+}
+
+.login-panel h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.login-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.login-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
 }
 
 .tabs {
