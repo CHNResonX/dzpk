@@ -373,14 +373,19 @@ async function submitAuth() {
   width: 100%;
   min-height: 100vh;
   min-height: 100dvh;
-  overflow-x: clip;
+  /* avoid overflow clip — it breaks backdrop-filter / fixed layers in Chromium */
+  overflow-x: hidden;
 }
 
 .lobby-stage {
   position: fixed;
-  inset: 0;
+  inset: -3%;
   z-index: 0;
   pointer-events: none;
+  /* Blur the WebGL layer itself. backdrop-filter over canvas is unreliable in Chrome. */
+  filter: blur(16px) saturate(1.18);
+  transform: scale(1.06);
+  transform-origin: center center;
 }
 
 .lobby-stage :deep(canvas) {
@@ -395,10 +400,8 @@ async function submitAuth() {
   z-index: 1;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 80% 60% at 50% 40%, rgba(8, 14, 11, 0.28), rgba(6, 9, 8, 0.62)),
-    rgba(8, 12, 10, 0.38);
-  backdrop-filter: blur(16px) saturate(1.15);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+    radial-gradient(ellipse 80% 60% at 50% 40%, rgba(8, 14, 11, 0.2), rgba(6, 9, 8, 0.52)),
+    rgba(8, 12, 10, 0.28);
 }
 
 .labs-dock {
