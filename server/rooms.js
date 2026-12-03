@@ -1230,6 +1230,12 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return pots.map((pot) => ({ label: '底池', amount: pot.amount }))
   }
 
+  function potWinnerIds(pot) {
+    return (pot?.winners || [])
+      .map((w) => (typeof w === 'string' ? w : w?.id || w?.playerId))
+      .filter(Boolean)
+  }
+
   function applyHandStats(room) {
     const { hand } = room
     if (!hand.result) return
@@ -1237,8 +1243,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       const player = room.players.get(playerId)
       if (!player) continue
       const won = hand.result.pots.reduce((sum, pot) => {
-        if (!pot.winners.includes(playerId)) return sum
-        return sum + Math.floor(pot.amount / pot.winners.length)
+        const winners = potWinnerIds(pot)
+        if (!winners.includes(playerId)) return sum
+        return sum + Math.floor(pot.amount / winners.length)
       }, 0)
       player.stats = noteHandResult(player.stats, {
         voluntary: Boolean(state.vpip),
@@ -1248,20 +1255,56 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
   }
 
+  async function ensureRoomDbId(room) {
+    if (room.dbId) return room.dbId
+    const counts = roomCounts(room)
+    try {
+      const row = await upsertLiveRoom({
+        id: room.dbId,
+        code: room.code,
+        hostUserId: room.hostUserId || null,
+        mode: room.mode === 'bots' ? 'bots' : 'human',
+        status: isHandLive(room.hand) ? 'live' : room.hand?.stage === 'showdown' ? 'live' : 'open',
+        title: room.title || '',
+        config: room.config,
+        ...counts,
+        meta: { hostId: room.hostId },
+      })
+      if (row?.id) room.dbId = row.id
+    } catch (error) {
+      console.error('[dzpk] ensure room db id', error)
+    }
+    return room.dbId || null
+  }
+
+  function persistHandRecord(room) {
+    const snapshot = buildAdminHandSnapshot(room)
+    const board = [...(room.hand.board || [])]
+    const handNo = room.hand.id
+    const code = room.code
+    ensureRoomDbId(room)
+      .then((roomId) => {
+        if (!roomId) {
+          console.error('[dzpk] hand record skipped: no room db id', code, handNo)
+          return null
+        }
+        return insertHandRecord({
+          roomId,
+          roomCode: code,
+          handNo,
+          board,
+          result: snapshot,
+        })
+      })
+      .catch((error) => console.error('[dzpk] hand record db', error))
+  }
+
   function broadcast(room) {
     if (room.hand.stage === 'showdown' && room.hand.result && room.hand.id !== room.recordedHandId) {
       applyHandStats(room)
       recordHand(room)
       room.recordedHandId = room.hand.id
-      if (room.dbId) {
-        insertHandRecord({
-          roomId: room.dbId,
-          roomCode: room.code,
-          handNo: room.hand.id,
-          board: room.hand.board,
-          result: buildAdminHandSnapshot(room),
-        }).catch((error) => console.error('[dzpk] hand record db', error))
-      }
+      persistHandRecord(room)
     }
     for (const player of room.players.values()) {
       send(player.socket, { type: 'state', state: viewFor(room, player.id) })

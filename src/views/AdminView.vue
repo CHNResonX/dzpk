@@ -173,6 +173,18 @@ function seatRoleTags(seat) {
 
 const handDetailCache = new WeakMap()
 
+function normalizeResult(raw) {
+  if (!raw) return {}
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) || {}
+    } catch {
+      return {}
+    }
+  }
+  return typeof raw === 'object' ? raw : {}
+}
+
 /** Expand stored / live hand payload into admin-facing detail. */
 function handDetail(hand) {
   if (hand && typeof hand === 'object') {
@@ -180,10 +192,10 @@ function handDetail(hand) {
     if (cached) return cached
   }
 
-  const result = hand?.result && typeof hand.result === 'object' ? hand.result : {}
-  const players = Array.isArray(result.players) ? result.players : []
-  const nameById = new Map(players.map((p) => [p.playerId, playerLabel(p)]))
+  const result = normalizeResult(hand?.result)
+  let players = Array.isArray(result.players) ? result.players.slice() : []
   const pots = Array.isArray(result.pots) ? result.pots : []
+  const nameById = new Map(players.map((p) => [p.playerId, playerLabel(p)]))
   const board = formatBoardCards(hand?.board)
   const potRows = pots.map((pot, index) => ({
     index: pot.index ?? index,
@@ -200,21 +212,49 @@ function handDetail(hand) {
       ? '弃牌获胜'
       : potRows.map((p) => p.handName).filter(Boolean).join(' / ') || (winnerNames.length ? '摊牌' : '—'))
 
+  // Older archives only stored names — still render rows so 手牌/投入 labels appear.
+  if (!players.length) {
+    const seen = new Set()
+    for (const pot of pots) {
+      for (const w of pot.winners || []) {
+        const id = typeof w === 'string' ? w : w?.id || w?.playerId
+        const key = id || `${w?.seat}-${w?.name}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        players.push({
+          playerId: id || key,
+          name: typeof w === 'string' ? w : w?.name || '玩家',
+          seat: typeof w === 'object' ? w?.seat : null,
+          bot: Boolean(w?.bot),
+          holes: [],
+          total: null,
+          won: null,
+          legacy: true,
+        })
+      }
+    }
+  }
+
   const playerRows = players
     .slice()
     .sort((a, b) => (a.seat ?? 99) - (b.seat ?? 99))
-    .map((p) => ({
-      key: p.playerId || `${p.seat}-${p.name}`,
-      seat: p.seat != null ? Number(p.seat) + 1 : null,
-      label: playerLabel(p),
-      folded: Boolean(p.folded),
-      allIn: Boolean(p.allIn),
-      total: p.total ?? null,
-      won: p.won ?? null,
-      lastAction: p.lastAction || null,
-      handName: p.handName || result.hands?.[p.playerId] || null,
-      holes: formatBoardCards(p.holes),
-    }))
+    .map((p) => {
+      const holesRaw = Array.isArray(p.holes) ? p.holes : []
+      const hasTotal = p.total != null && p.total !== ''
+      return {
+        key: p.playerId || `${p.seat}-${p.name}`,
+        seat: p.seat != null ? Number(p.seat) + 1 : null,
+        label: playerLabel(p),
+        folded: Boolean(p.folded),
+        allIn: Boolean(p.allIn),
+        total: hasTotal ? Number(p.total) || 0 : null,
+        won: p.won != null ? Number(p.won) || 0 : null,
+        lastAction: p.lastAction || null,
+        handName: p.handName || result.hands?.[p.playerId] || null,
+        holes: formatBoardCards(holesRaw),
+        legacy: Boolean(p.legacy) || holesRaw.length === 0,
+      }
+    })
 
   const detail = {
     board,
@@ -228,6 +268,7 @@ function handDetail(hand) {
     players: playerRows,
     winners: winnerNames,
     playerLine: playerRows.map((p) => p.label).join('、') || '—',
+    hasHoleData: playerRows.some((p) => p.holes.length),
   }
   if (hand && typeof hand === 'object') handDetailCache.set(hand, detail)
   return detail
@@ -894,20 +935,36 @@ onBeforeUnmount(() => {
                       <span class="mini-tag soft">{{ seat.connected ? '在线' : '离线' }}</span>
                     </span>
                   </div>
-                  <div class="meta">筹码 {{ seat.stack }} · 本手投入 {{ seat.total ?? 0 }} · 当前注 {{ seat.bet ?? 0 }}</div>
-                  <div v-if="seat.lastAction" class="meta">最近动作 {{ seat.lastAction }}</div>
-                  <div class="meta card-meta">
-                    手牌
-                    <span v-if="!formatBoardCards(seat.holes).length">—</span>
-                    <span v-else class="card-row">
-                      <span
-                        v-for="(card, idx) in formatBoardCards(seat.holes)"
-                        :key="`live-${seat.index}-${idx}`"
-                        class="card-chip"
-                        :class="{ red: card.red }"
-                      >{{ card.text }}</span>
-                    </span>
-                    <span v-if="seat.handName" class="mini-tag">{{ seat.handName }}</span>
+                  <div class="stat-grid">
+                    <div>
+                      <span class="k">手牌</span>
+                      <span v-if="!formatBoardCards(seat.holes).length" class="muted">暂无</span>
+                      <span v-else class="card-row">
+                        <span
+                          v-for="(card, idx) in formatBoardCards(seat.holes)"
+                          :key="`live-${seat.index}-${idx}`"
+                          class="card-chip"
+                          :class="{ red: card.red }"
+                        >{{ card.text }}</span>
+                      </span>
+                      <span v-if="seat.handName" class="mini-tag" style="margin-left: 6px">{{ seat.handName }}</span>
+                    </div>
+                    <div>
+                      <span class="k">本手投入</span>
+                      {{ seat.total ?? 0 }}
+                    </div>
+                    <div>
+                      <span class="k">当前注</span>
+                      {{ seat.bet ?? 0 }}
+                    </div>
+                    <div>
+                      <span class="k">筹码</span>
+                      {{ seat.stack }}
+                    </div>
+                    <div v-if="seat.lastAction">
+                      <span class="k">最近动作</span>
+                      {{ seat.lastAction }}
+                    </div>
                   </div>
                 </template>
               </li>
@@ -916,8 +973,49 @@ onBeforeUnmount(() => {
             <template v-if="drawer.room.result">
               <h3 class="block-title">当前手结果</h3>
               <div class="hand-block">
-                <div class="meta">原因 {{ handDetail({ board: drawer.room.board, result: drawer.room.result }).winReason }}</div>
-                <div class="meta">总池 {{ handDetail({ board: drawer.room.board, result: drawer.room.result }).potTotal }}</div>
+                <div class="meta">
+                  原因
+                  <span class="reason">{{ handDetail({ board: drawer.room.board, result: drawer.room.result }).winReason }}</span>
+                  · 总池 {{ handDetail({ board: drawer.room.board, result: drawer.room.result }).potTotal }}
+                </div>
+                <div
+                  v-for="p in handDetail({ board: drawer.room.board, result: drawer.room.result }).players"
+                  :key="`live-result-${p.key}`"
+                  class="player-row"
+                >
+                  <div class="hand-head">
+                    <strong>
+                      <template v-if="p.seat">{{ p.seat }}号 · </template>{{ p.label }}
+                    </strong>
+                    <span class="tag-row">
+                      <span v-if="p.folded" class="mini-tag">弃牌</span>
+                      <span v-if="p.allIn" class="mini-tag">全下</span>
+                      <span v-if="p.handName" class="mini-tag">{{ p.handName }}</span>
+                    </span>
+                  </div>
+                  <div class="stat-grid">
+                    <div>
+                      <span class="k">手牌</span>
+                      <span v-if="!p.holes.length" class="muted">未记录</span>
+                      <span v-else class="card-row">
+                        <span
+                          v-for="(card, idx) in p.holes"
+                          :key="`lr-h-${p.key}-${idx}`"
+                          class="card-chip"
+                          :class="{ red: card.red }"
+                        >{{ card.text }}</span>
+                      </span>
+                    </div>
+                    <div>
+                      <span class="k">投入</span>
+                      {{ p.total == null ? '未记录' : p.total }}
+                    </div>
+                    <div>
+                      <span class="k">赢得</span>
+                      {{ p.won == null ? '未记录' : p.won }}
+                    </div>
+                  </div>
+                </div>
               </div>
             </template>
 
@@ -934,6 +1032,9 @@ onBeforeUnmount(() => {
                   <span class="reason">{{ handDetail(hand).winReason }}</span>
                   · 总池 {{ handDetail(hand).potTotal || '—' }}
                 </div>
+                <p v-if="!handDetail(hand).hasHoleData" class="legacy-note">
+                  此手为旧归档：当时未保存手牌/投入，重新打一局后可见完整参数
+                </p>
                 <div class="meta card-meta">
                   公共牌
                   <span v-if="!handDetail(hand).board.length">—</span>
@@ -976,42 +1077,52 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <div v-if="handDetail(hand).players.length" class="players-block">
+                <div class="players-block">
+                  <div class="block-sub">玩家明细</div>
                   <div
                     v-for="p in handDetail(hand).players"
                     :key="`${hand.id}-${p.key}`"
                     class="player-row"
                   >
                     <div class="hand-head">
-                      <span>
+                      <strong>
                         <template v-if="p.seat">{{ p.seat }}号 · </template>{{ p.label }}
-                      </span>
+                      </strong>
                       <span class="tag-row">
                         <span v-if="p.folded" class="mini-tag">弃牌</span>
                         <span v-if="p.allIn" class="mini-tag">全下</span>
                         <span v-if="p.handName" class="mini-tag">{{ p.handName }}</span>
-                        <span v-if="p.won" class="mini-tag ok">+{{ p.won }}</span>
                       </span>
                     </div>
-                    <div class="meta card-meta">
-                      手牌
-                      <span v-if="!p.holes.length">—</span>
-                      <span v-else class="card-row">
-                        <span
-                          v-for="(card, idx) in p.holes"
-                          :key="`${hand.id}-h-${p.key}-${idx}`"
-                          class="card-chip"
-                          :class="{ red: card.red }"
-                        >{{ card.text }}</span>
-                      </span>
-                    </div>
-                    <div class="meta">
-                      投入 {{ p.total ?? '—' }}
-                      <template v-if="p.lastAction"> · {{ p.lastAction }}</template>
+                    <div class="stat-grid">
+                      <div>
+                        <span class="k">手牌</span>
+                        <span v-if="!p.holes.length" class="muted">未记录</span>
+                        <span v-else class="card-row">
+                          <span
+                            v-for="(card, idx) in p.holes"
+                            :key="`${hand.id}-h-${p.key}-${idx}`"
+                            class="card-chip"
+                            :class="{ red: card.red }"
+                          >{{ card.text }}</span>
+                        </span>
+                      </div>
+                      <div>
+                        <span class="k">投入</span>
+                        {{ p.total == null ? '未记录' : p.total }}
+                      </div>
+                      <div>
+                        <span class="k">赢得</span>
+                        {{ p.won == null ? '未记录' : p.won }}
+                      </div>
+                      <div v-if="p.lastAction">
+                        <span class="k">最近动作</span>
+                        {{ p.lastAction }}
+                      </div>
                     </div>
                   </div>
+                  <div v-if="!handDetail(hand).players.length" class="meta">无玩家明细</div>
                 </div>
-                <div v-else class="meta">玩家 {{ handDetail(hand).playerLine }}</div>
               </li>
             </ul>
           </template>
@@ -1084,6 +1195,9 @@ onBeforeUnmount(() => {
                   原因 <span class="reason">{{ handDetail(hand).winReason }}</span>
                   · 总池 {{ handDetail(hand).potTotal || '—' }}
                 </div>
+                <p v-if="!handDetail(hand).hasHoleData" class="legacy-note">
+                  旧归档未保存手牌/投入
+                </p>
                 <div class="meta card-meta">
                   公共牌
                   <span v-if="!handDetail(hand).board.length">—</span>
@@ -1103,25 +1217,39 @@ onBeforeUnmount(() => {
                     · 胜者 {{ pot.winners.join('、') || '—' }}
                   </div>
                 </div>
-                <div v-if="handDetail(hand).players.length" class="players-block">
+                <div class="players-block">
                   <div
                     v-for="p in handDetail(hand).players"
                     :key="`${hand.id}-upl-${p.key}`"
                     class="player-row"
                   >
-                    <div class="meta card-meta">
-                      <template v-if="p.seat">{{ p.seat }}号 · </template>{{ p.label }}
+                    <div class="hand-head">
+                      <strong>
+                        <template v-if="p.seat">{{ p.seat }}号 · </template>{{ p.label }}
+                      </strong>
                       <span v-if="p.handName" class="mini-tag">{{ p.handName }}</span>
-                      <span v-if="p.won" class="mini-tag ok">+{{ p.won }}</span>
-                      <span v-if="!p.holes.length">手牌 —</span>
-                      <span v-else class="card-row">
-                        <span
-                          v-for="(card, idx) in p.holes"
-                          :key="`${hand.id}-uh-${p.key}-${idx}`"
-                          class="card-chip"
-                          :class="{ red: card.red }"
-                        >{{ card.text }}</span>
-                      </span>
+                    </div>
+                    <div class="stat-grid">
+                      <div>
+                        <span class="k">手牌</span>
+                        <span v-if="!p.holes.length" class="muted">未记录</span>
+                        <span v-else class="card-row">
+                          <span
+                            v-for="(card, idx) in p.holes"
+                            :key="`${hand.id}-uh-${p.key}-${idx}`"
+                            class="card-chip"
+                            :class="{ red: card.red }"
+                          >{{ card.text }}</span>
+                        </span>
+                      </div>
+                      <div>
+                        <span class="k">投入</span>
+                        {{ p.total == null ? '未记录' : p.total }}
+                      </div>
+                      <div>
+                        <span class="k">赢得</span>
+                        {{ p.won == null ? '未记录' : p.won }}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1744,6 +1872,35 @@ input:focus {
 
 .players-block {
   margin-top: 6px;
+}
+
+.block-sub {
+  margin: 10px 0 4px;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.stat-grid > div {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.22);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.legacy-note {
+  margin: 6px 0 0;
+  color: #ffcc80;
+  font-size: 12px;
 }
 
 .id-chip {
