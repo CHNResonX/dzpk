@@ -3,6 +3,8 @@ import { stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { bootDatabase } from './boot.js'
+import { handleApiRequest } from './http/api.js'
 import { lanUrls } from './network.js'
 import { createRoomHub, isRoomSocketRequest } from './rooms.js'
 
@@ -17,6 +19,8 @@ const CONTENT_TYPES = {
   '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
   '.json': 'application/json',
+  '.glb': 'model/gltf-binary',
+  '.wasm': 'application/wasm',
 }
 
 async function resolveFile(urlPath) {
@@ -29,6 +33,8 @@ async function resolveFile(urlPath) {
   return join(DIST_DIR, 'index.html')
 }
 
+await bootDatabase()
+
 const hub = createRoomHub({ getShareUrls: () => lanUrls(PORT) })
 
 const server = createServer(async (request, response) => {
@@ -38,6 +44,8 @@ const server = createServer(async (request, response) => {
     response.end(JSON.stringify({ ok: true }))
     return
   }
+  if (await handleApiRequest(request, response, { hub })) return
+
   const file = await resolveFile(pathname)
   const info = await stat(file).catch(() => null)
   if (!info) {

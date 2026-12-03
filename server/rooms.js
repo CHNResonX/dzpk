@@ -29,7 +29,9 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PEEK_ANIM, holeLookUntilMs } from '../shared/holeAnimBudget.js'
+import { authFromToken } from './auth/users.js'
 import { BOT_STYLES, chooseBotAction } from './bot.js'
+import { closeRoomByCode, insertHandRecord, upsertLiveRoom } from './db/roomsRepo.js'
 import { createStore, recordHand, restoreRoom } from './persist.js'
 import { emptyStats, noteHandResult, statsView } from '../shared/stats.js'
 
@@ -114,12 +116,18 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       } catch {
         return
       }
-      try {
-        session = handleMessage(socket, session, message)
-      } catch (error) {
-        if (!isUserError(error)) console.error('[dzpk]', error)
-        send(socket, { type: 'error', message: isUserError(error) ? error.message : '服务器出错了' })
-      }
+      Promise.resolve()
+        .then(() => handleMessage(socket, session, message))
+        .then((next) => {
+          session = next
+        })
+        .catch((error) => {
+          if (!isUserError(error)) console.error('[dzpk]', error)
+          send(socket, {
+            type: 'error',
+            message: isUserError(error) ? error.message : '服务器出错了',
+          })
+        })
     })
 
     socket.on('close', () => {
@@ -127,15 +135,48 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     })
   })
 
-  function handleMessage(socket, session, message) {
+  async function handleMessage(socket, session, message) {
     if (message.type === 'create' || message.type === 'join') {
-      const room =
-        message.type === 'create' ? createRoom() : rooms.get(String(message.code ?? ''))
-      if (!room) throw new RoomError('没有这个牌桌编号')
+      const account = await authFromToken(message.token || '')
+      const mode = message.mode === 'bots' ? 'bots' : 'human'
+
+      let room
+      if (message.type === 'create') {
+        if (mode === 'human' && !account?.user) {
+          throw new RoomError('需要邀请码注册并登录后，才能创建真人牌局')
+        }
+        room = createRoom({
+          mode,
+          hostUserId: account?.user?.id || null,
+          title: mode === 'bots' ? '人机练习房' : cleanName(message.title || ''),
+        })
+        if (mode === 'bots') {
+          for (let i = 0; i < 5; i++) {
+            try {
+              addBot(room)
+            } catch {
+              break
+            }
+          }
+        }
+      } else {
+        room = rooms.get(String(message.code ?? ''))
+        if (!room) throw new RoomError('没有这个牌桌编号')
+        if (room.mode === 'human' && !account?.user) {
+          throw new RoomError('登录后才能加入真人牌局；游客只能进人机房')
+        }
+      }
+
       if (session && session.room !== room) leave(session.room, session.player)
 
-      const player = attachPlayer(room, socket, message)
-      send(socket, { type: 'joined', code: room.code, playerId: player.id })
+      const player = attachPlayer(room, socket, message, account)
+      send(socket, {
+        type: 'joined',
+        code: room.code,
+        playerId: player.id,
+        mode: room.mode,
+        userId: player.userId || null,
+      })
       broadcast(room)
       return { room, player }
     }
@@ -627,7 +668,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     player.plaques = 0
   }
 
-  function createRoom() {
+  function createRoom({ mode = 'human', hostUserId = null, title = '' } = {}) {
     let code
     do {
       code = String(randomInt(100000, 1000000))
@@ -635,7 +676,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
     const room = {
       code,
+      dbId: null,
+      mode: mode === 'bots' ? 'bots' : 'human',
+      title: title || '',
       hostId: null,
+      hostUserId: hostUserId || null,
       players: new Map(),
       seats: Array(SEAT_COUNT).fill(null),
       button: -1,
@@ -653,7 +698,40 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       turnSeq: 0,
     }
     rooms.set(code, room)
+    syncRoomDb(room, 'open')
     return room
+  }
+
+  function roomCounts(room) {
+    const humans = [...room.players.values()].filter((p) => !p.bot)
+    const seated = room.seats.filter(Boolean).length
+    return {
+      seatCount: seated,
+      playerCount: room.players.size,
+      humanCount: humans.length,
+    }
+  }
+
+  function syncRoomDb(room, status = null) {
+    const counts = roomCounts(room)
+    const nextStatus =
+      status ||
+      (isHandLive(room.hand) ? 'live' : 'open')
+    upsertLiveRoom({
+      id: room.dbId,
+      code: room.code,
+      hostUserId: room.hostUserId || null,
+      mode: room.mode === 'bots' ? 'bots' : 'human',
+      status: nextStatus,
+      title: room.title || '',
+      config: room.config,
+      ...counts,
+      meta: { hostId: room.hostId },
+    })
+      .then((row) => {
+        if (row?.id) room.dbId = row.id
+      })
+      .catch((error) => console.error('[dzpk] room upsert failed', error))
   }
 
   /**
@@ -688,12 +766,19 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
   }
 
-  function attachPlayer(room, socket, message) {
-    const name = cleanName(message.name)
+  function attachPlayer(room, socket, message, account = null) {
+    const accountName = cleanName(account?.user?.displayName || message.name)
+    const name = accountName
+    let byUser = null
+    if (account?.user?.id) {
+      byUser = [...room.players.values()].find(
+        (p) => !p.bot && p.userId && p.userId === account.user.id,
+      )
+    }
     let byId = message.playerId ? room.players.get(String(message.playerId)) : null
     const offlineSeated = findOfflineByName(room, name, { seatedOnly: true })
 
-    let player = byId
+    let player = byUser || byId
     // Common bug: a previous rejoin created a new spectator id while the real
     // seat is still held by the offline identity — always prefer that seat.
     if (offlineSeated && (!player || (player.seat == null && player !== offlineSeated))) {
@@ -704,6 +789,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (!player) {
       player = {
         id: randomUUID(),
+        userId: account?.user?.id || null,
         name: '',
         seat: null,
         socket: null,
@@ -721,6 +807,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (player.plaques == null) player.plaques = 0
     syncPlayerPlaques(player, room)
     const previousSocket = player.socket
+    if (account?.user?.id) player.userId = account.user.id
     player.name = name || player.name
     player.socket = socket
     player.connected = true
@@ -728,6 +815,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (previousSocket && previousSocket !== socket) previousSocket.close(4000, 'replaced')
 
     if (!room.players.has(room.hostId)) room.hostId = player.id
+    if (!room.hostUserId && account?.user?.id) room.hostUserId = account.user.id
     clearTimeout(room.cleanupTimer)
     room.cleanupTimer = null
     // Back on their own clock seat: leave the short away timer and restore a full shot.
@@ -755,6 +843,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     clearTimeout(room.cleanupTimer)
     room.cleanupTimer = setTimeout(() => {
       rooms.delete(room.code)
+      syncRoomDb(room, 'closed')
+      closeRoomByCode(room.code).catch((error) => console.error('[dzpk] ttl close db', error))
       store.schedule()
     }, EMPTY_ROOM_TTL_MS)
   }
@@ -794,6 +884,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       clearTurnTimers(room)
       clearTimeout(room.nextHandTimer)
       rooms.delete(room.code)
+      syncRoomDb(room, 'closed')
+      closeRoomByCode(room.code).catch((error) => console.error('[dzpk] close room db', error))
       store.schedule()
       return
     }
@@ -954,7 +1046,10 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
     return {
       code: room.code,
+      mode: room.mode === 'bots' ? 'bots' : 'human',
+      title: room.title || '',
       hostId: room.hostId,
+      hostUserId: room.hostUserId || null,
       canControl: viewerId === room.hostId || !host?.connected,
       stage: viewStage,
       handId: hand.id,
@@ -1064,11 +1159,43 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       applyHandStats(room)
       recordHand(room)
       room.recordedHandId = room.hand.id
+      if (room.dbId) {
+        insertHandRecord({
+          roomId: room.dbId,
+          roomCode: room.code,
+          handNo: room.hand.id,
+          board: room.hand.board,
+          result: room.hand.result,
+        }).catch((error) => console.error('[dzpk] hand record db', error))
+      }
     }
     for (const player of room.players.values()) {
       send(player.socket, { type: 'state', state: viewFor(room, player.id) })
     }
+    syncRoomDb(room)
     store.schedule()
+  }
+
+  function forceCloseRoom(code) {
+    const room = rooms.get(String(code ?? ''))
+    if (!room) return false
+    clearTimeout(room.cleanupTimer)
+    clearTurnTimers(room)
+    clearTimeout(room.nextHandTimer)
+    for (const player of room.players.values()) {
+      if (player.socket) {
+        try {
+          player.socket.close(4001, 'room closed')
+        } catch {
+          // ignore
+        }
+      }
+    }
+    rooms.delete(room.code)
+    syncRoomDb(room, 'closed')
+    closeRoomByCode(room.code).catch((error) => console.error('[dzpk] force close db', error))
+    store.schedule()
+    return true
   }
 
   function handleUpgrade(request, socket, head) {
@@ -1087,7 +1214,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     wss.close()
   }
 
-  return { handleUpgrade, close }
+  return { handleUpgrade, close, forceCloseRoom }
 }
 
 export function isRoomSocketRequest(request) {

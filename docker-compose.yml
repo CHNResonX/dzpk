@@ -1,13 +1,45 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dzpk-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGUSER:-dzpk}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-dzpk}
+      POSTGRES_DB: ${PGDATABASE:-dzpk}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${PGUSER:-dzpk} -d ${PGDATABASE:-dzpk}']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # 仅本机调试时可打开；生产通过 docker 网络访问
+    # ports:
+    #   - '127.0.0.1:5432:5432'
+
   dzpk:
     build: .
     container_name: dzpk
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - '127.0.0.1:8090:8080'
     environment:
       PORT: '8080'
+      NODE_ENV: production
       PUBLIC_URL: ${PUBLIC_URL:-https://chndzpk.ccwu.cc}
+      DATABASE_URL: postgres://${PGUSER:-dzpk}:${PGPASSWORD:-dzpk}@postgres:5432/${PGDATABASE:-dzpk}
+      PGHOST: postgres
+      PGPORT: '5432'
+      PGUSER: ${PGUSER:-dzpk}
+      PGPASSWORD: ${PGPASSWORD:-dzpk}
+      PGDATABASE: ${PGDATABASE:-dzpk}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-change-me-now}
+      SESSION_DAYS: ${SESSION_DAYS:-30}
     volumes:
       - ./data:/app/data
-    mem_limit: 256m
+    mem_limit: 512m

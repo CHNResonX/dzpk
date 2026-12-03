@@ -1,0 +1,133 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import { getString, setString } from '../prefs.js'
+
+const TOKEN_KEY = 'dzpk.authToken'
+
+async function api(path, { method = 'GET', body, token } = {}) {
+  const headers = { Accept: 'application/json' }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch(path, {
+    method,
+    headers,
+    credentials: 'same-origin',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`)
+  return data
+}
+
+export const useAuthStore = defineStore('auth', () => {
+  const user = ref(null)
+  const token = ref(getString(TOKEN_KEY, '') || '')
+  const ready = ref(false)
+  const busy = ref(false)
+  const error = ref('')
+
+  const isLoggedIn = computed(() => Boolean(user.value?.id))
+  const isAdmin = computed(() => user.value?.role === 'admin')
+  const canCreateHumanRoom = computed(() => isLoggedIn.value)
+
+  function persistToken(next) {
+    token.value = next || ''
+    if (next) setString(TOKEN_KEY, next)
+    else {
+      try {
+        localStorage.removeItem(TOKEN_KEY)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async function refreshMe() {
+    if (!token.value) {
+      user.value = null
+      ready.value = true
+      return null
+    }
+    try {
+      const data = await api('/api/auth/me', { token: token.value })
+      user.value = data.user
+      if (!data.user) persistToken('')
+      return data.user
+    } catch {
+      user.value = null
+      persistToken('')
+      return null
+    } finally {
+      ready.value = true
+    }
+  }
+
+  async function login(username, password) {
+    busy.value = true
+    error.value = ''
+    try {
+      const data = await api('/api/auth/login', {
+        method: 'POST',
+        body: { username, password },
+      })
+      persistToken(data.token)
+      user.value = data.user
+      return data.user
+    } catch (e) {
+      error.value = e.message
+      throw e
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function register({ username, password, displayName, inviteCode }) {
+    busy.value = true
+    error.value = ''
+    try {
+      const data = await api('/api/auth/register', {
+        method: 'POST',
+        body: { username, password, displayName, inviteCode },
+      })
+      persistToken(data.token)
+      user.value = data.user
+      return data.user
+    } catch (e) {
+      error.value = e.message
+      throw e
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function logout() {
+    try {
+      if (token.value) await api('/api/auth/logout', { method: 'POST', token: token.value })
+    } catch {
+      // ignore
+    }
+    user.value = null
+    persistToken('')
+  }
+
+  function adminFetch(path, options = {}) {
+    if (!token.value) return Promise.reject(new Error('请先登录'))
+    return api(path, { ...options, token: token.value })
+  }
+
+  return {
+    user,
+    token,
+    ready,
+    busy,
+    error,
+    isLoggedIn,
+    isAdmin,
+    canCreateHumanRoom,
+    refreshMe,
+    login,
+    register,
+    logout,
+    adminFetch,
+  }
+})

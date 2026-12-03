@@ -100,7 +100,11 @@ export function serializeRoom(room) {
   const live = isHandLive(room.hand)
   return {
     code: room.code,
+    dbId: room.dbId ?? null,
+    mode: room.mode === 'bots' ? 'bots' : 'human',
+    title: room.title || '',
     hostId: room.hostId,
+    hostUserId: room.hostUserId ?? null,
     button: room.button,
     config: { ...room.config },
     handId: room.hand.id,
@@ -110,6 +114,7 @@ export function serializeRoom(room) {
       const committed = live ? (room.hand.players.get(player.id)?.total ?? 0) : 0
       return {
         id: player.id,
+        userId: player.userId ?? null,
         name: player.name,
         seat: player.seat,
         stack: player.stack + committed,
@@ -130,7 +135,11 @@ export function serializeRoom(room) {
 export function restoreRoom(snapshot) {
   const room = {
     code: snapshot.code,
+    dbId: snapshot.dbId ?? null,
+    mode: snapshot.mode === 'bots' ? 'bots' : 'human',
+    title: snapshot.title || '',
     hostId: snapshot.hostId,
+    hostUserId: snapshot.hostUserId ?? null,
     button: snapshot.button ?? -1,
     config: { ...DEFAULT_CONFIG, ...(snapshot.config ?? {}) },
     hand: emptyHand(snapshot.handId ?? 0),
@@ -150,6 +159,7 @@ export function restoreRoom(snapshot) {
   for (const saved of snapshot.players ?? []) {
     room.players.set(saved.id, {
       id: saved.id,
+      userId: saved.userId ?? null,
       name: saved.name || '玩家',
       seat: saved.seat ?? null,
       socket: null,

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import { PrefKey, getJson, getString, setJson, setString } from '../prefs.js'
+import { useAuthStore } from './auth.js'
 
 /** Persisted identity — localStorage so refresh / reopen can reclaim the same seat. */
 const PLAYER_ID_KEY = 'dzpk.playerId'
@@ -172,6 +173,14 @@ export const useRoomStore = defineStore('room', () => {
     return opening
   }
 
+  function authToken() {
+    try {
+      return useAuthStore().token || ''
+    } catch {
+      return ''
+    }
+  }
+
   function scheduleReconnect() {
     clearTimeout(reconnectTimer)
     reconnectTimer = setTimeout(async () => {
@@ -179,7 +188,13 @@ export const useRoomStore = defineStore('room', () => {
         await connect()
         const code = roomCode.value
         const id = readRoomPlayerId(code) || playerId.value
-        send({ type: 'join', code, name: playerName.value, playerId: id })
+        send({
+          type: 'join',
+          code,
+          name: playerName.value,
+          playerId: id,
+          token: authToken(),
+        })
       } catch {
         // The close handler schedules the next attempt.
       }
@@ -200,15 +215,19 @@ export const useRoomStore = defineStore('room', () => {
       message.type === 'join' ? readRoomPlayerId(message.code) || playerId.value : playerId.value
     const code = await new Promise((resolve, reject) => {
       pendingJoin = { resolve, reject }
-      send({ ...message, playerId: joinId })
+      send({ ...message, playerId: joinId, token: authToken() })
     })
     stayInRoom = true
     if (code) setString(PrefKey.lastRoomCode, code)
     return code
   }
 
-  function createRoom(name) {
-    return enter({ type: 'create', name })
+  function createRoom(name, { mode = 'human' } = {}) {
+    return enter({ type: 'create', name, mode })
+  }
+
+  function createBotRoom(name) {
+    return enter({ type: 'create', name, mode: 'bots' })
   }
 
   function joinRoom(code, name) {
@@ -241,6 +260,7 @@ export const useRoomStore = defineStore('room', () => {
     me,
     connect,
     createRoom,
+    createBotRoom,
     joinRoom,
     leaveRoom,
     sit: (seat, characterId) => send({ type: 'sit', seat, characterId }),
