@@ -242,6 +242,27 @@ export async function registerWithInvite(
   return { user: publicUser(result), ...session }
 }
 
+export async function changeDisplayName(userId, displayName) {
+  const user = await findUserById(userId)
+  if (!user) throw Object.assign(new Error('用户不存在'), { status: 404 })
+  if (user.status !== 'active') {
+    throw Object.assign(new Error('账号已停用'), { status: 403 })
+  }
+  const nameCheck = validateDisplayName(displayName)
+  if (!nameCheck.ok) throw Object.assign(new Error(nameCheck.error), { status: 400 })
+  if (nameCheck.name === user.display_name) {
+    return publicUser(user)
+  }
+  const { rows } = await query(
+    `UPDATE users
+     SET display_name = $2, updated_at = now()
+     WHERE id = $1
+     RETURNING *`,
+    [userId, nameCheck.name],
+  )
+  return publicUser(rows[0])
+}
+
 export async function changePassword(userId, currentPassword, nextPassword) {
   const user = await findUserById(userId)
   if (!user) throw Object.assign(new Error('用户不存在'), { status: 404 })

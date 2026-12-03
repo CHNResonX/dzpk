@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { PrefKey, getFlag, getString, setFlag } from '../prefs.js'
+import { PrefKey, getFlag, getString, setFlag, setString } from '../prefs.js'
 import { useAuthStore } from '../stores/auth'
 import { useRoomStore } from '../stores/room'
 import { PokerScene } from '../three/PokerScene'
@@ -29,6 +29,14 @@ const email = ref('')
 const emailCode = ref('')
 const codeCooldown = ref(0)
 const acceptedTerms = ref(false)
+const accountOpen = ref(false)
+const editDisplayName = ref('')
+const currentPassword = ref('')
+const newPassword = ref('')
+const newPassword2 = ref('')
+const accountBusy = ref(false)
+const accountError = ref('')
+const accountNote = ref('')
 let codeTimer = null
 
 const labLinks = [
@@ -174,6 +182,66 @@ async function submitAuth() {
     error.value = e.message
   }
 }
+
+function openAccountSettings() {
+  editDisplayName.value = auth.user?.displayName || ''
+  currentPassword.value = ''
+  newPassword.value = ''
+  newPassword2.value = ''
+  accountError.value = ''
+  accountNote.value = ''
+  accountOpen.value = true
+}
+
+function closeAccountSettings() {
+  accountOpen.value = false
+  accountError.value = ''
+  accountNote.value = ''
+}
+
+function syncLocalName(next) {
+  const value = String(next || '').trim()
+  if (!value) return
+  name.value = value
+  setString(PrefKey.name, value)
+  store.playerName = value
+}
+
+async function saveDisplayName() {
+  accountBusy.value = true
+  accountError.value = ''
+  accountNote.value = ''
+  try {
+    const user = await auth.changeDisplayName(editDisplayName.value)
+    syncLocalName(user?.displayName)
+    editDisplayName.value = user?.displayName || editDisplayName.value
+    accountNote.value = '昵称已更新'
+  } catch (e) {
+    accountError.value = e.message
+  } finally {
+    accountBusy.value = false
+  }
+}
+
+async function savePassword() {
+  accountBusy.value = true
+  accountError.value = ''
+  accountNote.value = ''
+  try {
+    if (newPassword.value !== newPassword2.value) {
+      throw new Error('两次输入的新密码不一致')
+    }
+    await auth.changePassword(currentPassword.value, newPassword.value)
+    currentPassword.value = ''
+    newPassword.value = ''
+    newPassword2.value = ''
+    accountNote.value = '密码已更新'
+  } catch (e) {
+    accountError.value = e.message
+  } finally {
+    accountBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -211,6 +279,7 @@ async function submitAuth() {
         </p>
         <p v-if="auth.isLoggedIn" class="account-line">
           已登录 <strong>{{ auth.user.displayName }}</strong>
+          <button type="button" class="ghost" @click="openAccountSettings">账号设置</button>
           <button type="button" class="ghost" @click="auth.logout()">退出</button>
           <router-link v-if="auth.isAdmin" class="admin-link" :to="{ name: 'admin' }">后台</router-link>
         </p>
@@ -229,6 +298,7 @@ async function submitAuth() {
           </label>
           <p v-else class="nick-line">
             桌上昵称 <strong>{{ auth.user.displayName }}</strong>
+            <button type="button" class="ghost nick-edit" @click="openAccountSettings">修改</button>
           </p>
 
           <button
@@ -363,6 +433,72 @@ async function submitAuth() {
         </p>
       </footer>
     </div>
+
+    <Teleport to="body">
+      <div v-if="accountOpen" class="account-root" @click.self="closeAccountSettings">
+        <section class="account-modal panel" role="dialog" aria-modal="true" aria-label="账号设置">
+          <header class="account-head">
+            <div>
+              <p class="eyebrow">账号</p>
+              <h2>修改资料</h2>
+            </div>
+            <button type="button" class="ghost" @click="closeAccountSettings">关闭</button>
+          </header>
+
+          <p class="account-meta">
+            登录账号
+            <strong>{{ auth.user?.email || auth.user?.username || '—' }}</strong>
+          </p>
+
+          <form class="account-form" @submit.prevent="saveDisplayName">
+            <h3 class="account-block">昵称</h3>
+            <label class="field">
+              <span>桌上显示名</span>
+              <input
+                v-model.trim="editDisplayName"
+                maxlength="10"
+                placeholder="最多 5 个汉字 / 约 10 个英文，禁表情"
+                autocomplete="nickname"
+              />
+            </label>
+            <p class="hint">修改后，新开的牌局会使用新昵称。</p>
+            <button class="primary" type="submit" :disabled="accountBusy || !editDisplayName">
+              {{ accountBusy ? '保存中…' : '保存昵称' }}
+            </button>
+          </form>
+
+          <form class="account-form" @submit.prevent="savePassword">
+            <h3 class="account-block">密码</h3>
+            <label class="field">
+              <span>当前密码</span>
+              <input
+                v-model="currentPassword"
+                type="password"
+                autocomplete="current-password"
+              />
+            </label>
+            <label class="field">
+              <span>新密码（至少 8 位）</span>
+              <input v-model="newPassword" type="password" autocomplete="new-password" />
+            </label>
+            <label class="field">
+              <span>再输入一次新密码</span>
+              <input v-model="newPassword2" type="password" autocomplete="new-password" />
+            </label>
+            <button
+              class="primary"
+              type="submit"
+              :disabled="accountBusy || !currentPassword || !newPassword || !newPassword2"
+            >
+              {{ accountBusy ? '保存中…' : '保存新密码' }}
+            </button>
+          </form>
+
+          <p v-if="accountNote" class="ok">{{ accountNote }}</p>
+          <p v-if="accountError" class="error">{{ accountError }}</p>
+        </section>
+      </div>
+    </Teleport>
   </main>
 </template>
 
@@ -570,6 +706,10 @@ input:focus {
 }
 
 .nick-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   color: var(--text-dim);
   font-size: 14px;
@@ -577,6 +717,78 @@ input:focus {
 
 .nick-line strong {
   color: var(--text);
+}
+
+.nick-edit {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.account-root {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding:
+    max(16px, env(safe-area-inset-top, 0px))
+    max(14px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px))
+    max(14px, env(safe-area-inset-left, 0px));
+  background: rgba(4, 8, 6, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.account-modal {
+  width: min(420px, 100%);
+  max-height: min(88dvh, 720px);
+  overflow: auto;
+  margin: 0;
+}
+
+.account-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-head h2 {
+  margin: 4px 0 0;
+  font-size: 24px;
+}
+
+.account-meta {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.account-meta strong {
+  color: var(--text);
+  margin-left: 6px;
+  word-break: break-all;
+}
+
+.account-form {
+  display: grid;
+  gap: 12px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.account-block {
+  margin: 0;
+  font-size: 14px;
+  color: var(--gold);
+}
+
+.ok {
+  margin: 0;
+  color: #8dffb0;
+  font-size: 14px;
 }
 
 .divider {

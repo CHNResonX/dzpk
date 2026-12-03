@@ -126,6 +126,25 @@ export const useAuthStore = defineStore('auth', () => {
     persistToken('')
   }
 
+  async function changeDisplayName(displayName) {
+    busy.value = true
+    error.value = ''
+    try {
+      const data = await api('/api/auth/change-display-name', {
+        method: 'POST',
+        token: token.value,
+        body: { displayName },
+      })
+      if (data.user) user.value = data.user
+      return data.user
+    } catch (e) {
+      error.value = e.message
+      throw e
+    } finally {
+      busy.value = false
+    }
+  }
+
   async function changePassword(currentPassword, newPassword) {
     busy.value = true
     error.value = ''
@@ -164,6 +183,7 @@ export const useAuthStore = defineStore('auth', () => {
     sendEmailCode,
     register,
     logout,
+    changeDisplayName,
     changePassword,
     adminFetch,
   }

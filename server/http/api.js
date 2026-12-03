@@ -1,5 +1,6 @@
 import {
   authFromToken,
+  changeDisplayName,
   changePassword,
   createInvite,
   createSession,
@@ -120,6 +121,14 @@ export async function handleApiRequest(req, res, ctx = {}) {
       const token = bearerToken(req)
       const auth = await authFromToken(token)
       sendJson(res, 200, { user: auth?.user || null })
+      return true
+    }
+
+    if (method === 'POST' && path === '/api/auth/change-display-name') {
+      const auth = await requireUser(req)
+      const body = (await readBody(req)) || {}
+      const user = await changeDisplayName(auth.user.id, body.displayName)
+      sendJson(res, 200, { ok: true, user })
       return true
     }
 
