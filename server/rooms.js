@@ -13,6 +13,7 @@ import {
   DEFAULT_CONFIG,
   GameError,
   act,
+  canFoldNow,
   clearStreetLinger,
   continueAfterStreetLinger,
   emptyHand,
@@ -175,12 +176,23 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         if (room.config.autoDeal) scheduleNextHand(room)
         else clearNextHandWait(room)
         break
-      case 'act':
+      case 'act': {
+        const toActBefore = room.hand.toAct
+        const seat = player.seat
         act(room, player.id, message.action)
-        // Only burn bank time after a legal action succeeds.
-        consumeTimeBank(room, player.id)
-        room.turnSeq++
+        // Out-of-turn fold must not restart the current player's shot clock.
+        const outOfTurnFold =
+          message.action?.type === 'fold' &&
+          seat !== toActBefore &&
+          room.hand.toAct === toActBefore &&
+          isHandLive(room.hand)
+        if (!outOfTurnFold) {
+          // Only burn bank time after an on-turn action succeeds.
+          consumeTimeBank(room, player.id)
+          room.turnSeq++
+        }
         break
+      }
       case 'rebuy':
         rebuy(room, player)
         break
@@ -830,8 +842,44 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (!result) return null
     const seatOf = (id) => players.get(id)?.seat ?? null
     const nameOf = (id) => room.players.get(id)?.name ?? '已离开'
+
+    // Seat → chips won this hand (side pots may split differently).
+    const wonAmount = new Map()
+    for (const pot of result.pots) {
+      const ordered = pot.winners.filter((id) => seatOf(id) != null)
+      if (!ordered.length) continue
+      const share = Math.floor(pot.amount / ordered.length)
+      let remainder = pot.amount - share * ordered.length
+      for (const id of ordered) {
+        const extra = remainder > 0 ? 1 : 0
+        remainder -= extra
+        wonAmount.set(id, (wonAmount.get(id) || 0) + share + extra)
+      }
+    }
+
+    /** Everyone who reached the end — showdown hands, or fold-win seats. */
+    const lineupIds = new Set([
+      ...Object.keys(result.hands ?? {}),
+      ...result.pots.flatMap((pot) => pot.winners),
+    ])
+    const lineup = [...lineupIds]
+      .map((id) => {
+        const seat = seatOf(id)
+        if (seat == null) return null
+        const amount = wonAmount.get(id) || 0
+        return {
+          seat,
+          handName: result.hands?.[id] ?? null,
+          won: amount > 0,
+          amount,
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.seat - b.seat)
+
     return {
       byFold: result.byFold,
+      lineup,
       pots: result.pots.map((pot) => ({
         amount: pot.amount,
         handName: pot.handName,
@@ -886,7 +934,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         sbSeat: hand.sbSeat,
         bbSeat: hand.bbSeat,
         result: linger ? null : resultView(room),
-        legal: legalActions(room, viewerId),
+        legal:
+          legalActions(room, viewerId) ??
+          (canFoldNow(room, viewerId) ? { foldOnly: true } : null),
         botStyles: BOT_STYLES,
       },
       seats: room.seats.map((playerId, index) => {

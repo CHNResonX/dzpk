@@ -20,16 +20,27 @@ const raiseTo = ref(props.legal.minRaiseTo)
 const focus = ref({ row: 1, col: 1 })
 
 watch(
-  () => [props.legal.minRaiseTo, props.legal.maxRaiseTo, props.legal.currentBet],
-  () => (raiseTo.value = props.legal.minRaiseTo),
+  () => [props.legal?.foldOnly, props.legal?.minRaiseTo, props.legal?.maxRaiseTo, props.legal?.currentBet],
+  () => {
+    if (props.legal?.foldOnly) return
+    raiseTo.value = props.legal.minRaiseTo
+  },
 )
 
-const callAllIn = computed(() => !props.legal.canCheck && props.legal.toCall >= props.stack)
-const raiseIsAllIn = computed(() => raiseTo.value >= props.legal.maxRaiseTo)
+const foldOnly = computed(() => Boolean(props.legal?.foldOnly))
+const callAllIn = computed(
+  () => !foldOnly.value && !props.legal.canCheck && props.legal.toCall >= props.stack,
+)
+const raiseIsAllIn = computed(() => !foldOnly.value && raiseTo.value >= props.legal.maxRaiseTo)
 const raiseVerb = computed(() => (props.legal.isBet ? '下注' : '加注到'))
-const sliderStep = computed(() => Math.max(1, Math.round((props.legal.maxRaiseTo - props.legal.minRaiseTo) / 100)))
-const canShowRaise = computed(() => props.legal.canRaise && !callAllIn.value)
+const sliderStep = computed(() =>
+  foldOnly.value
+    ? 1
+    : Math.max(1, Math.round((props.legal.maxRaiseTo - props.legal.minRaiseTo) / 100)),
+)
+const canShowRaise = computed(() => !foldOnly.value && props.legal.canRaise && !callAllIn.value)
 const potOddsLabel = computed(() => {
+  if (foldOnly.value) return ''
   const call = Math.max(0, Number(props.legal.toCall) || 0)
   if (call <= 0) return ''
   const pot = Math.max(0, Number(props.pot) || 0)
@@ -37,6 +48,7 @@ const potOddsLabel = computed(() => {
   return Number.isFinite(pct) ? `${pct}%` : ''
 })
 const metaBits = computed(() => {
+  if (foldOnly.value) return ['未轮到你也可弃牌']
   const bits = []
   if (props.legal.canCheck) bits.push('可过牌')
   else bits.push(`跟注 ${formatChipValue(props.legal.toCall)}`)
@@ -54,6 +66,9 @@ const metaBits = computed(() => {
  * row 1 = fold / check-call / raise
  */
 const grid = computed(() => {
+  if (foldOnly.value) {
+    return [[{ id: 'fold', label: '弃牌', en: 'Fold', kind: 'fold', className: 'fold' }]]
+  }
   const rows = []
   if (canShowRaise.value) {
     rows.push([

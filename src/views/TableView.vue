@@ -271,15 +271,63 @@ const coach = computed(() => {
 })
 const botStyles = computed(() => game.value?.botStyles ?? [])
 const result = computed(() => (stage.value === 'showdown' ? game.value?.result : null))
-const resultPots = computed(() => {
+const resultLineup = computed(() => {
+  const rows = result.value?.lineup
+  if (Array.isArray(rows) && rows.length) {
+    return rows.map((row) => ({
+      seat: row.seat,
+      seatLabel: `座位 ${row.seat + 1}`,
+      handName: row.handName || (result.value?.byFold && row.won ? '对手弃牌' : ''),
+      won: Boolean(row.won),
+      amount: row.won && row.amount > 0 ? formatChipValue(row.amount) : '',
+    }))
+  }
+  // Older payloads: rebuild from winners + hands.
+  const hands = result.value?.hands ?? {}
+  const won = new Map()
+  for (const pot of result.value?.pots ?? []) {
+    const winners = pot.winners ?? []
+    if (!winners.length) continue
+    const share = Math.floor((pot.amount || 0) / winners.length)
+    for (const w of winners) {
+      if (w.seat == null) continue
+      won.set(w.seat, (won.get(w.seat) || 0) + share)
+    }
+  }
+  const seats = new Set([...Object.keys(hands).map(Number), ...won.keys()])
+  return [...seats]
+    .filter((s) => Number.isFinite(s))
+    .sort((a, b) => a - b)
+    .map((seat) => {
+      const amount = won.get(seat) || 0
+      return {
+        seat,
+        seatLabel: `座位 ${seat + 1}`,
+        handName: hands[seat] || (result.value?.byFold && amount > 0 ? '对手弃牌' : ''),
+        won: amount > 0,
+        amount: amount > 0 ? formatChipValue(amount) : '',
+      }
+    })
+})
+const resultCards = computed(() => {
   const pots = result.value?.pots ?? []
-  return pots.map((pot, i) => ({
-    key: `${i}-${pot.amount}`,
-    names: pot.winners.map((w) => w.name).join('、'),
-    amount: formatChipValue(pot.amount),
-    handName: pot.handName || (result.value?.byFold ? '对手弃牌' : ''),
-    cards: pot.cards ?? [],
-  }))
+  const seen = new Set()
+  const cards = []
+  for (const pot of pots) {
+    for (const code of pot.cards ?? []) {
+      if (!code || seen.has(code)) continue
+      seen.add(code)
+      cards.push(code)
+    }
+  }
+  return cards
+})
+const resultHandTitle = computed(() => {
+  if (!result.value) return ''
+  if (result.value.byFold) return '对手弃牌'
+  const winners = resultLineup.value.filter((r) => r.won)
+  if (winners.length === 1 && winners[0].handName) return winners[0].handName
+  return ''
 })
 
 function formatResultCard(code) {
@@ -874,13 +922,25 @@ function dealManual() {
       :my-seat="store.mySeat"
     />
 
-    <div v-if="resultPots.length" class="result-banner">
-      <div v-for="pot in resultPots" :key="pot.key" class="result-pot">
-        <p class="result-hand" v-if="pot.handName">{{ pot.handName }}</p>
-        <p class="result-main">{{ pot.names }} 赢得 {{ pot.amount }}</p>
-        <div v-if="pot.cards.length" class="result-cards" aria-label="成牌">
+    <div v-if="resultLineup.length" class="result-banner">
+      <div class="result-pot">
+        <p class="result-hand" v-if="resultHandTitle">{{ resultHandTitle }}</p>
+        <ul class="result-lineup" aria-label="摊牌结果">
+          <li
+            v-for="row in resultLineup"
+            :key="row.seat"
+            class="result-row"
+            :class="{ win: row.won }"
+          >
+            <span class="result-seat">{{ row.seatLabel }}</span>
+            <span v-if="row.handName" class="result-rank">{{ row.handName }}</span>
+            <span v-if="row.won && row.amount" class="result-win">+{{ row.amount }}</span>
+            <span v-else-if="!row.won" class="result-lose">未中</span>
+          </li>
+        </ul>
+        <div v-if="resultCards.length" class="result-cards" aria-label="成牌">
           <span
-            v-for="code in pot.cards"
+            v-for="code in resultCards"
             :key="code"
             class="result-card"
             :class="resultCardClass(code)"
@@ -1697,10 +1757,49 @@ function dealManual() {
   letter-spacing: 0.04em;
 }
 
-.result-main {
+.result-lineup {
+  list-style: none;
   margin: 0;
-  font-size: 14px;
-  color: #e8d7a8;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  min-width: min(280px, 72vw);
+}
+
+.result-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px 12px;
+  align-items: baseline;
+  margin: 0;
+  padding: 4px 2px;
+  font-size: 15px;
+  color: rgba(232, 215, 168, 0.72);
+}
+
+.result-row.win {
+  color: #f4e7c3;
+  font-weight: 600;
+}
+
+.result-seat {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.result-rank {
+  text-align: left;
+  opacity: 0.92;
+}
+
+.result-win {
+  color: #ffe08a;
+  font-variant-numeric: tabular-nums;
+}
+
+.result-lose {
+  font-size: 12px;
+  opacity: 0.55;
 }
 
 .result-cards {

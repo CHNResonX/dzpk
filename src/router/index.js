@@ -1,6 +1,34 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import LobbyView from '../views/LobbyView.vue'
 
+const labRoutes = [
+  {
+    path: '/pose-lab',
+    name: 'pose-lab',
+    component: () => import('../views/CardPoseLabView.vue'),
+  },
+  {
+    path: '/seat-lab',
+    name: 'seat-lab',
+    component: () => import('../views/SeatLayoutLabView.vue'),
+  },
+  {
+    path: '/char-pose-lab',
+    name: 'char-pose-lab',
+    component: () => import('../views/CharacterPoseLabView.vue'),
+  },
+  {
+    path: '/table-lab',
+    name: 'table-lab',
+    component: () => import('../views/TableLabView.vue'),
+  },
+  {
+    path: '/seat-slot-lab',
+    name: 'seat-slot-lab',
+    component: () => import('../views/SeatSlotLabView.vue'),
+  },
+]
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -14,31 +42,7 @@ const router = createRouter({
       name: 'table',
       component: () => import('../views/TableView.vue'),
     },
-    {
-      path: '/pose-lab',
-      name: 'pose-lab',
-      component: () => import('../views/CardPoseLabView.vue'),
-    },
-    {
-      path: '/seat-lab',
-      name: 'seat-lab',
-      component: () => import('../views/SeatLayoutLabView.vue'),
-    },
-    {
-      path: '/char-pose-lab',
-      name: 'char-pose-lab',
-      component: () => import('../views/CharacterPoseLabView.vue'),
-    },
-    {
-      path: '/table-lab',
-      name: 'table-lab',
-      component: () => import('../views/TableLabView.vue'),
-    },
-    {
-      path: '/seat-slot-lab',
-      name: 'seat-slot-lab',
-      component: () => import('../views/SeatSlotLabView.vue'),
-    },
+    ...(import.meta.env.DEV ? labRoutes : []),
     {
       path: '/:pathMatch(.*)*',
       redirect: '/',
