@@ -567,6 +567,83 @@ function unlockOrientation() {
   }
 }
 
+/** True while native FS or our immersive fallback is on. */
+const fullscreen = ref(false)
+/** CSS fallback when Fullscreen API is missing (common on iOS Safari). */
+const immersive = ref(false)
+const fullscreenNote = ref('')
+let fullscreenNoteTimer = null
+
+function supportsNativeFullscreen() {
+  if (typeof document === 'undefined') return false
+  const el = document.documentElement
+  return !!(el.requestFullscreen || el.webkitRequestFullscreen)
+}
+
+/** Always offer the control on phones; desktop only when the API exists. */
+const canFullscreen = computed(() => touchGame.value || supportsNativeFullscreen())
+
+function syncFullscreen() {
+  const native = !!(document.fullscreenElement || document.webkitFullscreenElement)
+  if (!native) immersive.value = false
+  fullscreen.value = native || immersive.value
+}
+
+function flashFullscreenNote(text) {
+  fullscreenNote.value = text
+  clearTimeout(fullscreenNoteTimer)
+  fullscreenNoteTimer = setTimeout(() => {
+    fullscreenNote.value = ''
+  }, 2600)
+}
+
+async function enterFullscreen() {
+  const el = document.documentElement
+  let nativeOk = false
+  try {
+    const req = el.requestFullscreen || el.webkitRequestFullscreen
+    if (req) {
+      const result = req.call(el, { navigationUI: 'hide' })
+      if (result?.then) await result
+      nativeOk = !!(document.fullscreenElement || document.webkitFullscreenElement)
+    }
+  } catch {
+    nativeOk = false
+  }
+  // iOS Safari usually blocks document fullscreen — keep a fixed immersive shell.
+  immersive.value = !nativeOk
+  fullscreen.value = nativeOk || immersive.value
+  await lockLandscape()
+  if (!nativeOk && touchGame.value) {
+    flashFullscreenNote('已沉浸显示；iPhone 可「分享 → 添加到主屏幕」获得更接近全屏')
+  }
+}
+
+async function exitFullscreen() {
+  try {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen
+      const result = exit?.call(document)
+      if (result?.then) await result
+    }
+  } catch {
+    // ignore
+  }
+  immersive.value = false
+  fullscreen.value = false
+  unlockOrientation()
+}
+
+async function toggleFullscreen() {
+  if (fullscreen.value) await exitFullscreen()
+  else await enterFullscreen()
+}
+
+/** Rotate-gate CTA: try landscape lock + fullscreen in one tap. */
+async function enterLandscapePlay() {
+  await enterFullscreen()
+}
+
 onMounted(async () => {
   document.addEventListener('fullscreenchange', syncFullscreen)
   document.addEventListener('webkitfullscreenchange', syncFullscreen)
@@ -631,6 +708,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onShowdownReadyKey)
   clearInterval(nextHandTickTimer)
   nextHandTickTimer = null
+  clearTimeout(fullscreenNoteTimer)
+  fullscreenNoteTimer = null
+  immersive.value = false
   scene?.dispose()
   scene = null
 })
@@ -645,31 +725,8 @@ async function copyInvite() {
   }
 }
 
-const fullscreen = ref(false)
-const canFullscreen =
-  typeof document !== 'undefined' &&
-  !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)
-
-function syncFullscreen() {
-  fullscreen.value = !!(document.fullscreenElement || document.webkitFullscreenElement)
-}
-
-async function toggleFullscreen() {
-  const el = document.documentElement
-  try {
-    if (!fullscreen.value) {
-      const req = el.requestFullscreen || el.webkitRequestFullscreen
-      await req?.call(el)
-    } else {
-      const exit = document.exitFullscreen || document.webkitExitFullscreen
-      await exit?.call(document)
-    }
-  } catch {
-    syncFullscreen()
-  }
-}
-
 function leave() {
+  exitFullscreen()
   store.leaveRoom()
   router.push({ name: 'lobby' })
 }
@@ -686,7 +743,12 @@ function dealManual() {
 <template>
   <div
     class="table-page"
-    :class="{ 'phone-landscape': phoneLandscape, 'needs-landscape': showRotateGate }"
+    :class="{
+      'phone-landscape': phoneLandscape,
+      'needs-landscape': showRotateGate,
+      immersive: immersive,
+      'is-fullscreen': fullscreen,
+    }"
     @pointerdown="unlockOnGesture"
     @keydown="unlockOnGesture"
   >
@@ -696,8 +758,11 @@ function dealManual() {
       <p class="rotate-icon" aria-hidden="true">↻</p>
       <strong>请横屏游玩</strong>
       <p>牌桌为横屏设计，把手机转过来即可继续。</p>
-      <button type="button" class="primary" @click="lockLandscape">已横屏 / 再试一次</button>
+      <button type="button" class="primary" @click="enterLandscapePlay">横屏并全屏</button>
+      <button type="button" class="ghost" @click="lockLandscape">已横屏 / 再试一次</button>
     </div>
+
+    <p v-if="fullscreenNote" class="toast fullscreen-toast" role="status">{{ fullscreenNote }}</p>
 
     <header class="hud hud-top">
       <div class="room-chip">
@@ -1103,6 +1168,14 @@ function dealManual() {
   overflow: hidden;
 }
 
+.table-page.immersive,
+.table-page.is-fullscreen {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+}
+
 .stage {
   position: absolute;
   inset: 0;
@@ -1143,10 +1216,16 @@ function dealManual() {
   color: var(--text-dim);
 }
 
-.rotate-gate .primary {
-  margin-top: 8px;
+.rotate-gate .primary,
+.rotate-gate .ghost {
+  margin-top: 6px;
+  min-width: 180px;
   min-height: 44px;
   padding: 10px 18px;
+}
+
+.fullscreen-toast {
+  z-index: 50;
 }
 
 .hud {
