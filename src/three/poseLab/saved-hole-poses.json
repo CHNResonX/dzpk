@@ -1,0 +1,211 @@
+{
+  "kind": "dzpk-hole-pose-lab",
+  "seat": 4,
+  "stage": "rest",
+  "bendControlsByStage": {
+    "flat": [
+      {
+        "mode": "cylinder",
+        "hingeT": 0.75,
+        "tipT": 0.25,
+        "amount": 0
+      },
+      {
+        "mode": "cylinder",
+        "hingeT": 0.75,
+        "tipT": 0.25,
+        "amount": 0
+      }
+    ],
+    "peek": [
+      {
+        "mode": "cylinder",
+        "hingeT": 0.5808927268997999,
+        "tipT": 0.25,
+        "amount": 4
+      },
+      {
+        "mode": "cylinder",
+        "hingeT": 0.5198850322310182,
+        "tipT": 0.22995151353563892,
+        "amount": 4
+      }
+    ],
+    "rest": [
+      {
+        "mode": "cylinder",
+        "hingeT": 0.75,
+        "tipT": 0.25,
+        "amount": 0
+      },
+      {
+        "mode": "cylinder",
+        "hingeT": 0.75,
+        "tipT": 0.25,
+        "amount": 0
+      }
+    ]
+  },
+  "peekAnim": {
+    "tipDuration": 0.85,
+    "holdDuration": 0.7,
+    "settleDuration": 0.75,
+    "delayAfterLand": 0.55,
+    "stagger": 0,
+    "firstSlot": 1,
+    "flipLift": 0.08
+  },
+  "stages": {
+    "flat": [
+      {
+        "slot": 0,
+        "position": {
+          "x": 0.0024800000000022204,
+          "y": 0.784,
+          "z": 0.75624
+        },
+        "tilt": 0,
+        "yaw": 0.44446,
+        "roll": 0,
+        "scale": 1.42,
+        "faceUp": false,
+        "local": {
+          "right": 0.00248,
+          "out": 0.01376,
+          "y": -0.004
+        },
+        "yawOffset": 0.44446
+      },
+      {
+        "slot": 1,
+        "position": {
+          "x": -0.006139999999997779,
+          "y": 0.781,
+          "z": 0.76525
+        },
+        "tilt": 0,
+        "yaw": 0.21612,
+        "roll": 0,
+        "scale": 1.42,
+        "faceUp": false,
+        "local": {
+          "right": -0.00614,
+          "out": 0.00475,
+          "y": -0.003
+        },
+        "yawOffset": 0.21612
+      }
+    ],
+    "peek": [
+      {
+        "slot": 0,
+        "position": {
+          "x": 0.0024800000000022204,
+          "y": 0.785,
+          "z": 0.75624
+        },
+        "tilt": 0,
+        "yaw": 0.44446,
+        "roll": 0,
+        "scale": 1.42,
+        "faceUp": false,
+        "local": {
+          "right": 0.00248,
+          "out": 0.01376,
+          "y": -0.004
+        },
+        "yawOffset": 0.44446
+      },
+      {
+        "slot": 1,
+        "position": {
+          "x": -0.006139999999997779,
+          "y": 0.781,
+          "z": 0.76525
+        },
+        "tilt": 0,
+        "yaw": 0.21612,
+        "roll": 0,
+        "scale": 1.42,
+        "faceUp": false,
+        "local": {
+          "right": -0.00614,
+          "out": 0.00475,
+          "y": -0.003
+        },
+        "yawOffset": 0.21612
+      }
+    ],
+    "rest": [
+      {
+        "slot": 0,
+        "position": {
+          "x": 0.0092,
+          "y": 0.84422,
+          "z": 0.79498
+        },
+        "tilt": -0.70561,
+        "yaw": 3.04459,
+        "roll": 0.09579,
+        "scale": 1.42,
+        "faceUp": true,
+        "local": {
+          "right": 0.0092,
+          "out": -0.02498,
+          "y": 0.06022
+        },
+        "yawOffset": 3.04459
+      },
+      {
+        "slot": 1,
+        "position": {
+          "x": -0.01015,
+          "y": 0.84716,
+          "z": 0.78598
+        },
+        "tilt": -0.72505,
+        "yaw": -2.90965,
+        "roll": -0.1278,
+        "scale": 1.42,
+        "faceUp": true,
+        "local": {
+          "right": -0.01015,
+          "out": -0.01598,
+          "y": 0.06316
+        },
+        "yawOffset": -2.90965
+      }
+    ]
+  },
+  "codeDefaults": {
+    "MY_HOLE_FLAT": {
+      "scale": 1.42,
+      "tilt": 0,
+      "fan": 0.16,
+      "pivotY": 0,
+      "anchor": "inner",
+      "hinge": "tr",
+      "stackY": 0.0016,
+      "roll": 0
+    },
+    "MY_HOLE_PEEK": {
+      "tipDuration": 0.85,
+      "holdDuration": 0.7,
+      "settleDuration": 0.75,
+      "delayAfterLand": 0.55,
+      "stagger": 0,
+      "tipAngle": 0.58,
+      "firstSlot": 1,
+      "flipLift": 0.08
+    },
+    "MY_HOLE_REST": {
+      "scale": 1.42,
+      "tilt": 0.7,
+      "fan": 0.16,
+      "pivotY": 0.012,
+      "anchor": "inner",
+      "hinge": "bl",
+      "stackY": 0.0016
+    }
+  }
+}

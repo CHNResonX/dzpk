@@ -1,37 +1,21 @@
 <script setup>
-import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
-import { ACCESSORIES } from '../../shared/avatars.js'
-import { cigaretteProgress } from '../avatars/compose.js'
-import { avatarDisplayName, resolveAvatar } from '../avatars/library.js'
+import { avatarDisplayName, playerThumbUrl } from '../../shared/avatars.js'
 import { usePanelOpen } from '../ui/panelOpen.js'
-import AvatarPreview from './AvatarPreview.vue'
 
 const props = defineProps({
   avatar: { type: Object, required: true },
-  images: { type: Object, required: true },
-  clockOffset: { type: Number, default: 0 },
 })
-const emit = defineEmits(['toggle', 'light', 'stub', 'change'])
+defineEmits(['change'])
 
-const { open, toggle } = usePanelOpen('avatar', true)
-const now = shallowRef(Date.now() + props.clockOffset)
-const timer = setInterval(() => (now.value = Date.now() + props.clockOffset), 1000)
-onBeforeUnmount(() => clearInterval(timer))
+const compactDefault = (() => {
+  if (typeof window === 'undefined' || !window.matchMedia) return false
+  return window.matchMedia(
+    '(max-width: 720px), (orientation: landscape) and (max-height: 600px), (hover: none) and (max-width: 1100px)',
+  ).matches
+})()
+const { open, toggle } = usePanelOpen('avatar', !compactDefault)
 
-const resolved = shallowRef(null)
-function resolve() {
-  resolved.value = resolveAvatar(props.avatar, props.images, resolve)
-}
-watch(() => [props.avatar.characterId, props.avatar.imageHash, props.images], resolve, { immediate: true })
-
-const progress = computed(() => cigaretteProgress(props.avatar.cigarette, now.value))
-const remaining = computed(() => {
-  const { cigarette } = props.avatar
-  if (progress.value === null) return ''
-  const left = Math.min(cigarette.duration, cigarette.litAt + cigarette.duration - now.value)
-  const seconds = Math.max(0, Math.ceil(left / 1000))
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-})
+const thumb = () => (props.avatar?.characterId ? playerThumbUrl(props.avatar.characterId) : '')
 </script>
 
 <template>
@@ -42,34 +26,13 @@ const remaining = computed(() => {
     <template v-if="open">
       <div class="body">
         <div class="portrait">
-          <AvatarPreview
-            v-if="resolved?.base"
-            :base="resolved.base"
-            :anchors="resolved.anchors"
-            :accessories="avatar.accessories"
-            :progress="progress"
-          />
+          <img v-if="avatar.characterId" class="thumb" :src="thumb()" :alt="avatarDisplayName(avatar)" />
         </div>
         <div class="controls">
           <p class="who">
             {{ avatarDisplayName(avatar) }}
-            <button type="button" class="link" @click="emit('change')">换角色</button>
+            <button type="button" class="link" @click="$emit('change')">换角色</button>
           </p>
-          <div class="toggles">
-            <button
-              v-for="item in ACCESSORIES"
-              :key="item.key"
-              type="button"
-              :class="{ on: avatar.accessories[item.key] }"
-              @click="emit('toggle', item.key, !avatar.accessories[item.key])"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-          <button v-if="progress === null" type="button" class="smoke" @click="emit('light')">点一根烟</button>
-          <button v-else type="button" class="smoke lit" @click="emit('stub')">
-            掐灭 · 还能抽 {{ remaining }}
-          </button>
         </div>
       </div>
     </template>
@@ -122,9 +85,17 @@ const remaining = computed(() => {
 }
 
 .portrait {
-  width: 88px;
+  width: 72px;
   border-radius: 10px;
+  overflow: hidden;
   background: rgba(255, 255, 255, 0.04);
+}
+
+.thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
 }
 
 .controls {
@@ -149,33 +120,37 @@ const remaining = computed(() => {
   color: var(--gold);
   font-size: 12px;
   font-weight: 400;
-}
-
-.toggles {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
-}
-
-.toggles button,
-.smoke {
-  padding: 5px 10px;
-  font-size: 13px;
-}
-
-.toggles button.on {
-  border-color: var(--gold);
-  color: var(--gold);
-}
-
-.smoke.lit {
-  border-color: #ff7a3d;
-  color: #ffb08a;
+  cursor: pointer;
 }
 
 @media (max-width: 720px) {
   .avatar-panel {
     display: none;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .avatar-panel {
+    left: max(8px, env(safe-area-inset-left, 0px));
+    bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    padding: 6px 8px;
+    border-radius: 12px;
+  }
+
+  .avatar-panel:not(.collapsed) {
+    max-width: min(280px, 44vw);
+  }
+
+  .head {
+    font-size: 11px;
+  }
+
+  .portrait {
+    width: 56px;
+  }
+
+  .who {
+    font-size: 12px;
   }
 }
 </style>

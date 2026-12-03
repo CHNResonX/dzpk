@@ -1,0 +1,168 @@
+{
+  "kind": "dzpk-seat-layout",
+  "version": 1,
+  "table": {
+    "a": 1.95,
+    "b": 1.05,
+    "height": 0.7,
+    "rail": 0.17,
+    "dealerNotch": 0.32
+  },
+  "bettingLine": {
+    "margin": 0.22
+  },
+  "seatOutset": {
+    "chair": 0.52,
+    "avatar": 0.58
+  },
+  "chairScale": 1,
+  "figureScale": 1,
+  "sitHipY": 0.68,
+  "seat5Zone": {
+    "width": 0,
+    "share": 1.15
+  },
+  "seats": [
+    {
+      "index": 0,
+      "seatNo": 1,
+      "n": 0,
+      "t": 0,
+      "y": 0,
+      "yawDeg": 0,
+      "figureX": 0,
+      "figureY": -0.0954,
+      "figureZ": 0.0413,
+      "sitHipY": 0.68,
+      "scale": 1,
+      "modelId": "showgirl"
+    },
+    {
+      "index": 1,
+      "seatNo": 2,
+      "n": 0,
+      "t": 0,
+      "y": 0,
+      "yawDeg": 0,
+      "figureX": 0,
+      "figureY": -0.0954,
+      "figureZ": 0.0413,
+      "sitHipY": 0.68,
+      "scale": 1,
+      "modelId": "showgirl"
+    },
+    {
+      "index": 2,
+      "seatNo": 3,
+      "n": 0,
+      "t": 0,
+      "y": 0,
+      "yawDeg": 0,
+      "figureX": 0,
+      "figureY": -0.0954,
+      "figureZ": 0.0413,
+      "sitHipY": 0.68,
+      "scale": 1,
+      "modelId": "showgirl"
+    },
+    {
+      "index": 3,
+      "seatNo": 4,
+      "n": 0,
+      "t": 0,
+      "y": 0,
+      "yawDeg": 0,
+      "figureX": 0,
+      "figureY": -0.0954,
+      "figureZ": 0.0413,
+      "sitHipY": 0.68,
+      "scale": 1,
+      "modelId": "showgirl"
+    },
+    {
+      "index": 4,
+      "seatNo": 5,
+      "n": 0,
+      "t": 0,
+      "y": 0,
+      "yawDeg": 0,
+      "figureX": 0,
+      "figureY": -0.0954,
+      "figureZ": 0.0413,
+      "sitHipY": 0.68,
+      "scale": 1,
+      "modelId": "showgirl"
+    },
+    {
+      "index": 5,
+      "seatNo": 6,
+      "n": 0,
+      "t": 0,
+      "y": 0,
+      "yawDeg": 0,
+      "figureX": 0,
+      "figureY": -0.0954,
+      "figureZ": 0.0413,
+      "sitHipY": 0.68,
+      "scale": 1,
+      "modelId": "showgirl"
+    },
+    {
+      "index": 6,
+      "seatNo": 7,
+      "n": 0,
+      "t": 0,
+      "y": 0,
+      "yawDeg": 0,
+      "figureX": 0,
+      "figureY": -0.0954,
+      "figureZ": 0.0413,
+      "sitHipY": 0.68,
+      "scale": 1,
+      "modelId": "showgirl"
+    },
+    {
+      "index": 7,
+      "seatNo": 8,
+      "n": 0,
+      "t": 0,
+      "y": 0,
+      "yawDeg": 0,
+      "figureX": 0,
+      "figureY": -0.0954,
+      "figureZ": 0.0413,
+      "sitHipY": 0.68,
+      "scale": 1,
+      "modelId": "showgirl"
+    },
+    {
+      "index": 8,
+      "seatNo": 9,
+      "n": 0,
+      "t": 0,
+      "y": 0,
+      "yawDeg": 0,
+      "figureX": 0,
+      "figureY": -0.0954,
+      "figureZ": 0.0413,
+      "sitHipY": 0.68,
+      "scale": 1,
+      "modelId": "showgirl"
+    }
+  ],
+  "dealer": {
+    "x": 0,
+    "y": -0.0036,
+    "z": -1.32,
+    "yawDeg": 0,
+    "scale": 1,
+    "figureX": 0,
+    "figureY": -0.0683,
+    "figureZ": -0.0638,
+    "chairScale": 1.24,
+    "pedestalScaleY": 0.54,
+    "figureScale": 1,
+    "sitHipY": 0.68,
+    "modelId": "showgirl"
+  }
+}

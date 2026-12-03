@@ -1,19 +1,12 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { formatChipValue } from '../../shared/chips.js'
 import { unlockSpeech } from '../audio/callouts.js'
 
 const props = defineProps({
   legal: { type: Object, required: true },
   pot: { type: Number, required: true },
   stack: { type: Number, required: true },
-  bet: { type: Number, required: true },
-  deadline: { type: Number, default: null },
-  clockOffset: { type: Number, default: 0 },
-  actionSeconds: { type: Number, default: 30 },
-  /** Real length of this turn’s clock (ms); falls back to actionSeconds. */
-  actionDurationMs: { type: Number, default: null },
-  /** `shot` = normal clock, `bank` = hourglass time bank. */
-  actionPhase: { type: String, default: 'shot' },
 })
 const emit = defineEmits(['act'])
 
@@ -62,7 +55,9 @@ const grid = computed(() => {
     actions.push({
       id: 'call',
       // Short stack: label says 全下 but this is still a call (shove into toCall), not a raise.
-      label: callAllIn.value ? `全下 ${props.legal.toCall}` : `跟注 ${props.legal.toCall}`,
+      label: callAllIn.value
+        ? `全下 ${formatChipValue(props.legal.toCall)}`
+        : `跟注 ${formatChipValue(props.legal.toCall)}`,
       en: callAllIn.value ? 'All-in' : 'Call',
       kind: 'call',
       className: callAllIn.value ? 'allin' : '',
@@ -71,7 +66,9 @@ const grid = computed(() => {
   if (canShowRaise.value) {
     actions.push({
       id: 'raise',
-      label: raiseIsAllIn.value ? `全下 ${props.legal.maxRaiseTo}` : `${raiseVerb.value} ${raiseTo.value}`,
+      label: raiseIsAllIn.value
+        ? `全下 ${formatChipValue(props.legal.maxRaiseTo)}`
+        : `${raiseVerb.value} ${formatChipValue(raiseTo.value)}`,
       en: raiseIsAllIn.value ? 'All-in' : props.legal.isBet ? 'Bet' : 'Raise',
       kind: 'raise',
       className: 'primary',
@@ -112,6 +109,18 @@ function isFocused(row, col) {
   return focus.value.row === row && focus.value.col === col
 }
 
+function focusedCell() {
+  return grid.value[focus.value.row]?.[focus.value.col] ?? null
+}
+
+/** Arrow keys size the raise while 跟注 / 加注 is the selected action. */
+function nudgeRaise(direction, coarse) {
+  const span = Math.max(0, props.legal.maxRaiseTo - props.legal.minRaiseTo)
+  const fine = sliderStep.value
+  const coarseStep = Math.max(fine * 5, Math.round(span / 16) || fine)
+  setRaise(raiseTo.value + direction * (coarse ? coarseStep : fine))
+}
+
 function move(dx, dy) {
   const rows = grid.value
   let { row, col } = focus.value
@@ -146,10 +155,24 @@ function confirm() {
 function onKey(event) {
   const tag = event.target?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) return
-  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.metaKey || event.ctrlKey || event.altKey) return
 
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
   const code = event.code
+  const kind = focusedCell()?.kind
+  const sizing = canShowRaise.value && (kind === 'call' || kind === 'raise')
+  const arrow =
+    code === 'ArrowLeft' || code === 'ArrowRight' || code === 'ArrowUp' || code === 'ArrowDown'
+
+  if (arrow && sizing) {
+    event.preventDefault()
+    const direction = code === 'ArrowRight' || code === 'ArrowUp' ? 1 : -1
+    const coarse = code === 'ArrowUp' || code === 'ArrowDown'
+    nudgeRaise(direction, coarse)
+    return
+  }
+
+  if (event.repeat) return
 
   const left = key === 'a' || key === 'j' || code === 'ArrowLeft'
   const right = key === 'd' || key === 'l' || code === 'ArrowRight'
@@ -167,48 +190,12 @@ function onKey(event) {
   }
 }
 
-const now = ref(Date.now())
-const ticker = setInterval(() => (now.value = Date.now()), 200)
 onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKey)
-  clearInterval(ticker)
-})
-const secondsLeft = computed(() => {
-  if (!props.deadline) return null
-  return Math.max(0, (props.deadline - (now.value + props.clockOffset)) / 1000)
-})
-const turnSeconds = computed(() => {
-  if (Number.isFinite(props.actionDurationMs) && props.actionDurationMs > 0) {
-    return props.actionDurationMs / 1000
-  }
-  return Math.max(1, props.actionSeconds || 30)
-})
-const timeShare = computed(() =>
-  secondsLeft.value === null ? 1 : Math.min(1, secondsLeft.value / turnSeconds.value),
-)
-const usingBank = computed(() => props.actionPhase === 'bank')
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
   <section class="action-bar">
-    <div
-      class="clock"
-      :class="{ urgent: secondsLeft !== null && secondsLeft < 8, bank: usingBank }"
-    >
-      <span class="clock-fill" :style="{ transform: `scaleX(${timeShare})` }" />
-    </div>
-    <p class="turn-line">
-      轮到你了
-      <span v-if="usingBank" class="bank-tag">沙漏</span>
-      <span v-if="secondsLeft !== null" class="seconds">{{ Math.ceil(secondsLeft) }}s</span>
-      <span class="spacer" />
-      <span class="dim">筹码 {{ stack }}<template v-if="bet"> · 已下 {{ bet }}</template></span>
-    </p>
-    <p class="keys">
-      <kbd>WASD</kbd> 或 <kbd>IJKL</kbd> 选择 · <kbd>空格</kbd> 确定
-    </p>
-
     <div v-if="canShowRaise" class="raise">
       <div class="presets">
         <button
@@ -252,7 +239,6 @@ const usingBank = computed(() => props.actionPhase === 'bank')
         @click="focus = { row: grid.length - 1, col }; confirm()"
       >
         {{ cell.label }}
-        <span v-if="cell.en" class="en">{{ cell.en }}</span>
       </button>
     </div>
   </section>
@@ -261,76 +247,17 @@ const usingBank = computed(() => props.actionPhase === 'bank')
 <style scoped>
 .action-bar {
   display: grid;
-  gap: 10px;
-  width: 100%;
-}
-
-.clock {
-  height: 4px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.clock-fill {
-  display: block;
-  height: 100%;
-  background: var(--gold);
-  transform-origin: left;
-  transition: transform 0.2s linear;
-}
-
-.clock.urgent .clock-fill {
-  background: var(--danger);
-}
-
-.clock.bank .clock-fill {
-  background: linear-gradient(90deg, #ffb060, #ff7a30);
-}
-
-.bank-tag {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(255, 140, 60, 0.2);
-  color: #ffb060;
-  font-size: 12px;
-}
-
-.turn-line {
-  display: flex;
-  align-items: baseline;
   gap: 8px;
-  margin: 0;
-  font-weight: 600;
-}
-
-.seconds {
-  color: var(--gold);
-  font-variant-numeric: tabular-nums;
-}
-
-.spacer {
-  flex: 1;
-}
-
-.dim {
-  color: var(--text-dim);
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.keys {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  margin: 0;
-  color: var(--text-dim);
-  font-size: 11px;
-}
-
-.keys kbd {
-  margin-left: 0;
+  width: max-content;
+  max-width: min(640px, calc(100vw - 24px));
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 18px;
+  background: rgba(8, 12, 10, 0.38);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(18px) saturate(1.25);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  pointer-events: auto;
 }
 
 .raise {
@@ -344,9 +271,23 @@ const usingBank = computed(() => props.actionPhase === 'bank')
   gap: 6px;
 }
 
+.presets button,
+.buttons button {
+  min-height: 40px;
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.presets button:hover:not(:disabled),
+.buttons button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+
 .presets button {
-  padding: 4px 0;
-  font-size: 12px;
+  padding: 6px 0;
+  font-size: 13px;
 }
 
 .slider-row {
@@ -357,13 +298,35 @@ const usingBank = computed(() => props.actionPhase === 'bank')
 
 .slider-row input[type='range'] {
   flex: 1;
+  height: 6px;
   accent-color: var(--gold);
 }
 
 .amount {
-  width: 78px;
-  padding: 4px 6px;
+  width: 92px;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4e7c3;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.amount::-webkit-outer-spin-button,
+.amount::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.amount:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(226, 191, 114, 0.28);
 }
 
 .buttons {
@@ -377,57 +340,63 @@ const usingBank = computed(() => props.actionPhase === 'bank')
   color: #ff9a8a;
 }
 
-.en {
-  margin-left: 4px;
-  color: var(--text-dim);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+.buttons button.primary,
+.buttons button.primary:hover:not(:disabled) {
+  background: rgba(31, 122, 80, 0.82);
+  border-color: transparent;
 }
 
-kbd {
-  margin-left: 6px;
-  padding: 0 5px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 4px;
-  color: var(--text-dim);
-  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+.buttons button.primary:hover:not(:disabled) {
+  background: #26905f;
 }
 
 button.focused {
   border-color: var(--gold);
   box-shadow: 0 0 0 2px rgba(226, 191, 114, 0.35);
-  background: rgba(226, 191, 114, 0.12);
+  background: rgba(226, 191, 114, 0.16);
+}
+
+.buttons button.primary.focused {
+  background: #26905f;
 }
 
 @media (max-width: 720px) {
-  .action-bar {
-    gap: 8px;
-  }
-
-  .keys {
-    display: none;
-  }
-
-  .turn-line {
-    font-size: 14px;
-  }
-
   .presets button,
   .buttons button {
-    min-height: 44px;
+    min-height: 40px;
     padding: 8px 6px;
     font-size: 14px;
   }
 
-  .en {
-    display: block;
-    margin: 2px 0 0;
-    font-size: 10px;
+  .amount {
+    width: 80px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .action-bar {
+    gap: 4px;
+  }
+
+  .presets {
+    gap: 4px;
+  }
+
+  .presets button,
+  .buttons button {
+    min-height: 36px;
+    padding: 6px 4px;
+    font-size: 13px;
+  }
+
+  .raise {
+    gap: 6px;
   }
 
   .amount {
-    width: 64px;
+    width: 72px;
+    height: 32px;
+    font-size: 13px;
   }
 }
 </style>

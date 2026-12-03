@@ -1,0 +1,43 @@
+{
+  "kind": "dzpk-table",
+  "version": 1,
+  "table": {
+    "a": 1.95,
+    "b": 1.05,
+    "height": 0.7,
+    "rail": 0.17,
+    "dealerNotch": 0.32
+  },
+  "bettingLine": {
+    "margin": 0.22,
+    "band": 0.008
+  },
+  "railProfile": {
+    "depth": 0.02,
+    "bevelThickness": 0.006,
+    "bevelSize": 0.01,
+    "bevelSegments": 4,
+    "yOffset": -0.008,
+    "color": 6042669,
+    "skirtDepth": 0.055,
+    "skirtThickness": 0.045
+  },
+  "cupWell": {
+    "enabled": true,
+    "depth": 0.09,
+    "mouthR": 0.056,
+    "wallTopR": 0.052,
+    "wallBotR": 0.042,
+    "lipTube": 0.007,
+    "railInset": 0.46
+  },
+  "pedestal": {
+    "topR": 0.32,
+    "botR": 0.4,
+    "baseTopR": 0.62,
+    "baseBotR": 0.6,
+    "baseH": 0.1
+  },
+  "showDividers": true,
+  "showSeatNumbers": true
+}

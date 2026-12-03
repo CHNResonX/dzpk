@@ -64,6 +64,12 @@ export const PrefKey = {
   lastRoomCode: 'dzpk.lastRoomCode',
   railLayout: 'dzpk.railLayout',
   cameraTunes: 'dzpk.cameraTunes',
+  holePoseLab: 'dzpk.holePoseLab',
+  seatLayoutLab: 'dzpk.seatLayoutLab',
+  sitPoseLab: 'dzpk.sitPoseLab',
+  tableLab: 'dzpk.tableLab',
+  skyMode: 'dzpk.skyMode',
+  seatSlotLab: 'dzpk.seatSlotLab',
   shuffleCharges: 'dzpk.shuffleCharges',
   panel: (id) => `dzpk.panel.${id}`,
 }

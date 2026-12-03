@@ -1,0 +1,126 @@
+{
+  "kind": "dzpk-sit-pose",
+  "version": 1,
+  "modelId": "showgirl",
+  "chair": {
+    "scale": 1
+  },
+  "figure": {
+    "x": 0,
+    "y": -0.0954,
+    "z": 0.0413,
+    "yawDeg": 0,
+    "scale": 1
+  },
+  "sitHipY": 0.68,
+  "sitAmount": 0.7,
+  "animate": {
+    "breath": 0.012,
+    "shift": 0.03,
+    "lookY": 0.18
+  },
+  "bones": {
+    "Hips": {
+      "rx": -0.20944,
+      "ry": 0,
+      "rz": 0,
+      "px": 0,
+      "pz": 0
+    },
+    "Spine": {
+      "rx": 0.73304,
+      "ry": 0,
+      "rz": 0
+    },
+    "Spine1": {
+      "rx": -0.05236,
+      "ry": 0,
+      "rz": 0
+    },
+    "Spine2": {
+      "rx": 0.01745,
+      "ry": 0,
+      "rz": 0
+    },
+    "Neck": {
+      "rx": -0.15708,
+      "ry": 0,
+      "rz": 0
+    },
+    "Head": {
+      "rx": 0,
+      "ry": 0,
+      "rz": 0
+    },
+    "LeftUpLeg": {
+      "rx": -1.12,
+      "ry": 0.04,
+      "rz": 0.03
+    },
+    "LeftLeg": {
+      "rx": 1.58,
+      "ry": 0,
+      "rz": 0
+    },
+    "LeftFoot": {
+      "rx": -0.42,
+      "ry": 0.04,
+      "rz": 0
+    },
+    "RightUpLeg": {
+      "rx": -1.12,
+      "ry": -0.04,
+      "rz": -0.03
+    },
+    "RightLeg": {
+      "rx": 1.58,
+      "ry": 0,
+      "rz": 0
+    },
+    "RightFoot": {
+      "rx": -0.42,
+      "ry": -0.04,
+      "rz": 0
+    },
+    "LeftShoulder": {
+      "rx": 0.31416,
+      "ry": 0,
+      "rz": 0.1
+    },
+    "LeftArm": {
+      "rx": -0.31416,
+      "ry": -1.20428,
+      "rz": -0.27925
+    },
+    "LeftForeArm": {
+      "rx": -0.5236,
+      "ry": -0.94248,
+      "rz": 0.05
+    },
+    "LeftHand": {
+      "rx": 0.2,
+      "ry": 0,
+      "rz": 0.1
+    },
+    "RightShoulder": {
+      "rx": 0.31416,
+      "ry": 0,
+      "rz": -0.1
+    },
+    "RightArm": {
+      "rx": -0.31416,
+      "ry": 1.20428,
+      "rz": 0.27925
+    },
+    "RightForeArm": {
+      "rx": -0.5236,
+      "ry": 0.94248,
+      "rz": -0.05
+    },
+    "RightHand": {
+      "rx": 0.2,
+      "ry": 0,
+      "rz": -0.1
+    }
+  }
+}

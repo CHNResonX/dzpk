@@ -23,7 +23,6 @@ export const useRoomStore = defineStore('room', () => {
   const playerName = ref(getString(PrefKey.name, ''))
   const lastError = ref('')
   const replaced = ref(false)
-  const avatarImages = shallowRef({})
   const clockOffset = ref(0)
   /** Ephemeral seat flourishes `{ seat, action, reverse, playerId, _t }`. */
   const chipPlayEvent = shallowRef(null)
@@ -70,15 +69,14 @@ export const useRoomStore = defineStore('room', () => {
         clockOffset.value = message.state.serverNow - Date.now()
         room.value = message.state
         break
-      case 'avatarImage':
-        avatarImages.value = { ...avatarImages.value, [message.hash]: message.image }
-        break
       case 'chipPlay':
         chipPlayEvent.value = {
           seat: message.seat,
           playerId: message.playerId,
           action: message.action === 'tidy' ? 'tidy' : 'shuffle',
           reverse: Boolean(message.reverse),
+          rows: Number(message.rows) === 1 ? 1 : Number(message.rows) === 2 ? 2 : 0,
+          layoutSalt: Math.max(0, Math.floor(Number(message.layoutSalt) || 0)),
           _t: Date.now(),
         }
         break
@@ -187,7 +185,6 @@ export const useRoomStore = defineStore('room', () => {
     playerName,
     lastError,
     replaced,
-    avatarImages,
     clockOffset,
     chipPlayEvent,
     mySeat,
@@ -199,10 +196,6 @@ export const useRoomStore = defineStore('room', () => {
     leaveRoom,
     sit: (seat, characterId) => send({ type: 'sit', seat, characterId }),
     chooseCharacter: (characterId) => send({ type: 'chooseCharacter', characterId }),
-    setCustomAvatar: (image, anchors) => send({ type: 'setCustomAvatar', image, anchors }),
-    setAccessory: (key, on) => send({ type: 'setAccessory', key, on }),
-    lightCigarette: () => send({ type: 'lightCigarette' }),
-    stubCigarette: () => send({ type: 'stubCigarette' }),
     stand: () => send({ type: 'stand' }),
     startHand: () => send({ type: 'startHand' }),
     act: (action) => send({ type: 'act', action }),
@@ -210,8 +203,14 @@ export const useRoomStore = defineStore('room', () => {
     /** Positive count buys plaques; negative breaks plaques into round chips. */
     exchangePlaques: (count) => send({ type: 'exchangePlaques', count }),
     /** Local flourish mirror for peers: shuffle | tidy. */
-    chipPlay: (action, { reverse = false } = {}) =>
-      send({ type: 'chipPlay', action, reverse: Boolean(reverse) }),
+    chipPlay: (action, { reverse = false, rows = 0, layoutSalt = 0 } = {}) =>
+      send({
+        type: 'chipPlay',
+        action,
+        reverse: Boolean(reverse),
+        rows: Number(rows) === 1 ? 1 : 2,
+        layoutSalt: Math.max(0, Math.floor(Number(layoutSalt) || 0)),
+      }),
     addBot: (seat, style) => send({ type: 'addBot', seat, style }),
     removeBot: (playerId) => send({ type: 'removeBot', playerId }),
     setConfig: (config) => send({ type: 'setConfig', config }),

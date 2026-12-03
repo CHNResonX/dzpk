@@ -15,6 +15,31 @@ const router = createRouter({
       component: () => import('../views/TableView.vue'),
     },
     {
+      path: '/pose-lab',
+      name: 'pose-lab',
+      component: () => import('../views/CardPoseLabView.vue'),
+    },
+    {
+      path: '/seat-lab',
+      name: 'seat-lab',
+      component: () => import('../views/SeatLayoutLabView.vue'),
+    },
+    {
+      path: '/char-pose-lab',
+      name: 'char-pose-lab',
+      component: () => import('../views/CharacterPoseLabView.vue'),
+    },
+    {
+      path: '/table-lab',
+      name: 'table-lab',
+      component: () => import('../views/TableLabView.vue'),
+    },
+    {
+      path: '/seat-slot-lab',
+      name: 'seat-slot-lab',
+      component: () => import('../views/SeatSlotLabView.vue'),
+    },
+    {
       path: '/:pathMatch(.*)*',
       redirect: '/',
     },

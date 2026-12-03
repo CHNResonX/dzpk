@@ -2,18 +2,30 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { HIDDEN_CARD, SEAT_COUNT } from '../../shared/cards.js'
+import { formatChipValue } from '../../shared/chips.js'
 import { playSound, unlockAudio } from '../audio/sfx.js'
 import { PrefKey, getJson, setJson } from '../prefs.js'
-import { AVATAR_HEIGHT, AvatarBillboard, SmokeSystem } from './avatars.js'
+import { PLAYER_LABEL_HEIGHT, PlayerFigure } from './playerFigure.js'
 import { createBackdrop } from './backdrop.js'
+import { createSky, getSavedSkyMode, saveSkyMode } from './sky.js'
 import {
   CARD_SIZE,
+  CARD_THICKNESS,
   createCard,
   disposeCard,
   setCardAnisotropy,
+  setCardBendControls,
   setCardFace,
   setCardOpacity,
 } from './cards.js'
+import {
+  MY_HOLE_PEEK,
+  applyPeekSettlePose,
+  clearPeekFlipPivot,
+  flatKeyframePlacement,
+  peekBendAt,
+  restKeyframePlacement,
+} from './holePoses.js'
 import {
   chipCount,
   chipStackHeight,
@@ -34,7 +46,18 @@ const SHUFFLE_MAX_CHARGES = 10
 const SHUFFLE_REFILL_MS = 30_000
 import { createChair } from './chair.js'
 import { createDealer } from './dealer.js'
+import { isLowPowerGpu, renderPixelRatio, shadowMapSize } from './graphicsQuality.js'
 import { createHourglass } from './hourglass.js'
+import { enrichSeatLayout, resetSlotAssign } from './seatSlots.js'
+
+function getSeatLayout(index, y) {
+  return enrichSeatLayout(index, rawSeatLayout(index, y), y)
+}
+
+/** My hole cards: pose-lab offsets, anchored on the assigned hole cells. */
+function getMyHoleLayout(index, y = CARD_Y) {
+  return getSeatLayout(index, y)
+}
 import { TABLE, createTable } from './table.js'
 import {
   BOARD,
@@ -44,14 +67,14 @@ import {
   createSeatZoneHighlights,
   createSeatZoneNumbers,
   createZoneDividers,
+  getCupWellAnchors,
   dealWatchPose,
   getDealerLayout,
-  getSeatLayout,
+  getSeatLayout as rawSeatLayout,
   seatAngle,
   seatCameraPose,
   seatChairPosition,
   seatEdgeCenter,
-  seatStackPose,
   seatWorldPoint,
   seatZoneFrame,
   seatZonePoint,
@@ -61,25 +84,25 @@ import {
 export { seatAngle }
 
 const EMPTY_LABEL_HEIGHT = 1.45
-/**
- * Nameplate Y = avatarCentre + AVATAR_HEIGHT * LABEL_HEAD_FRAC.
- * Art has transparent padding above the crown, and CSS2D is centre-anchored,
- * so this sits well below the mesh top edge.
- */
-const LABEL_HEAD_FRAC = 0.00
-const TAKEN_LABEL_FALLBACK = 0.55 + AVATAR_HEIGHT * LABEL_HEAD_FRAC
+/** Nameplate sits near the seated figure's head (chair-local). */
+const TAKEN_LABEL_FALLBACK = PLAYER_LABEL_HEIGHT
 const CHIP_FLIGHT = 0.45
 const PAYOUT_DELAY = 0.55
-const SEAT_EYE_HEIGHT = 1.75
+const SEAT_EYE_HEIGHT = 1.4
 function loadRailLayoutMap() {
   const raw = getJson(PrefKey.railLayout, {})
   return raw && typeof raw === 'object' ? raw : {}
 }
 
-function saveRailLayoutPref(playerId, { neat, salt = 0 }) {
+function saveRailLayoutPref(playerId, { neat, salt = 0, rows = 2, layoutSalt = 1 }) {
   if (!playerId) return
   const map = loadRailLayoutMap()
-  map[playerId] = { neat: Boolean(neat), salt: Math.floor(Number(salt) || 0) }
+  map[playerId] = {
+    neat: Boolean(neat),
+    salt: Math.floor(Number(salt) || 0),
+    rows: Number(rows) === 1 ? 1 : 2,
+    layoutSalt: Math.max(1, Math.floor(Number(layoutSalt) || 1)),
+  }
   setJson(PrefKey.railLayout, map)
 }
 
@@ -87,7 +110,19 @@ function readRailLayoutPref(playerId) {
   if (!playerId) return null
   const entry = loadRailLayoutMap()[playerId]
   if (!entry || typeof entry !== 'object') return null
-  return { neat: Boolean(entry.neat), salt: Math.floor(Number(entry.salt) || 0) }
+  return {
+    neat: Boolean(entry.neat),
+    salt: Math.floor(Number(entry.salt) || 0),
+    rows: Number(entry.rows) === 1 ? 1 : 2,
+    layoutSalt: Math.max(1, Math.floor(Number(entry.layoutSalt) || 1)),
+  }
+}
+
+function rollRailLayout() {
+  return {
+    rows: Math.random() < 0.5 ? 1 : 2,
+    layoutSalt: 1 + Math.floor(Math.random() * 90000),
+  }
 }
 
 function loadShufflePref(playerId) {
@@ -111,18 +146,6 @@ function saveShufflePref(playerId, charges, refillAt) {
   setJson(PrefKey.shuffleCharges, map)
 }
 const BOARD_SCALE = BOARD.scale
-const MY_CARD_SCALE = 1.42
-/** Pitch from flat on the apron toward the eyes (radians). */
-const MY_CARD_TILT = 0.72
-/**
- * Fan between the two hole cards (radians). They share a left-corner pivot and
- * open toward the player’s right — bottom card first, top card covering it.
- */
-const MY_CARD_FAN = 0.2
-/** Lift the top card slightly toward the eyes so it clearly sits above. */
-const MY_CARD_STACK_DEPTH = 0.004
-/** Nudge the shared left pivot a bit further onto the apron. */
-const MY_CARD_INWARD_SLIDE = 0.02
 const BOARD_TILT = 0.65
 /** Long-rail seats (UI 2/3/7/8) sit farthest from the board — bump size & tip. */
 const FAR_BOARD_SEATS = new Set([1, 2, 6, 7])
@@ -135,23 +158,7 @@ const SHOWDOWN_RAISE_DURATION = 0.5
 const SHOWDOWN_STAGGER = 0.08
 const CARD_Y = TABLE.height + 0.004
 const BOARD_SPACING = BOARD.spacing
-const DEALER_Z = -1.7
-
-/** Compact chip amounts for 3D HUD only (操作区仍用完整数字). */
-function formatChips(value) {
-  const n = Math.floor(Number(value) || 0)
-  if (n >= 10000) {
-    const wan = n / 10000
-    const text = Number.isInteger(wan) ? String(wan) : wan.toFixed(1).replace(/\.0$/, '')
-    return `${text}万`
-  }
-  if (n >= 1000) {
-    const qian = n / 1000
-    const text = Number.isInteger(qian) ? String(qian) : qian.toFixed(1).replace(/\.0$/, '')
-    return `${text}千`
-  }
-  return String(n)
-}
+const DEALER_Z = -1.32
 
 function actionTone(text) {
   if (!text) return ''
@@ -185,8 +192,6 @@ const LOOK_LIMITS = { yaw: 1.1, pitch: 0.45, zoomIn: 0.55, zoomOut: -0.4 }
 const FOLLOW_YAW_MAX = 0.42
 /** Representative seat index for a table bank (for a soft look target). */
 const SIDE_FOCUS_SEAT = { right: 1, left: 7 }
-/** Board-glance while dealing — off while we check seat visibility. */
-const DEAL_CAMERA_ENABLED = false
 const easeOutCubic = (t) => 1 - (1 - t) ** 3
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2)
 
@@ -232,6 +237,26 @@ function regionLookYaw(fromSeat, toAct) {
   const focusAngle = seatAngle(SIDE_FOCUS_SEAT[side])
   const delta = shortestAngle(myAngle, focusAngle)
   return THREE.MathUtils.clamp(delta * 0.45, -FOLLOW_YAW_MAX, FOLLOW_YAW_MAX)
+}
+
+/**
+ * Seats 1 and 9 sit against the dealer. A head turn still looks through the
+ * dealer at the player on the other side of the notch, so follow those seats
+ * from a point just inside the felt, on the viewer’s own side of the dealer.
+ */
+const DEALER_BLIND = {
+  0: [7, 8],
+  8: [0, 1],
+}
+
+function dealerClearShot(fromSeat, toAct) {
+  const hidden = DEALER_BLIND[fromSeat]
+  if (!hidden || toAct === null || toAct === undefined || !hidden.includes(toAct)) return null
+  const sign = fromSeat === 0 ? 1 : -1
+  const eye = new THREE.Vector3(sign * 0.9, 1.78, -0.32)
+  const chair = seatChairPosition(toAct)
+  const aim = new THREE.Vector3(chair.x, 1.3, chair.z)
+  return { eye, aim }
 }
 
 function round3(n) {
@@ -287,6 +312,8 @@ function createButtonDisc() {
 
 export class PokerScene {
   constructor(container, { onSeatClick, onWatchSeat, onDealerClick, onChipPlay } = {}) {
+    // Table always uses bundled seat-slot JSON — ignore in-memory lab edits.
+    resetSlotAssign()
     this.container = container
     this.onSeatClick = onSeatClick
     this.onWatchSeat = onWatchSeat
@@ -300,6 +327,9 @@ export class PokerScene {
     /** Face-down folded cards parked near the table centre until the next deal. */
     this.muckPile = []
     this.handId = undefined
+    /** `flat` while waiting to 咪牌, `rest` after peek / instant deal. */
+    this.myHolePose = 'rest'
+    this.myHolePeekTimer = null
     this.mySeat = null
     /** Spectator camera: null = free overview, number = that player's seat view. */
     this.watchSeat = null
@@ -309,6 +339,11 @@ export class PokerScene {
     this.seatPose = null
     this.look = { yaw: 0, pitch: 0, zoom: 0 }
     this.lookGoal = { yaw: 0, pitch: 0, zoom: 0 }
+    /** Eased eye/aim while seats 1 and 9 look past the dealer. */
+    this.followEye = new THREE.Vector3()
+    this.followAim = new THREE.Vector3()
+    this.followEyeGoal = new THREE.Vector3()
+    this.followAimGoal = new THREE.Vector3()
     this.lastPointer = null
     this.boardYaw = 0
     this.buttonGoal = null
@@ -330,14 +365,24 @@ export class PokerScene {
     this.cameraTunes = loadCameraTunes()
     this.cameraTune = false
     this.dealCamera = false
+    /** performance.now() — keep board framing after deal tweens finish. */
+    this.dealCameraHoldUntil = 0
+    /** Lerp rate for cameraGoal (higher = snappier board glance). */
+    this.cameraFlyRate = 3.2
     this.focusRegionKey = null
+    /** Server epoch ms — hold camera on own hole cards until this passes. */
+    this.lookUntil = null
     this.postFlyLookYaw = 0
     this.tuneResetPending = false
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    const lowGpu = isLowPowerGpu()
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !lowGpu,
+      powerPreference: lowGpu ? 'low-power' : 'high-performance',
+    })
+    this.renderer.setPixelRatio(renderPixelRatio())
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.shadowMap.type = lowGpu ? THREE.BasicShadowMap : THREE.PCFShadowMap
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.1
     setCardAnisotropy(this.renderer.capabilities.getMaxAnisotropy())
@@ -385,13 +430,15 @@ export class PokerScene {
 
   buildWorld() {
     const { scene } = this
-    scene.add(new THREE.HemisphereLight(0x8899aa, 0x0a0806, 0.5))
+    this.hemi = new THREE.HemisphereLight(0x8899aa, 0x0a0806, 0.5)
+    scene.add(this.hemi)
 
     const spot = new THREE.SpotLight(0xfff1d6, 68, 0, 0.72, 0.6, 2)
     spot.position.set(0, 5.6, 0.4)
     spot.target.position.set(0, TABLE.height, 0)
     spot.castShadow = true
-    spot.shadow.mapSize.set(2048, 2048)
+    const mapSize = shadowMapSize()
+    spot.shadow.mapSize.set(mapSize, mapSize)
     spot.shadow.bias = -0.0004
     scene.add(spot, spot.target)
 
@@ -400,9 +447,13 @@ export class PokerScene {
     dealerFill.target.position.set(0, 1.2, DEALER_Z)
     scene.add(dealerFill, dealerFill.target)
 
+    this.sky = createSky({ mode: getSavedSkyMode() })
+    this.sky.userData.bindScene(scene, { renderer: this.renderer, hemi: this.hemi })
+    scene.add(this.sky)
+
     this.backdrop = createBackdrop()
     scene.add(this.backdrop)
-    scene.add(createTable())
+    scene.add(createTable({ cupHoles: getCupWellAnchors() }))
     scene.add(createZoneDividers())
     scene.add(createSeatZoneNumbers())
     scene.add(createRailCupWells())
@@ -414,14 +465,15 @@ export class PokerScene {
 
     const dealerLayout = getDealerLayout(CARD_Y)
     this.dealer = createDealer()
+    // World pose from seat-layout lab (saved-seat-layout.json → DEALER_STAND).
     this.dealer.position.copy(dealerLayout.stand)
     scene.add(this.dealer)
-    // Invisible hit volume so players can click the dealer to exchange plaques.
+    // Invisible hit volume so players can click the seated dealer to exchange plaques.
     const dealerHit = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 1.35, 0.45),
+      new THREE.BoxGeometry(0.7, 1.15, 0.65),
       new THREE.MeshBasicMaterial({ visible: false }),
     )
-    dealerHit.position.set(0, 0.7, 0)
+    dealerHit.position.set(0, 0.7, 0.05)
     dealerHit.userData.isDealer = true
     this.dealer.add(dealerHit)
     this.dealerHitMesh = dealerHit
@@ -458,7 +510,6 @@ export class PokerScene {
     this.buttonDisc = createButtonDisc()
     scene.add(this.buttonDisc)
 
-    this.smoke = new SmokeSystem(scene)
   }
 
   buildSeats() {
@@ -504,10 +555,7 @@ export class PokerScene {
       label.position.set(0, EMPTY_LABEL_HEIGHT, 0)
       chair.group.add(label)
 
-      const avatar = new AvatarBillboard(
-        this.scene,
-        seatWorldPoint(index, SEAT_OUTSET.avatar, 1.2),
-      )
+      const avatar = new PlayerFigure(chair.group)
 
       const betWrap = document.createElement('div')
       betWrap.className = 'bet-tip'
@@ -573,6 +621,11 @@ export class PokerScene {
         railWonAmount: 0,
         /** After G / bot auto-tidy, base stays neat until next win. Humans default messy. */
         railNeat: false,
+        /** 1 = one row, 2 = two rows. Kept until the next tidy. */
+        railRows: 2,
+        railLayoutSalt: 1,
+        railRowsPending: null,
+        railLayoutChanged: false,
         /** After F/H shuffle: chips sit on the zone-edge play pile until tidy. */
         railPlayPile: false,
         /** Stable scatter seed so blind posts don’t reshuffle a messy rail. */
@@ -618,7 +671,6 @@ export class PokerScene {
     this.syncShufflePrefsFromState(state)
     this.updateButton(state.button, state.stage)
     this.clockOffset = state.clockOffset ?? 0
-    const images = state.avatarImages ?? {}
     const serverNow = Date.now() + this.clockOffset
     const toAct = state.game?.toAct ?? null
     this.bigBlind = state.game?.bigBlind ?? 20
@@ -639,15 +691,7 @@ export class PokerScene {
         }
     // Live seats still used for overview framing.
     this.liveSeats = state.seats.filter((seat) => seat.inHand).map((seat) => seat.index)
-    // Soft glance toward the far bank when this seat's rules say so.
-    const regionKey = `${state.handId}:${toAct === null ? 'none' : tableSide(toAct)}`
-    if (regionKey !== this.focusRegionKey) {
-      this.focusRegionKey = regionKey
-      this.focusRegion(toAct)
-    }
-    const hearKey = toAct === null ? null : `${state.handId}:${toAct}`
-    if (hearKey && hearKey !== this.heardTurn && toAct === this.mySeat) playSound('turn')
-    this.heardTurn = hearKey
+    this.lookUntil = state.game?.lookUntil ?? null
     if (this.watchSeat !== null && !state.seats[this.watchSeat]?.playerId) {
       this.setWatchSeat(null)
     }
@@ -655,19 +699,24 @@ export class PokerScene {
     const viewSeat = this.viewSeat()
     state.seats.forEach((seat) => {
       const view = this.seatViews[seat.index]
-      this.renderSeat(view, seat, state.hostId, toAct, showBets)
-      // Hide the character card for the seat we're looking from (sit or watch).
-      view.avatar.set(seat.avatar, images, seat.index === viewSeat, serverNow)
-      // Re-anchor nameplate after avatar mesh Y settles in `set`/`redraw`.
-      if (seat.playerId && seat.avatar?.characterId && seat.index !== viewSeat) {
-        view.label.position.y =
-          view.avatar.mesh.position.y + AVATAR_HEIGHT * LABEL_HEAD_FRAC
+      try {
+        this.renderSeat(view, seat, state.hostId, toAct, showBets)
+        // Hide the figure for the seat we're looking from (sit or watch).
+        view.avatar.set(seat.avatar, null, seat.index === viewSeat)
+        if (seat.playerId && seat.avatar?.characterId && seat.index !== viewSeat) {
+          view.label.position.y = view.avatar.mesh.position.y || PLAYER_LABEL_HEIGHT
+        }
+      } catch (err) {
+        // Never let one seat HUD/rail glitch block hole/board card sync.
+        console.warn('[PokerScene] renderSeat failed', seat.index, err)
       }
     })
     this.updateZoneHighlights(toAct, state.seats, state.stage)
     this.updatePot(state)
     this.animateChips(state)
     this.updateCards(state)
+    // Camera follow actor only after hole-card anim (deal + 咪牌) is done.
+    this.syncActorCamera(state.handId, toAct)
   }
 
   /**
@@ -703,7 +752,7 @@ export class PokerScene {
     if (pots.length > 1) {
       const text = pots
         .filter((p) => p.amount > 0)
-        .map((p) => `${p.label} ${formatChips(p.amount)}`)
+        .map((p) => `${p.label} ${formatChipValue(p.amount)}`)
         .join('\n')
       this.potLabel.visible = Boolean(text)
       this.potEl.textContent = text
@@ -717,7 +766,7 @@ export class PokerScene {
     const settled = Math.max(0, (pots[0]?.amount ?? pot) - pending)
     this.potLabel.visible = settled > 0
     this.potEl.classList.toggle('multi', false)
-    this.potEl.textContent = `${pots[0]?.label ?? '底池'} ${formatChips(settled)}`
+    this.potEl.textContent = `${pots[0]?.label ?? '底池'} ${formatChipValue(settled)}`
     setChipStack(this.potStack, settled, this.bigBlind, { messy: true, layoutSalt: 7 })
   }
 
@@ -758,7 +807,7 @@ export class PokerScene {
           if (winner.seat === null) continue
           mine ||= winner.seat === this.mySeat
           const share = pot.amount / pot.winners.length
-          this.flyChips(potWorld, this.stackOrigin(winner.seat), share, PAYOUT_DELAY + i * 0.25, true)
+          this.flyChips(potWorld, this.railHome(winner.seat), share, PAYOUT_DELAY + i * 0.25, true)
         }
       })
       playSound(mine ? 'win' : 'chips', PAYOUT_DELAY)
@@ -769,14 +818,19 @@ export class PokerScene {
 
   /** Remaining chips hug this seat’s rail edge, columns along the rail. */
   stackOrigin(seat) {
-    const pose = seatStackPose(seat, CARD_Y)
     const view = this.seatViews[seat]
-    // Bets / payouts fly to/from the play pile while shuffled chips live there.
+    // Bets leave from the play pile while shuffled chips still sit there.
     if (view?.railPlayPile) {
-      const local = new THREE.Vector3(SHUFFLE_STAGE.x, 0, SHUFFLE_STAGE.z)
+      const stage = view.playOffset || SHUFFLE_STAGE
+      const local = new THREE.Vector3(stage.x, 0, stage.z)
       return view.railStack.localToWorld(local)
     }
-    return pose.position.clone()
+    return this.railHome(seat)
+  }
+
+  /** Where a stack lives before any shuffle offset. Winnings land here. */
+  railHome(seat) {
+    return getSeatLayout(seat, CARD_Y).stack.clone()
   }
 
   handleKeyDown = (event) => {
@@ -924,7 +978,7 @@ export class PokerScene {
     }
     const started = animateChipShuffle(view.railStack, (tween) => this.addTween(tween), {
       reverse,
-      reusePlayPile: !!view.railPlayPile,
+      stage: view.playOffset,
       onDone: () => release(true),
     })
     if (!started) {
@@ -952,6 +1006,8 @@ export class PokerScene {
     saveRailLayoutPref(view.railOwnerId, {
       neat: view.railNeat,
       salt: view.railMessySalt,
+      rows: view.railRows,
+      layoutSalt: view.railLayoutSalt,
     })
   }
 
@@ -966,6 +1022,31 @@ export class PokerScene {
     }
     view.railNeat = pref.neat
     view.railMessySalt = pref.neat ? 0 : pref.salt || 0
+    view.railRows = pref.rows === 1 ? 1 : 2
+    view.railLayoutSalt = pref.layoutSalt || 1
+  }
+
+  /**
+   * Server (and the local tidy we just sent) owns the row count.
+   * Ignore a snapshot that has not caught up with a tidy still in flight.
+   */
+  syncRecordedRailLayout(view, seat) {
+    const pending = view.railRowsPending
+    const rows = Number(seat.railRows) === 1 ? 1 : Number(seat.railRows) === 2 ? 2 : 0
+    const layoutSalt = Math.floor(Number(seat.railSalt) || 0)
+    if (pending) {
+      const caughtUp =
+        rows === pending.rows && (layoutSalt <= 0 || layoutSalt === pending.layoutSalt)
+      if (caughtUp) view.railRowsPending = null
+      return
+    }
+    if (!rows) return
+    const salt = layoutSalt > 0 ? layoutSalt : view.railLayoutSalt || 1
+    if (view.railRows === rows && view.railLayoutSalt === salt) return
+    view.railRows = rows
+    view.railLayoutSalt = salt
+    view.railLayoutChanged = true
+    this.persistRailLayout(view)
   }
 
   applyRailStack(view, { animate = false, force = false } = {}) {
@@ -974,9 +1055,11 @@ export class PokerScene {
     const won = Math.min(view.railWonAmount ?? 0, stack)
     // After tidy, base stays neat; only the won pile (if any) is loose beside it.
     const messy = !view.railNeat
-    // Keep rebuilt chips on the zone-edge play pile until the player tidies.
-    const offsetX = view.railPlayPile ? SHUFFLE_STAGE.x : 0
-    const offsetZ = view.railPlayPile ? SHUFFLE_STAGE.z : 0
+    // Chips already shuffled stay on the play stage. New winnings stay in the stack cells.
+    // If the pre-shuffle stack is gone, drop the play pile so the next flourish can start.
+    if (view.railPlayPile && won >= stack) view.railPlayPile = false
+    const stage = view.playOffset || SHUFFLE_STAGE
+    const playOffset = view.railPlayPile ? { x: stage.x, z: stage.z } : null
     if (messy && !view.railMessySalt) {
       // Deterministic per owner so refresh doesn’t invent a new scatter.
       const id = String(view.railOwnerId || '')
@@ -992,16 +1075,18 @@ export class PokerScene {
       plaqueValue: this.plaqueValue,
       messy,
       wonAmount: won,
-      offsetX,
-      offsetZ,
-      layoutSalt: view.railMessySalt || 0,
+      layoutSalt: messy ? view.railMessySalt || 0 : view.railLayoutSalt || 1,
+      cluster: true,
+      rows: view.railRows === 1 ? 1 : 2,
+      region: view.stackRegion,
+      playOffset,
     })
     view.railStack.visible = stack > 0
     if (animate) playSound('chips')
   }
 
   /** Restack rail chips into neat denomination columns (G / bot auto / peer sync). */
-  playChipTidy(seatIndex, { force = false, remote = false } = {}) {
+  playChipTidy(seatIndex, { force = false, remote = false, rows = 0, layoutSalt = 0 } = {}) {
     const view = this.seatViews[seatIndex]
     if (!view || view.chipPlayBusy) return
     if (!force && !remote && seatIndex !== this.mySeat) return
@@ -1012,9 +1097,26 @@ export class PokerScene {
       return
     }
 
+    // Own tidy rolls a new recorded arrangement. Peers and bots keep the saved one.
+    if (!remote && !force && seatIndex === this.mySeat) {
+      const rolled = rollRailLayout()
+      view.railRows = rolled.rows
+      view.railLayoutSalt = rolled.layoutSalt
+      view.railRowsPending = { rows: rolled.rows, layoutSalt: rolled.layoutSalt }
+    } else if (rows === 1 || rows === 2) {
+      view.railRows = rows
+      if (layoutSalt > 0) view.railLayoutSalt = layoutSalt
+      view.railRowsPending = { rows: view.railRows, layoutSalt: view.railLayoutSalt }
+    }
+
     // Rebuild a clean layout key, then animate current pieces toward those poses.
     const columns = planStackColumns(stack, plaques, this.plaqueValue)
-    const poses = columnLayoutPoses(columns)
+    const poses = columnLayoutPoses(columns, {
+      cluster: true,
+      region: view.stackRegion,
+      rows: view.railRows === 1 ? 1 : 2,
+      salt: view.railLayoutSalt || 1,
+    })
     const roundPoses = poses.filter((p) => !p.plaque)
     const pieces = collectRoundPieces(view.railStack)
     this.markRailTidied(view)
@@ -1029,7 +1131,9 @@ export class PokerScene {
     if (pieces.length !== roundPoses.length) {
       this.applyRailStack(view, { force: true })
       view.chipPlayBusy = false
-      if (!remote && seatIndex === this.mySeat) this.onChipPlay?.({ action: 'tidy' })
+      if (!remote && seatIndex === this.mySeat) {
+        this.onChipPlay?.({ action: 'tidy', rows: view.railRows, layoutSalt: view.railLayoutSalt })
+      }
       return
     }
 
@@ -1043,13 +1147,15 @@ export class PokerScene {
       this.applyRailStack(view, { force: true })
       view.chipPlayBusy = false
     }
-    if (!remote && seatIndex === this.mySeat) this.onChipPlay?.({ action: 'tidy' })
+    if (!remote && seatIndex === this.mySeat) {
+      this.onChipPlay?.({ action: 'tidy', rows: view.railRows, layoutSalt: view.railLayoutSalt })
+    }
   }
 
   /** Apply a peer `chipPlay` event from the room socket. */
-  applyRemoteChipPlay({ seat, action, reverse = false } = {}) {
+  applyRemoteChipPlay({ seat, action, reverse = false, rows = 0, layoutSalt = 0 } = {}) {
     if (seat === null || seat === undefined || seat === this.mySeat) return
-    if (action === 'tidy') this.playChipTidy(seat, { remote: true })
+    if (action === 'tidy') this.playChipTidy(seat, { remote: true, rows, layoutSalt })
     else this.playChipShuffle(seat, Boolean(reverse), { remote: true })
   }
 
@@ -1183,7 +1289,7 @@ export class PokerScene {
     view.numberEl.textContent = String(seat.index + 1)
     view.nameEl.textContent = taken ? seat.name : '空位'
     view.tagEl.textContent = tag
-    view.stackEl.textContent = taken ? formatChips(seat.stack ?? 0) : ''
+    view.stackEl.textContent = taken ? formatChipValue(seat.stack ?? 0) : ''
     const lastAction = taken ? (seat.lastAction ?? '') : ''
     if (lastAction !== view.lastAction && this.handId !== undefined) {
       if (lastAction === '过牌') playSound('check')
@@ -1204,20 +1310,28 @@ export class PokerScene {
 
     const bet = taken && showBets ? (seat.bet ?? 0) : 0
     view.betLabel.visible = bet > 0
-    view.betEl.textContent = formatChips(bet)
+    view.betEl.textContent = formatChipValue(bet)
+    const railLayout = getSeatLayout(seat.index, CARD_Y)
     const spot = this.betPosition(seat.index)
     view.betStack.position.copy(spot)
-    view.betStack.rotation.y = seatAngle(seat.index) + Math.PI / 2
-    setChipStack(view.betStack, bet, this.bigBlind, { messy: true })
+    // Same arc tangent as the rail — polar angle + 90° ran the row backwards.
+    view.betStack.rotation.y = railLayout.betYaw ?? railLayout.stackYaw
+    setChipStack(view.betStack, bet, this.bigBlind, {
+      messy: true,
+      arcRadius: railLayout.arcRadius,
+      layoutSalt: seat.index + 3,
+    })
     // Amount tip: centered over the stack, floating above the top chip.
     const betH = view.betStack.userData.height ?? chipStackHeight(bet, this.bigBlind)
     const tipGap = 0.09
     view.betLabel.position.set(spot.x, spot.y + betH + tipGap, spot.z)
 
-    const railPose = seatStackPose(seat.index, CARD_Y)
-    view.railStack.position.copy(railPose.position)
+    view.arcRadius = railLayout.arcRadius
+    view.railStack.position.copy(railLayout.stack)
     // Columns (local +X) run along the rail tangent — a row hugging the edge.
-    view.railStack.rotation.y = railPose.yaw
+    view.railStack.rotation.y = railLayout.stackYaw
+    view.stackRegion = railLayout.stackRegion || null
+    view.playOffset = railLayout.playOffset || null
     const nextStack = taken ? seat.stack ?? 0 : 0
     const nextPlaques = taken ? Number(seat.plaques) || 0 : 0
     const prevPlaques = Number(view.stackPlaques) || 0
@@ -1232,6 +1346,7 @@ export class PokerScene {
       view.railNeat = false
       view.railPlayPile = false
       view.railMessySalt = 0
+      view.railRowsPending = null
       this.clearBotTidyTimer(view)
       view.railOwnerId = null
     } else if (view.railOwnerId !== ownerId) {
@@ -1260,6 +1375,7 @@ export class PokerScene {
       const loss = prevStack - nextStack
       view.railWonAmount = loss >= won ? 0 : won - loss
     }
+    if (taken) this.syncRecordedRailLayout(view, seat)
     if (!view.chipPlayBusy) {
       const exchanged = taken && prevPlaques !== nextPlaques && nextStack > 0
       if (exchanged) {
@@ -1273,7 +1389,8 @@ export class PokerScene {
         view.stackPlaques = nextPlaques
         // Skip rebuild when nothing changed — keeps a tidied rail intact across
         // seat/camera switches and routine room syncs.
-        if (stackChanged || ownerChanged || !view.railStack.userData.key) {
+        if (stackChanged || ownerChanged || view.railLayoutChanged || !view.railStack.userData.key) {
+          view.railLayoutChanged = false
           this.applyRailStack(view, { force: ownerChanged })
         }
       }
@@ -1286,10 +1403,15 @@ export class PokerScene {
     view.playLabel.visible = showPlay
     if (showPlay) {
       // Lower-left of my apron (player view): +tangent is screen-left at the near rail.
+      const rail = railLayout.stack
+      const tx = railLayout.tangent?.x ?? 0
+      const tz = railLayout.tangent?.z ?? 0
+      const nx = railLayout.normal?.x ?? 0
+      const nz = railLayout.normal?.z ?? 0
       view.playLabel.position.set(
-        railPose.position.x + railPose.tx * 0.28 - railPose.nx * 0.04,
+        rail.x + tx * 0.28 - nx * 0.04,
         CARD_Y + 0.035,
-        railPose.position.z + railPose.tz * 0.28 - railPose.nz * 0.04,
+        rail.z + tz * 0.28 - nz * 0.04,
       )
       this.syncShuffleButton()
     }
@@ -1299,22 +1421,22 @@ export class PokerScene {
     view.label.visible = seat.index !== this.viewSeat()
     if (taken && seat.avatar?.characterId) {
       const headY = view.avatar?.mesh?.position?.y
-      view.label.position.y = Number.isFinite(headY)
-        ? headY + AVATAR_HEIGHT * LABEL_HEAD_FRAC
-        : TAKEN_LABEL_FALLBACK
+      view.label.position.y = Number.isFinite(headY) ? headY : TAKEN_LABEL_FALLBACK
     } else {
       view.label.position.y = EMPTY_LABEL_HEIGHT
     }
   }
 
   /** Start a smooth fly to a camera pose (never snaps). */
-  flyToPose(position, target, { deal = false, yaw = 0 } = {}) {
+  flyToPose(position, target, { deal = false, yaw = 0, rate } = {}) {
     this.dealCamera = Boolean(deal)
+    this.dealCameraHoldUntil = 0
     this.seatPose = null
     // Look offsets aren't applied during a fly — park them at 0, then ease
     // `postFlyLookYaw` in once seatPose is restored (avoids a yaw pop on landing).
     this.postFlyLookYaw = yaw
     this.lookGoal = { yaw: 0, pitch: 0, zoom: 0 }
+    this.cameraFlyRate = Number(rate) > 0 ? Number(rate) : deal ? 5.6 : 3.2
     this.cameraGoal = { position: position.clone(), target: target.clone() }
     this.controls.enabled = false
   }
@@ -1337,9 +1459,45 @@ export class PokerScene {
         }
         : seatCameraPose(seat, SEAT_EYE_HEIGHT)
       this.flyToPose(pose.position, pose.target, {
-        yaw: regionLookYaw(seat, this.turn?.seat ?? null),
+        yaw: this.isHoleAnimHoldingCamera() ? 0 : regionLookYaw(seat, this.turn?.seat ?? null),
       })
     }
+  }
+
+  /** Own hole cards still dealing / 咪牌 — keep the lens on the apron. */
+  isHoleAnimHoldingCamera() {
+    return this.myHolePose === 'flat' || this.myHolePose === 'peeking'
+  }
+
+  /**
+   * Stay on own hole cards while they animate; after that, soft-follow `toAct`.
+   * Called after `updateCards` so `myHolePose` is current.
+   */
+  syncActorCamera(handId, toAct) {
+    const holding = this.isHoleAnimHoldingCamera()
+    const view = this.viewSeat()
+    // Seats 1 and 9 change shot per actor: the dealer hides only some of that bank.
+    const perActor = view === 0 || view === 8
+    const regionKey = holding
+      ? `${handId}:holes`
+      : perActor
+        ? `${handId}:s${toAct === null ? 'x' : toAct}`
+        : `${handId}:${toAct === null ? 'none' : tableSide(toAct)}`
+    if (regionKey !== this.focusRegionKey) {
+      this.focusRegionKey = regionKey
+      this.focusRegion(holding ? null : toAct)
+    }
+    if (holding) return
+    const hearKey = toAct === null ? null : `${handId}:${toAct}`
+    if (hearKey && hearKey !== this.heardTurn && toAct === this.mySeat) playSound('turn')
+    this.heardTurn = hearKey
+  }
+
+  /** After 咪牌 settles into REST — pan toward the acting player. */
+  onMyHoleAnimDone() {
+    this.myHolePose = 'rest'
+    this.focusRegionKey = null
+    this.syncActorCamera(this.handId, this.turn?.seat ?? null)
   }
 
   /** Soft pan toward the far bank (eased via applySeatLook — never snaps). */
@@ -1347,35 +1505,75 @@ export class PokerScene {
     if (this.dealCamera || this.cameraTune || this.cameraGoal) return
     const seat = this.viewSeat()
     if (seat === null || !this.seatPose) return
+    // Hole anim / explicit null — keep yaw centered on own apron.
+    if (toAct === null || this.isHoleAnimHoldingCamera() || !this.seatPose) {
+      this.lookGoal.yaw = 0
+      this.parkFollowAtSeat()
+      return
+    }
+    const clear = dealerClearShot(seat, toAct)
+    if (clear) {
+      this.lookGoal.yaw = 0
+      this.followEyeGoal.copy(clear.eye)
+      this.followAimGoal.copy(clear.aim)
+      return
+    }
+    this.parkFollowAtSeat()
     this.lookGoal.yaw = regionLookYaw(seat, toAct)
   }
 
-  hasDealTweens() {
-    return this.tweens.some((t) => t.kind === 'deal')
+  /** Follow eye sits on the seated pose unless a dealer-clear shot is active. */
+  parkFollowAtSeat() {
+    if (!this.seatPose) return
+    this.followEyeGoal.copy(this.seatPose.position)
+    this.followAimGoal.copy(this.seatPose.target)
   }
 
-  /** During deal animations, glance at the board from this seat. */
+  hasDealTweens() {
+    return this.tweens.some((t) => t.kind === 'deal' || t.kind === 'board-deal')
+  }
+
+  hasBoardDealTweens() {
+    return this.tweens.some((t) => t.kind === 'board-deal')
+  }
+
+  /** During community-card deals, glance at the board from this seat. */
   beginDealCamera() {
-    // Temporarily disabled — verify each seat can read the board without it.
-    if (!DEAL_CAMERA_ENABLED) return
     if (this.cameraTune) return
     const seat = this.viewSeat()
-    if (seat === null) return
+    if (seat === null) {
+      // Spectator overview: drop in toward the board so the deal still reads.
+      this.flyToPose(
+        new THREE.Vector3(0, 2.85, 2.55),
+        new THREE.Vector3(0, TABLE.height + 0.02, 0.06),
+        { deal: true },
+      )
+      return
+    }
+    // Each chair uses its own eyes → community cards (not one shared shot).
     const pose = dealWatchPose(seat)
     this.flyToPose(pose.position, pose.target, { deal: true, yaw: 0 })
   }
 
   /** After a seat/view change, keep watching the board if cards are still flying. */
   resumeDealCameraIfNeeded() {
-    if (this.cameraTune || this.viewSeat() === null) return
+    if (this.cameraTune) return
     if (this.hasDealTweens()) this.beginDealCamera()
   }
 
   endDealCamera() {
     if (!this.dealCamera) return
-    // Still dealing (e.g. hole→board gap in the same frame) — stay on the board shot.
-    if (this.hasDealTweens()) return
+    // Stay on the board until the community cards have landed.
+    if (this.hasBoardDealTweens()) return
+    // Hold a beat so the glance is readable after the last card lands.
+    if (!this.dealCameraHoldUntil) {
+      this.dealCameraHoldUntil = performance.now() + 520
+      return
+    }
+    if (performance.now() < this.dealCameraHoldUntil) return
     this.dealCamera = false
+    this.dealCameraHoldUntil = 0
+    this.focusRegionKey = null
     this.aimCamera()
   }
 
@@ -1555,7 +1753,17 @@ export class PokerScene {
     for (const key of Object.keys(this.look)) {
       this.look[key] += (this.lookGoal[key] - this.look[key]) * k
     }
+    const kFollow = 1 - Math.exp(-dt * 6)
+    this.followEye.lerp(this.followEyeGoal, kFollow)
+    this.followAim.lerp(this.followAimGoal, kFollow)
     const { position, target } = this.seatPose
+    const pastDealer =
+      this.followEye.distanceTo(position) > 0.04 || this.followAim.distanceTo(target) > 0.04
+    if (pastDealer) {
+      this.camera.position.copy(this.followEye)
+      this.camera.lookAt(this.followAim)
+      return
+    }
     const forward = target.clone().sub(position)
     const distance = forward.length()
     forward.normalize()
@@ -1586,6 +1794,14 @@ export class PokerScene {
       this.lookGoal.yaw = yaw
       this.lookGoal.pitch = 0
       this.lookGoal.zoom = 0
+      const clear = dealerClearShot(seat, this.turn?.seat ?? null)
+      if (clear) {
+        this.lookGoal.yaw = 0
+        this.followEyeGoal.copy(clear.eye)
+        this.followAimGoal.copy(clear.aim)
+      } else {
+        this.parkFollowAtSeat()
+      }
     } else {
       this.aimCamera()
     }
@@ -1609,12 +1825,8 @@ export class PokerScene {
   }
 
   betPosition(seat) {
-    const layout = getSeatLayout(seat, CARD_Y)
-    if (seat !== this.mySeat) return layout.bet.clone()
-    // Keep bet beside my hole cards inside the same apron.
-    const position = layout.bet.clone()
-    position.addScaledVector(layout.tangent, CARD_SIZE.width * MY_CARD_SCALE * 0.35 + 0.1)
-    return position
+    // Slot-assigned bet cell(s) — same spot for every seat (no mySeat side nudge).
+    return getSeatLayout(seat, CARD_Y).bet.clone()
   }
 
   updateButton(button, stage) {
@@ -1629,47 +1841,183 @@ export class PokerScene {
     this.buttonGoal = goal
   }
 
-  /** Hole cards sit in this seat’s own apron; mine are stacked & fanned toward the eyes. */
+  /**
+   * My hole-card pose from a pose config.
+   * `hinge`: apron lock — `bl` rest, `c` flat centres, or a corner id.
+   */
+  myHolePlacementAt(layout, slot, pose) {
+    const {
+      scale,
+      tilt = 0,
+      fan = 0,
+      twist = 0,
+      pivotY = 0,
+      anchor = 'inner',
+      roll = 0,
+      hinge = 'bl',
+    } = pose
+    const baseYaw = layout.holeYaw ?? layout.yaw
+    const side = slot === 0 ? -1 : 1
+    // Shared `twist` keeps the pair parallel; only `fan` is mirrored.
+    const yaw = baseYaw + side * fan + twist
+    const halfW = (CARD_SIZE.width * scale) / 2
+    const halfH = (CARD_SIZE.height * scale) / 2
+    const center = hinge === 'c' || hinge === 'center'
+    // Holder-local corners (face up): −X left, +Z toward player — see cards.js −90° X.
+    const hx = center ? 0 : hinge.endsWith('l') ? -halfW : halfW
+    const hz = center ? 0 : hinge.startsWith('t') ? -halfH : halfH
+    const hingeLocal = new THREE.Vector3(hx, 0, hz)
+    hingeLocal.applyEuler(new THREE.Euler(tilt, yaw, roll, 'YXZ'))
+
+    const right = new THREE.Vector3(Math.cos(baseYaw), 0, -Math.sin(baseYaw))
+    const out = new THREE.Vector3(-Math.sin(baseYaw), 0, -Math.cos(baseYaw))
+    const base =
+      anchor === 'inner'
+        ? layout.apronInner ?? layout.apronCenter ?? layout.hole
+        : anchor === 'center'
+          ? layout.apronCenter ?? layout.hole
+          : layout.hole
+    const pivot = base.clone()
+    if (center) {
+      const span = Number(pose.pairSpan) > 0 ? pose.pairSpan : 0.98
+      pivot.addScaledVector(right, (slot - 0.5) * CARD_SIZE.width * scale * span)
+    } else {
+      pivot.addScaledVector(right, hinge.endsWith('l') ? -halfW : halfW)
+      pivot.addScaledVector(out, hinge.startsWith('t') ? halfH : -halfH)
+    }
+    const stackY = Number(pose.stackY) > 0 ? pose.stackY : CARD_THICKNESS * 8
+    pivot.y = CARD_Y + pivotY + slot * stackY
+    const position = pivot.clone().sub(hingeLocal)
+    return { position, yaw, tilt, roll, scale }
+  }
+
+  myHoleFlatPlacement(layout, slot) {
+    // Lab-tuned flat keyframes (seat-relative); falls back only if missing.
+    return flatKeyframePlacement(layout, slot)
+  }
+
+  myHoleRestPlacement(layout, slot) {
+    return restKeyframePlacement(layout, slot)
+  }
+
+  /**
+   * 咪牌 keeps the flat land pose; the peek is mesh bend (setCardBend), not rigid tip.
+   */
+  myHolePeekPlacement(layout, slot, _amount = 0) {
+    return this.myHoleFlatPlacement(layout, slot)
+  }
+
+  /** Hole cards sit in this seat’s own apron; mine use flat or resting pose. */
   holePlacement(seat, slot) {
     const mine = seat === this.mySeat
     const code = this.holeCards.get(`${seat}-${slot}`)?.userData.code
     const shown = code && code !== HIDDEN_CARD
     if (!mine && shown && this.stage === 'showdown') return this.showdownPlacement(seat, slot)
-    const layout = getSeatLayout(seat, CARD_Y)
-    const scale = mine ? MY_CARD_SCALE : 1
-    let yaw = layout.holeYaw ?? layout.yaw
-    const position = layout.hole.clone()
     if (mine) {
-      const inward = layout.normal?.clone?.() ?? new THREE.Vector3(0, 0, -1)
-      if (inward.lengthSq() > 1e-8) inward.normalize()
-
-      // Shared left-corner pivot: both cards open from the same left edge.
-      // slot 0 = bottom, slot 1 = top (covers the first).
-      const tilt = MY_CARD_TILT
-      yaw = (layout.holeYaw ?? layout.yaw) - MY_CARD_FAN * 0.35 + slot * MY_CARD_FAN
-      const halfW = (CARD_SIZE.width * scale) / 2
-      // Local +X after yaw (card width, toward the player’s right).
-      const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw))
-      const pivot = layout.hole.clone()
-      pivot.addScaledVector(inward, MY_CARD_INWARD_SLIDE)
-      position.copy(pivot)
-      position.addScaledVector(right, halfW)
-      position.y += Math.sin(tilt) * (CARD_SIZE.height / 2) * scale + 0.01
-      // Stack toward the eyes so the second card clearly sits on top.
-      const eye = this.viewerPosition()
-      const towardEye = eye.clone().sub(pivot)
-      if (towardEye.lengthSq() > 1e-8) {
-        towardEye.normalize()
-        position.addScaledVector(towardEye, slot * MY_CARD_STACK_DEPTH)
-      } else {
-        position.y += slot * MY_CARD_STACK_DEPTH
-      }
-      return { position, yaw, tilt, roll: 0, scale }
+      const layout = getMyHoleLayout(seat, CARD_Y)
+      return this.myHolePose === 'flat'
+        ? this.myHoleFlatPlacement(layout, slot)
+        : this.myHoleRestPlacement(layout, slot)
     }
-    // Other seats: edges almost touching (no visible gap between the pair).
+    // Other seats: slot-assigned hole cell(s), edges almost touching.
+    const layout = getSeatLayout(seat, CARD_Y)
+    const yaw = layout.holeYaw ?? layout.yaw
+    const position = layout.hole.clone()
     const spread = (slot - 0.5) * CARD_SIZE.width * 0.98
     position.addScaledVector(layout.tangent, spread)
-    return { position, yaw, tilt: 0, scale }
+    return { position, yaw, tilt: 0, scale: 1 }
+  }
+
+  clearMyHolePeekTimer() {
+    if (this.myHolePeekTimer == null) return
+    window.clearTimeout(this.myHolePeekTimer)
+    this.myHolePeekTimer = null
+  }
+
+  /** Schedule 咪牌 from deal timing (more reliable than per-card onDone races). */
+  scheduleMyHolePeek(delaySec) {
+    this.clearMyHolePeekTimer()
+    if (this.myHolePose !== 'flat' || this.mySeat === null) return
+    this.myHolePeekTimer = window.setTimeout(() => {
+      this.myHolePeekTimer = null
+      this.playMyHolePeek()
+    }, Math.max(0, Math.round(delaySec * 1000)))
+  }
+
+  playMyHolePeek() {
+    if (this.myHolePose !== 'flat' || this.mySeat === null) return
+    const layout = getMyHoleLayout(this.mySeat, CARD_Y)
+    // Stay back-up; paint face so the tipped corner can show indices underneath.
+    for (let slot = 0; slot < 2; slot++) {
+      const card = this.holeCards.get(`${this.mySeat}-${slot}`)
+      if (!card) continue
+      card.userData.landed = true
+      this.applyPlacement(card, this.myHoleFlatPlacement(layout, slot))
+      const { code, flip } = card.userData
+      if (code && code !== HIDDEN_CARD) setCardFace(card, code)
+      card.userData.faceUp = false
+      clearPeekFlipPivot(card)
+      flip.rotation.set(0, 0, Math.PI)
+    }
+    this.myHolePose = 'peeking'
+    this.playMyHoleTip(layout)
+  }
+
+  /** Mesh-bend 咪牌 → hold → shortest-path flip to rest (params from MY_HOLE_PEEK). */
+  playMyHoleTip(layout) {
+    if (this.myHolePose !== 'peeking' || this.mySeat === null) return
+    const tipDur = MY_HOLE_PEEK.tipDuration
+    const holdDur = MY_HOLE_PEEK.holdDuration
+    const settleDur = MY_HOLE_PEEK.settleDuration
+    const stagger = MY_HOLE_PEEK.stagger
+    const firstSlot = MY_HOLE_PEEK.firstSlot === 1 ? 1 : 0
+    const flipLift = Math.max(0, Number(MY_HOLE_PEEK.flipLift) || 0)
+    let settled = 0
+
+    for (let slot = 0; slot < 2; slot++) {
+      const card = this.holeCards.get(`${this.mySeat}-${slot}`)
+      if (!card) continue
+      const delay = slot === firstSlot ? 0 : stagger
+      const flat = this.myHoleFlatPlacement(layout, slot)
+      const rest = this.myHoleRestPlacement(layout, slot)
+
+      this.addTween({
+        target: card,
+        kind: 'hole-peek',
+        delay,
+        duration: tipDur,
+        update: (t) => {
+          const e = easeOutCubic(t)
+          this.applyPlacement(card, flat)
+          setCardBendControls(card, peekBendAt(slot, e))
+        },
+        done: () => {
+          this.applyPlacement(card, flat)
+          setCardBendControls(card, peekBendAt(slot, 1))
+          this.addTween({
+            target: card,
+            kind: 'hole-peek',
+            delay: holdDur,
+            duration: settleDur,
+            update: (t) => {
+              const e = easeInOutCubic(t)
+              applyPeekSettlePose(card, flat, rest, e, { flipLift })
+              setCardBendControls(card, peekBendAt(slot, 1 - e))
+            },
+            done: () => {
+              clearPeekFlipPivot(card)
+              card.userData.flip.rotation.set(0, 0, 0)
+              card.userData.faceUp = true
+              setCardBendControls(card, peekBendAt(slot, 0))
+              this.applyPlacement(card, rest)
+              settled += 1
+              if (settled >= 2) this.onMyHoleAnimDone()
+            },
+          })
+          if (slot === firstSlot) playSound('flip')
+        },
+      })
+    }
   }
 
   /** Board scale/tilt depend on whether this seat is far along the long rail. */
@@ -1696,6 +2044,8 @@ export class PokerScene {
     for (const [key, card] of this.holeCards) {
       if (!card.userData.landed) continue
       const [seat, slot] = key.split('-').map(Number)
+      // Don’t fight the 咪牌 tween.
+      if (seat === this.mySeat && this.myHolePose === 'peeking') continue
       this.applyPlacement(card, this.holePlacement(seat, slot))
     }
     this.boardCards.forEach((card, k) => {
@@ -1710,8 +2060,15 @@ export class PokerScene {
   }
 
   updateCards(state) {
-    const instant = this.handId === undefined
+    const booting = this.handId === undefined
     const newHand = state.handId !== this.handId
+    // Only skip deal animation when joining an already-in-progress hand mid-way.
+    const midHandJoin =
+      booting &&
+      state.handId != null &&
+      state.stage !== 'idle' &&
+      state.stage !== 'preflop'
+    const instant = midHandJoin
     const reachedShowdown = state.stage === 'showdown' && this.stage !== 'showdown' && !newHand
     this.stage = state.stage
     if (newHand) {
@@ -1740,21 +2097,50 @@ export class PokerScene {
   dealHoleCards(state, instant) {
     const withCards = new Set(state.seats.filter((s) => s.cards?.length).map((s) => s.index))
     const order = (state.dealOrder ?? []).filter((seat) => withCards.has(seat))
-    if (!instant && order.length) this.beginDealCamera()
+    // Hole deal stays on the seat apron; board deals call beginDealCamera().
 
+    this.clearMyHolePeekTimer()
+    const canPeek = !instant && this.mySeat !== null && order.includes(this.mySeat)
+    // Animated deal: land flat then 咪牌. Instant / spectate: go straight to rest.
+    this.myHolePose = canPeek ? 'flat' : 'rest'
+
+    const seatByIndex = new Map(state.seats.map((s) => [s.index, s]))
+    let myLastLandAt = 0
     for (let slot = 0; slot < 2; slot++) {
       order.forEach((seat, i) => {
         const card = createCard()
+        const code = seatByIndex.get(seat)?.cards?.[slot] ?? null
+        card.userData.code = code
+        // Keep face-down until 咪牌 settle; only stash the face art.
+        if (code && code !== HIDDEN_CARD) setCardFace(card, code)
+        card.userData.faceUp = false
+        card.userData.flip.rotation.z = Math.PI
         this.holeCards.set(`${seat}-${slot}`, card)
         this.scene.add(card)
         const placement = this.holePlacement(seat, slot)
         if (instant) this.placeCard(card, placement)
         else {
           const delay = (slot * order.length + i) * DEAL_STAGGER
-          this.flyCard(card, placement, delay)
+          if (seat === this.mySeat) myLastLandAt = delay + DEAL_DURATION
+          // Never flip on land when we still owe a 咪牌 sequence for this seat.
+          const holdBack = canPeek && seat === this.mySeat
+          this.flyCard(card, placement, delay, this.scene, {
+            revealOnLand: !holdBack,
+            onDone: () => {
+              if (seat === this.mySeat && this.myHolePose === 'flat') {
+                this.applyPlacement(card, placement)
+                card.userData.faceUp = false
+                card.userData.flip.rotation.z = Math.PI
+              }
+            },
+          })
           playSound('deal', delay)
         }
       })
+    }
+
+    if (canPeek) {
+      this.scheduleMyHolePeek(myLastLandAt + MY_HOLE_PEEK.delayAfterLand)
     }
   }
 
@@ -1777,6 +2163,16 @@ export class PokerScene {
           this.placeCard(card, this.holePlacement(seat.index, slot))
         }
         card.userData.code = code
+        // Own cards stay back-up through deal + 咪牌; only REST / showdown flips them.
+        const holdFaceDown =
+          seat.index === this.mySeat &&
+          (this.myHolePose === 'flat' || this.myHolePose === 'peeking')
+        if (holdFaceDown) {
+          if (code && code !== HIDDEN_CARD) setCardFace(card, code)
+          card.userData.faceUp = false
+          card.userData.flip.rotation.z = Math.PI
+          continue
+        }
         if (card.userData.landed) this.revealIfKnown(card, !instant)
       }
     }
@@ -1797,7 +2193,7 @@ export class PokerScene {
       if (instant) this.placeCard(card, placement)
       else {
         const delay = (k - firstNew) * DEAL_STAGGER
-        this.flyCard(card, placement, delay, this.boardGroup)
+        this.flyCard(card, placement, delay, this.boardGroup, { kind: 'board-deal' })
         playSound('deal', delay)
       }
     })
@@ -1809,7 +2205,13 @@ export class PokerScene {
     this.revealIfKnown(card, false)
   }
 
-  flyCard(card, { position, yaw, tilt = 0, roll = 0, scale = 1 }, delay, parent = this.scene) {
+  flyCard(
+    card,
+    { position, yaw, tilt = 0, roll = 0, scale = 1 },
+    delay,
+    parent = this.scene,
+    { onDone, revealOnLand = true, kind = 'deal' } = {},
+  ) {
     const start = parent === this.scene ? DEAL_ORIGIN.clone() : parent.worldToLocal(DEAL_ORIGIN.clone())
     const startYaw = yaw + Math.PI * 0.75
     card.visible = false
@@ -1818,7 +2220,7 @@ export class PokerScene {
 
     this.addTween({
       target: card,
-      kind: 'deal',
+      kind,
       delay,
       duration: DEAL_DURATION,
       update: (t) => {
@@ -1833,7 +2235,8 @@ export class PokerScene {
       },
       done: () => {
         card.userData.landed = true
-        this.revealIfKnown(card, true)
+        if (revealOnLand) this.revealIfKnown(card, true)
+        onDone?.()
       },
     })
   }
@@ -1996,6 +2399,10 @@ export class PokerScene {
   }
 
   clearCards() {
+    this.clearMyHolePeekTimer()
+    this.myHolePose = 'rest'
+    // Drop deal / peek tweens so they don’t touch disposed meshes.
+    this.tweens = this.tweens.filter((tween) => tween.kind !== 'deal' && tween.kind !== 'hole-peek')
     for (const card of this.holeCards.values()) this.removeCard(card, this.scene)
     for (const card of this.muckPile) this.removeCard(card, this.scene)
     for (const card of this.boardCards) this.removeCard(card, this.boardGroup)
@@ -2093,6 +2500,17 @@ export class PokerScene {
     this.renderer.domElement.style.cursor = empty || watchable ? 'pointer' : ''
   }
 
+  /** Client-local day / night sky (persisted). */
+  setSkyMode(mode) {
+    const next = saveSkyMode(mode)
+    this.sky?.userData.setMode?.(next)
+    return next
+  }
+
+  getSkyMode() {
+    return this.sky?.userData.getMode?.() ?? getSavedSkyMode()
+  }
+
   resize() {
     const { clientWidth: width, clientHeight: height } = this.container
     if (!width || !height) return
@@ -2116,12 +2534,12 @@ export class PokerScene {
     const dealPending = this.hasDealTweens()
     this.dealer.userData.update(this.time, dealing, dt)
     this.backdrop.userData.update(this.time)
+    this.sky?.userData.update?.(this.time)
     // Leave the board shot only after every deal tween is gone and the lerp settled.
     if (this.dealCamera && !dealPending && !this.cameraGoal) this.endDealCamera()
 
     const serverNow = Date.now() + this.clockOffset
-    for (const view of this.seatViews) view.avatar.update(this.camera, this.time, serverNow, this.smoke)
-    this.smoke.update(dt, this.time)
+    for (const view of this.seatViews) view.avatar.update(this.camera, this.time, serverNow)
 
     const viewSeat = this.viewSeat()
     const boardYawGoal =
@@ -2146,17 +2564,17 @@ export class PokerScene {
       this.zoneHighlights?.userData.setActProgress?.(this.turn.seat, turnLeft, this.turn.phase)
     }
 
-    // Physical hourglass: mirror of the D button (upper-right of apron), clears hole cards.
+    // Physical hourglass: slot-assigned seat cell (default C).
     const bankOn = this.turn?.phase === 'bank' && this.turn?.seat != null
     let hg = { x: 0, y: CARD_Y + 0.14, z: 0, yaw: 0 }
     if (bankOn) {
-      // Closer to the rail than the D button, further out on the +tangent side.
-      const spot = seatZonePoint(this.turn.seat, SEAT_RADII.holeInset * 0.85, CARD_Y)
+      const layout = getSeatLayout(this.turn.seat, CARD_Y)
+      const spot = layout.hourglass || layout.button
       hg = {
-        x: spot.position.x + spot.tx * 0.28,
+        x: spot.x,
         y: CARD_Y + 0.14,
-        z: spot.position.z + spot.tz * 0.28,
-        yaw: Math.atan2(-spot.nx, -spot.nz),
+        z: spot.z,
+        yaw: layout.hourglassYaw ?? layout.holeYaw ?? layout.yaw,
       }
     }
     this.hourglass?.userData.update?.(dt, {
@@ -2168,7 +2586,7 @@ export class PokerScene {
     if (this.cameraTune && !this.cameraGoal) {
       this.controls.update()
     } else if (this.cameraGoal) {
-      const k = 1 - Math.exp(-dt * 3.2)
+      const k = 1 - Math.exp(-dt * (this.cameraFlyRate || 3.2))
       this.camera.position.lerp(this.cameraGoal.position, k)
       this.controls.target.lerp(this.cameraGoal.target, k)
       this.camera.lookAt(this.controls.target)
@@ -2195,6 +2613,15 @@ export class PokerScene {
           this.lookGoal.pitch = 0
           this.lookGoal.zoom = 0
           this.postFlyLookYaw = 0
+          this.followEye.copy(this.seatPose.position)
+          this.followAim.copy(this.seatPose.target)
+          this.parkFollowAtSeat()
+          const clear = dealerClearShot(viewSeat, this.turn?.seat ?? null)
+          if (clear && !this.isHoleAnimHoldingCamera()) {
+            this.lookGoal.yaw = 0
+            this.followEyeGoal.copy(clear.eye)
+            this.followAimGoal.copy(clear.aim)
+          }
         }
         this.cameraGoal = null
         if (this.tuneResetPending && this.cameraTune) {
@@ -2235,7 +2662,6 @@ export class PokerScene {
       view.avatar.dispose()
       this.scene.remove(view.playLabel)
     }
-    this.smoke.dispose()
 
     this.scene.traverse((object) => {
       if (!object.isMesh) return

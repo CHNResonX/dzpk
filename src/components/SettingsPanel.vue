@@ -1,15 +1,18 @@
 <script setup>
 import { computed, reactive, watch } from 'vue'
-import { DEFAULT_PLAQUE_VALUE, PLAQUE_VALUE_OPTIONS } from '../../shared/chips.js'
+import { DEFAULT_PLAQUE_VALUE, PLAQUE_VALUE_OPTIONS, formatChipValue } from '../../shared/chips.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
   canEdit: { type: Boolean, default: false },
   locked: { type: Boolean, default: false },
+  muted: { type: Boolean, default: false },
+  /** 'day' | 'night' — client-local sky. */
+  skyMode: { type: String, default: 'night' },
   config: { type: Object, required: true },
 })
 
-const emit = defineEmits(['close', 'save', 'toggle-auto-deal'])
+const emit = defineEmits(['close', 'save', 'toggle-auto-deal', 'toggle-mute', 'set-sky-mode'])
 
 const draft = reactive({
   smallBlind: 1000,
@@ -71,15 +74,15 @@ function save() {
       <p v-else-if="!canEdit" class="note">只有房主可以改设置</p>
 
       <label class="field">
-        <span>小盲</span>
+        <span>小盲 {{ formatChipValue(draft.smallBlind) }}</span>
         <input v-model.number="draft.smallBlind" type="number" min="1000" max="50000" step="1000" :disabled="!canEdit || locked" />
       </label>
       <label class="field">
-        <span>大盲</span>
+        <span>大盲 {{ formatChipValue(draft.bigBlind) }}</span>
         <input v-model.number="draft.bigBlind" type="number" min="2000" max="100000" step="1000" :disabled="!canEdit || locked" />
       </label>
       <label class="field">
-        <span>买入</span>
+        <span>买入 {{ formatChipValue(draft.buyIn) }}</span>
         <input v-model.number="draft.buyIn" type="number" min="40000" max="5000000" step="1000" :disabled="!canEdit || locked" />
       </label>
       <label class="field">
@@ -91,7 +94,7 @@ function save() {
         </select>
       </label>
       <p class="note">
-        圆形：1k 白 / 5k 粉 / 10k 蓝 / 50k 绿 / 100k 黑；默认买入 100k。方形默认 100k（短按 B 可兑 1 张），可在上方改面额。
+        圆形：1K 白 / 5K 粉 / 10K 蓝 / 50K 绿 / 100K 黑；默认买入 100K。方形默认 100K（短按 B 可兑 1 张），可在上方改面额。
       </p>
       <label class="field">
         <span>行动时钟（秒）</span>
@@ -120,6 +123,32 @@ function save() {
       <button type="button" class="primary save" :disabled="!canEdit || locked || !dirty" @click="save">
         保存盲注 / 买入
       </button>
+
+      <div class="auto">
+        <div>
+          <p class="auto-title">声音</p>
+          <p class="auto-hint">{{ muted ? '已静音，牌桌音效和语音都关掉' : '音效和语音开着' }}</p>
+        </div>
+        <button type="button" class="ghost" @click="emit('toggle-mute')">
+          {{ muted ? '开声' : '静音' }}
+        </button>
+      </div>
+
+      <div class="auto">
+        <div>
+          <p class="auto-title">天空</p>
+          <p class="auto-hint">
+            {{ skyMode === 'day' ? '白天：晴空、云和太阳' : '夜晚：月亮和星星' }}（仅本机）
+          </p>
+        </div>
+        <button
+          type="button"
+          class="ghost"
+          @click="emit('set-sky-mode', skyMode === 'day' ? 'night' : 'day')"
+        >
+          {{ skyMode === 'day' ? '切夜晚' : '切白天' }}
+        </button>
+      </div>
 
       <div class="auto">
         <div>

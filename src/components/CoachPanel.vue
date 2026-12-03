@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { formatCard } from '../../shared/cards.js'
+import { formatChipValue } from '../../shared/chips.js'
 import {
   currentHandName,
   estimateEquity,
@@ -21,7 +22,13 @@ const props = defineProps({
   seatCount: { type: Number, default: 0 },
 })
 
-const { open, toggle } = usePanelOpen('coach', true)
+const compactDefault = (() => {
+  if (typeof window === 'undefined' || !window.matchMedia) return false
+  return window.matchMedia(
+    '(max-width: 720px), (orientation: landscape) and (max-height: 600px), (hover: none) and (max-width: 1100px)',
+  ).matches
+})()
+const { open, toggle } = usePanelOpen('coach', !compactDefault)
 const equity = shallowRef(null)
 let job = null
 let reqId = 0
@@ -134,7 +141,8 @@ const pct = (x) => `${Math.round(x * 100)}%`
         <template v-if="toCall > 0">
           <dt>底池赔率</dt>
           <dd>
-            跟注 {{ toCall }}，赢下整池约 {{ pot + toCall }}，保本需要胜率 ≥
+            跟注 {{ formatChipValue(toCall) }}，赢下整池约
+            {{ formatChipValue(pot + toCall) }}，保本需要胜率 ≥
             <strong>{{ pct(needed) }}</strong>
             <span v-if="verdict" class="verdict" :class="verdict.tone">{{ verdict.text }}</span>
           </dd>
@@ -261,6 +269,37 @@ strong {
 
   dl {
     font-size: 12px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .coach {
+    top: max(44px, calc(env(safe-area-inset-top, 0px) + 40px));
+    left: max(8px, env(safe-area-inset-left, 0px));
+    width: auto;
+    max-width: min(240px, 38vw);
+    padding: 6px 8px;
+  }
+
+  .coach:not(.collapsed) {
+    width: min(240px, 38vw);
+    max-height: min(58vh, 240px);
+    overflow: auto;
+  }
+
+  .head {
+    font-size: 11px;
+  }
+
+  dl {
+    margin-top: 6px;
+    gap: 4px 8px;
+    font-size: 11px;
+  }
+
+  .dim,
+  .outs {
+    font-size: 10px;
   }
 }
 </style>

@@ -61,8 +61,9 @@ function flattenByColumns(pieces) {
 const SHUFFLE_MAX_CHIPS = 16
 
 /**
- * Local rail offset for the play pile (player view upper-right / zone right edge).
- * rail +X = screen-left → right = −X; +Z = toward table.
+ * Local rail offset for the play pile.
+ * Rail yaw: local +X is the player's right, local +Z points out at the skirt.
+ * Drops travel on −Z, toward the table centre.
  */
 export const SHUFFLE_STAGE = { x: -0.28, z: CHIP.radius * 1.1 }
 
@@ -133,12 +134,13 @@ function collectPlayPileChips(allRounds) {
 export function animateChipShuffle(
   group,
   addTween,
-  { reverse = false, reusePlayPile = false, onDone } = {},
+  { reverse = false, stage = null, onDone } = {},
 ) {
   const allRounds = [...collectRoundPieces(group)].sort((a, b) => a.position.y - b.position.y)
   const existing = collectPlayPileChips(allRounds)
-  // Once a play pile exists, never yank more chips off the main tray.
-  const fromTray = !(reusePlayPile || existing.length >= 2)
+  // A live play pile is riffled by itself. If the flag was lost (stack rebuilt
+  // after a win), draw from the tray again so the flourish can still start.
+  const fromTray = existing.length < 2
   const sorted = fromTray ? pickTrayChipsEvenly(allRounds) : existing
   if (sorted.length < 2) {
     onDone?.()
@@ -161,8 +163,8 @@ export function animateChipShuffle(
   const h = CHIP.height
   // Centres one diameter apart → rims touch, no air gap between piles.
   const gap = CHIP.radius
-  const ox = SHUFFLE_STAGE.x
-  const oz = SHUFFLE_STAGE.z
+  const ox = Number.isFinite(stage?.x) ? stage.x : SHUFFLE_STAGE.x
+  const oz = Number.isFinite(stage?.z) ? stage.z : SHUFFLE_STAGE.z
   // Rim rise ≈ 1.5–2.5 chip heights → roomier seam for the insert.
   const tiltRise = h * (1.5 + Math.random() * 1.0)
   const tiltMax = Math.asin(Math.min(0.92, tiltRise / CHIP.radius))
@@ -229,17 +231,18 @@ export function animateChipShuffle(
       for (let tries = 0; tries < 48 && !spot; tries++) {
         const fan = (i - (failList.length - 1) / 2) * R * 2.4
         const along = ox + fan + (Math.random() - 0.5) * R * 2.8
-        const inward = oz + R * (2.6 + i * 0.85 + Math.random() * 2.4)
+        // Local +Z points out at the skirt; table centre is −Z.
+        const inward = oz - R * (2.6 + i * 0.85 + Math.random() * 2.4)
         const candidate = { x: along, z: inward }
         if (fallSpots.every((s) => Math.hypot(s.x - candidate.x, s.z - candidate.z) >= minDist)) {
           spot = candidate
         }
       }
       if (!spot) {
-        const prev = fallSpots[fallSpots.length - 1] || { x: ox, z: oz + R * 3 }
+        const prev = fallSpots[fallSpots.length - 1] || { x: ox, z: oz - R * 3 }
         spot = {
           x: prev.x + minDist * (i % 2 === 0 ? 1.05 : -1.05),
-          z: prev.z + minDist * 0.75,
+          z: prev.z - minDist * 0.75,
         }
       }
       fallSpots.push(spot)
@@ -273,7 +276,7 @@ export function animateChipShuffle(
     const clear = new THREE.Vector3(
       home.x * 0.3 + along * 0.55 + (Math.random() - 0.5) * CHIP.radius,
       Math.max(home.y, weaveY(nChips)) + CHIP.radius * (2.0 + Math.random() * 0.8),
-      (oz + inward) * 0.5 + CHIP.radius * (0.4 + Math.random() * 0.8),
+      (oz + inward) * 0.5 - CHIP.radius * (0.4 + Math.random() * 0.8),
     )
     const rollTurns = (0.7 + Math.random() * 0.7) * Math.PI * (along >= ox ? 1 : -1)
     const myTilt = layerTilt(layer)

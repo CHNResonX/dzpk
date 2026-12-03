@@ -2,9 +2,11 @@ import * as THREE from 'three'
 import { SEAT_COUNT } from '../../shared/cards.js'
 import {
   BETTING_LINE,
+  CUP_WELL,
   TABLE,
   getBettingLineOutline,
   getFeltOutline,
+  railCrownY,
   tableEdgeDistance,
 } from './table.js'
 
@@ -15,22 +17,26 @@ export { BETTING_LINE }
  * 1 = felt edge, ~betting line ≈ 1 - margin/edge.
  */
 export const SEAT_RADII = {
-  /** Insets from the felt edge along the zone inward normal (own apron, not table centre). */
-  stackInset: 0.1,
-  holeInset: 0.3,
+  /**
+   * Insets from the felt edge along the zone inward normal (own apron).
+   * Tuned for BETTING_LINE.margin ≈ 0.22 so chips/cards stay on the apron.
+   */
+  stackInset: 0.07,
+  holeInset: 0.11,
   /** Dealer button: upper-left of the seat apron (inset + left of tangent). */
-  buttonInset: 0.42,
-  betInset: 0.48,
+  buttonInset: 0.13,
+  /** Street bets sit just inside the gold betting ring. */
+  betInset: 0.2,
   /** Camera look target inset into the player's own zone. */
   lookInset: 0.38,
 }
 
 /** Default first-person camera (tuned from seat 5 / index 4). */
 export const SEAT_CAMERA = {
-  eyeOutset: 0.7,
-  eyeY: 1.75,
+  eyeOutset: 0.75,
+  eyeY: 1.4,
   lookInset: 0.38,
-  lookY: 1.2,
+  lookY: 1,
 }
 
 export const BOARD = {
@@ -51,7 +57,7 @@ export const SEAT_ARC_GAP = 0.78
 export const DEALER_ZONE_HALF = 0.58
 
 /** Distance outside the felt edge along the zone normal (clears the wider chairs). */
-export const SEAT_OUTSET = { chair: 0.68, avatar: 0.58, eye: SEAT_CAMERA.eyeOutset }
+export const SEAT_OUTSET = { chair: 0.52, avatar: 0.58, eye: SEAT_CAMERA.eyeOutset }
 
 /** Unit direction on the table plane for a polar angle. */
 export function seatDir(angle) {
@@ -116,7 +122,7 @@ function buildPlayerArc() {
   return { path, cum, length: cum[cum.length - 1], startIdx, endIdx }
 }
 
-function pointAtArc(arc, s) {
+export function pointAtArc(arc, s) {
   const { path, cum, length } = arc
   const target = Math.min(Math.max(s, 0), length)
   let lo = 0
@@ -137,31 +143,79 @@ function pointAtArc(arc, s) {
   }
 }
 
+/** 0-based index of the centre player seat (5号). */
+export const SEAT5_INDEX = 4
+
 /**
- * Equal arc-length seat zones along the player rail.
- * `boundaries[i]` / `boundaries[i+1]` bracket seat i; centres aim chairs & layout.
+ * Seat-5 zone sizing. The rest of the player rail is split equally among the other 8.
+ * Mutable — SeatLayoutLab can write `width` / `share` while tuning.
+ * - `width` > 0: absolute arc metres for 5号
+ * - else: `share` × (arc / 9)  (1 = same as equal; ~1.35 matches the old 4/6 nudge widen)
+ */
+export const SEAT5_ZONE = {
+  width: 0,
+  share: 1.15,
+}
+
+/**
+ * Dealer root pose from seat-layout lab (world).
+ * PokerScene places `createDealer()` here; figure local offset is DEALER_FIGURE.
+ */
+export const DEALER_STAND = { x: 0, y: -0.0036, z: -1.32, yawDeg: 0, scale: 1 }
+export const DEALER_FIGURE = { x: 0, y: -0.0683, z: -0.0638 }
+
+/** @deprecated Kept empty for older lab JSON; zoning no longer uses per-seat nudges. */
+export const SEAT_CENTER_ARC_NUDGE = {}
+
+function seat5ArcWidth(arcLen) {
+  const equal = arcLen / SEAT_COUNT
+  const raw = SEAT5_ZONE.width > 0 ? SEAT5_ZONE.width : equal * SEAT5_ZONE.share
+  // Leave enough rail for the other eight seats.
+  const max = arcLen * 0.42
+  const min = equal * 0.85
+  return Math.min(max, Math.max(min, raw))
+}
+
+/**
+ * Seat zones along the player rail: 5号 gets a dedicated width;
+ * seats 1–4 and 6–9 equally share the remaining arc.
  */
 function buildEqualZones() {
   const arc = buildPlayerArc()
-  const zoneLen = arc.length / SEAT_COUNT
-  const boundaries = []
+  const L = arc.length
+  const w5 = seat5ArcWidth(L)
+  const wOther = Math.max(0.05, (L - w5) / (SEAT_COUNT - 1))
+
+  const zoneLens = Array.from({ length: SEAT_COUNT }, (_, i) =>
+    i === SEAT5_INDEX ? w5 : wOther,
+  )
+
+  const boundaryS = [0]
+  for (let i = 0; i < SEAT_COUNT; i++) {
+    boundaryS.push(boundaryS[i] + zoneLens[i])
+  }
+  boundaryS[SEAT_COUNT] = L
+
+  const boundaries = boundaryS.map((s) => pointAtArc(arc, s))
   const centers = []
   const angles = []
-  for (let i = 0; i <= SEAT_COUNT; i++) {
-    boundaries.push(pointAtArc(arc, i * zoneLen))
-  }
   for (let i = 0; i < SEAT_COUNT; i++) {
-    const c = pointAtArc(arc, (i + 0.5) * zoneLen)
+    const c = pointAtArc(arc, (boundaryS[i] + boundaryS[i + 1]) * 0.5)
     centers.push(c)
     angles.push(Math.atan2(c.z, c.x))
   }
-  return { arc, zoneLen, boundaries, centers, angles }
+  return { arc, zoneLen: wOther, zoneLens, boundaryS, boundaries, centers, angles }
 }
 
 let zonesCache = null
-function equalZones() {
+export function equalZones() {
   if (!zonesCache) zonesCache = buildEqualZones()
   return zonesCache
+}
+
+/** Drop equal-arc zone cache after table / nudge edits (layout lab). */
+export function invalidateLayoutCaches() {
+  zonesCache = null
 }
 
 /** Polar angle of seat i’s equal-arc zone centre (drives chairs / rings). */
@@ -260,6 +314,37 @@ export function seatHolePose(index, y = TABLE.height + 0.004) {
   return { position, yaw, nx, nz, tx, tz, center }
 }
 
+/**
+ * Centre of this seat’s felt apron: halfway from the rail-edge zone centre
+ * to the gold betting line (the player’s own desktop patch, not the table middle).
+ */
+export function seatApronCenter(index, y = TABLE.height + 0.004) {
+  const { center, nx, nz, tx, tz } = seatZoneFrame(index)
+  const gold = nearestOnPolyline(center.x, center.z, getBettingLineOutline())
+  return {
+    position: new THREE.Vector3((center.x + gold.x) * 0.5, y, (center.z + gold.z) * 0.5),
+    nx,
+    nz,
+    tx,
+    tz,
+    center,
+  }
+}
+
+/** Inner edge of this seat’s apron (on the gold betting line, zone-centre ray). */
+export function seatApronInner(index, y = TABLE.height + 0.004) {
+  const { center, nx, nz, tx, tz } = seatZoneFrame(index)
+  const gold = nearestOnPolyline(center.x, center.z, getBettingLineOutline())
+  return {
+    position: new THREE.Vector3(gold.x, y, gold.z),
+    nx,
+    nz,
+    tx,
+    tz,
+    center,
+  }
+}
+
 /** First-person camera: eyes outside the rail, looking into this seat’s apron (not the board). */
 export function seatCameraPose(index, eyeY = SEAT_CAMERA.eyeY) {
   const { center, nx, nz } = seatZoneFrame(index)
@@ -272,16 +357,22 @@ export function seatCameraPose(index, eyeY = SEAT_CAMERA.eyeY) {
   return { position: eye, target, center, nx, nz }
 }
 
-/** While dealing: lean in from this seat and look at the community-card area. */
+/**
+ * Community-card glance from this chair.
+ * Starts at the seat camera, steps inward along that zone’s normal, then
+ * slides toward the board so every seat (including the long rails) actually turns.
+ */
 export function dealWatchPose(index) {
-  const { center, nx, nz } = seatZoneFrame(index)
-  const position = new THREE.Vector3(
-    center.x + nx * 0.22,
-    1.58,
-    center.z + nz * 0.22,
-  )
-  const target = new THREE.Vector3(0, TABLE.height + 0.04, BOARD.z)
-  return { position, target }
+  const seat = seatCameraPose(index)
+  const board = new THREE.Vector3(0, TABLE.height + 0.02, BOARD.z)
+  const stepped = seat.position.clone()
+  stepped.x += seat.nx * 0.9
+  stepped.z += seat.nz * 0.9
+  const glanceY = Math.min(1.35, SEAT_CAMERA.eyeY + 0.05)
+  stepped.y = glanceY
+  const hover = new THREE.Vector3(board.x - seat.nx * 0.48, glanceY, board.z - seat.nz * 0.48)
+  const position = stepped.lerp(hover, 0.55)
+  return { position, target: board }
 }
 
 /** Equal-arc zone boundary points on the felt edge (length SEAT_COUNT + 1). */
@@ -301,6 +392,8 @@ export function zoneBoundaryAngles() {
 export function getSeatLayout(index, y = TABLE.height + 0.004) {
   const angle = seatAngle(index)
   const holePose = seatHolePose(index, y)
+  const apron = seatApronCenter(index, y)
+  const apronInner = seatApronInner(index, y)
   const stackPose = seatStackPose(index, y)
   const bet = seatZonePoint(index, SEAT_RADII.betInset, y).position
   // Upper-left of the zone from the player's view: farther in (+inset) and to the left (−tangent).
@@ -314,8 +407,12 @@ export function getSeatLayout(index, y = TABLE.height + 0.004) {
     angle,
     yaw: holePose.yaw,
     edge: zones.centers[index],
-    zoneArc: zones.zoneLen,
+    zoneArc: zones.zoneLens?.[index] ?? zones.zoneLen,
     hole: holePose.position.clone(),
+    /** Midpoint of this seat’s apron (rail → gold line). */
+    apronCenter: apron.position.clone(),
+    /** Inner edge of this seat’s apron (gold betting line). */
+    apronInner: apronInner.position.clone(),
     holeYaw: holePose.yaw,
     tangent: new THREE.Vector3(holePose.tx, 0, holePose.tz),
     /** Felt inward (toward table centre) at this seat’s apron. */
@@ -333,12 +430,14 @@ export function getDealerLayout(y = TABLE.height + 0.004) {
   const straight = Math.max(0.05, TABLE.a - b)
   const depth = Math.min(Math.max(dealerNotch, 0.05), b * 0.36, straight * 0.5)
   const scoopZ = -(b - depth)
+  // Dealer apron: scoop lip → gold line. Deck sits in the middle of that bay.
+  const apron = BETTING_LINE.margin
   return {
     angle: DEALER_ANGLE,
-    stand: new THREE.Vector3(0, 0, -1.7),
+    stand: new THREE.Vector3(DEALER_STAND.x, DEALER_STAND.y, DEALER_STAND.z),
     rack: new THREE.Vector3(0, height + 0.04, -(b - depth * 0.35)),
-    /** Burn / undealt packet in front of the dealer, inside the scoop. */
-    cards: new THREE.Vector3(0, y, scoopZ + 0.32),
+    /** Face-down packet in the dealer zone (between the scoop edge and the gold line). */
+    cards: new THREE.Vector3(0, y, scoopZ + apron * 0.42),
     /** Soft centre for the board group (slightly toward the players). */
     board: new THREE.Vector3(0, y, BOARD.z),
     pot: new THREE.Vector3(-0.09, y, BOARD.z + 0.2),
@@ -367,7 +466,7 @@ export function getTableLayout(y = TABLE.height + 0.004) {
 }
 
 /** Closest point on a closed polyline (world XZ) to (px, pz). */
-function nearestOnPolyline(px, pz, pts) {
+export function nearestOnPolyline(px, pz, pts) {
   let bestX = pts[0].x
   let bestZ = pts[0].z
   let bestD = Infinity
@@ -413,8 +512,8 @@ export function createZoneDividers(height = TABLE.height) {
   for (let i = 0; i < points.length; i++) {
     const outer = points[i]
     const nearest = nearestOnPolyline(outer.x, outer.z, inner)
-    const a = new THREE.Vector3(outer.x, height + 0.0022, outer.z)
-    const b = new THREE.Vector3(nearest.x, height + 0.0022, nearest.z)
+    const a = new THREE.Vector3(outer.x, height + 0.00035, outer.z)
+    const b = new THREE.Vector3(nearest.x, height + 0.00035, nearest.z)
     const len = a.distanceTo(b)
     if (len < 0.02) continue
     const mid = a.clone().add(b).multiplyScalar(0.5)
@@ -422,7 +521,7 @@ export function createZoneDividers(height = TABLE.height) {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.001, len), material)
     bar.position.copy(mid)
     bar.quaternion.setFromUnitVectors(zAxis, dir)
-    bar.renderOrder = 2
+    bar.renderOrder = 1
     group.add(bar)
   }
 
@@ -440,9 +539,11 @@ function zoneApronShape(index, t0 = 0, t1 = 1, steps = 14) {
   const span = Math.max(0.001, hi - lo)
   const n = Math.max(2, Math.ceil(steps * span))
   const outer = []
+  const s0 = zones.boundaryS[index]
+  const s1 = zones.boundaryS[index + 1]
   for (let s = 0; s <= n; s++) {
     const t = lo + (span * s) / n
-    outer.push(pointAtArc(zones.arc, (index + t) * zones.zoneLen))
+    outer.push(pointAtArc(zones.arc, s0 + (s1 - s0) * t))
   }
   const alongGold = outer.map((p) => nearestOnPolyline(p.x, p.z, inner))
 
@@ -487,7 +588,8 @@ export function createSeatZoneHighlights(height = TABLE.height) {
   const foldMeshes = []
   const trackMeshes = []
   const fillMeshes = []
-  const y = height + 0.0032
+  // Keep under cards: hole cards sit ~height+0.004; overlays hug the felt.
+  const y = height + 0.00055
 
   for (let i = 0; i < SEAT_COUNT; i++) {
     const fold = makeApronMesh(zoneApronShape(i, 0, 1), {
@@ -500,13 +602,13 @@ export function createSeatZoneHighlights(height = TABLE.height) {
       color: 0xc4a050,
       opacity: 0.16,
       height: y,
-      renderOrder: 2,
+      renderOrder: 1,
     })
     const fill = makeApronMesh(zoneApronShape(i, 0, 1), {
       color: 0xffd978,
       opacity: 0.38,
-      height: y + 0.0005,
-      renderOrder: 3,
+      height: y + 0.00015,
+      renderOrder: 1,
     })
     fold.userData.mode = 'fold'
     track.userData.mode = 'track'
@@ -570,9 +672,12 @@ export function createSeatZoneHighlights(height = TABLE.height) {
 export function createSeatZoneNumbers(height = TABLE.height) {
   const group = new THREE.Group()
   const size = 128
+  // Stay mid-apron as betting margin changes (was a fixed 0.2m inset).
+  const inset = Math.min(BETTING_LINE.margin * 0.45, BETTING_LINE.margin - 0.04)
+  const glyph = Math.min(0.12, Math.max(0.08, BETTING_LINE.margin * 0.48))
 
   for (let i = 0; i < SEAT_COUNT; i++) {
-    const { position, nx, nz } = seatZonePoint(i, 0.2, height + 0.0038)
+    const { position, nx, nz } = seatZonePoint(i, Math.max(0.04, inset), height + 0.0038)
     const canvas = document.createElement('canvas')
     canvas.width = size
     canvas.height = size
@@ -587,7 +692,7 @@ export function createSeatZoneNumbers(height = TABLE.height) {
     const texture = new THREE.CanvasTexture(canvas)
     texture.colorSpace = THREE.SRGBColorSpace
     const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.13, 0.13),
+      new THREE.PlaneGeometry(glyph, glyph),
       new THREE.MeshBasicMaterial({
         map: texture,
         transparent: true,
@@ -608,67 +713,137 @@ export function createSeatZoneNumbers(height = TABLE.height) {
   return group
 }
 
-/**
- * Cup-holder wells on the padded rail at every seat-zone divider,
- * including the two dealer-bay flanks.
- *
- * Built as inserts sitting ON the rail crown (not sunk into the solid bevel
- * extrusion — that used to hide them completely).
- */
-export function createRailCupWells(height = TABLE.height) {
-  const group = new THREE.Group()
-  // Rail crown ≈ height+0.08 after extrude+bevel; sit the lip flush on it.
-  const railTop = height + 0.08
-  const lipTube = 0.008
-
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: 0xd4b57a,
-    roughness: 0.28,
-    metalness: 0.72,
-  })
-  const wellMat = new THREE.MeshStandardMaterial({
-    color: 0x0a0705,
-    roughness: 0.95,
-    metalness: 0.05,
-    side: THREE.DoubleSide,
-  })
-
-  // Inner brass lip only — no outer leather collar.
-  const lipGeo = new THREE.TorusGeometry(0.062, lipTube, 12, 40)
-  const wallGeo = new THREE.CylinderGeometry(0.054, 0.048, 0.05, 36, 1, true)
-  const floorGeo = new THREE.CircleGeometry(0.048, 36)
-  floorGeo.rotateX(-Math.PI / 2)
-
+/** World XZ anchors for cup wells (mid-rail at each zone divider). */
+export function getCupWellAnchors() {
+  const railInset = CUP_WELL.railInset ?? 0.55
   const inner = getBettingLineOutline()
-  const points = zoneBoundaryPoints()
-  for (let i = 0; i < points.length; i++) {
-    const outer = points[i]
+  return zoneBoundaryPoints().map((outer) => {
     const nearest = nearestOnPolyline(outer.x, outer.z, inner)
     let ox = outer.x - nearest.x
     let oz = outer.z - nearest.z
     const ol = Math.hypot(ox, oz) || 1
     ox /= ol
     oz /= ol
-    // Mid-rail (felt edge → outer apron).
-    const x = outer.x + ox * (TABLE.rail * 0.55)
-    const z = outer.z + oz * (TABLE.rail * 0.55)
+    return {
+      x: outer.x + ox * (TABLE.rail * railInset),
+      z: outer.z + oz * (TABLE.rail * railInset),
+    }
+  })
+}
 
-    // Torus centre at railTop + tube so the ring rests on the cushion.
+/**
+ * Cup-holder wells on the padded rail at every seat-zone divider,
+ * including the two dealer-bay flanks.
+ *
+ * Pair with `createTable({ cupHoles: getCupWellAnchors() })` so leather is
+ * actually cut open. Soft in-well light + slight emissive liner show structure.
+ */
+export function createRailCupWells(height = TABLE.height) {
+  const group = new THREE.Group()
+  if (CUP_WELL.enabled === false) return group
+
+  const railTop = railCrownY(height)
+  const wellDepth = Math.max(0.04, CUP_WELL.depth ?? 0.09)
+  const lipTube = Math.max(0.002, CUP_WELL.lipTube ?? 0.007)
+  const mouthR = Math.max(0.02, CUP_WELL.mouthR ?? 0.056)
+  const wallTopR = Math.max(0.015, CUP_WELL.wallTopR ?? mouthR * 0.9)
+  const wallBotR = Math.max(0.012, CUP_WELL.wallBotR ?? mouthR * 0.72)
+  const sleeveH = wellDepth
+
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: 0xd8be7a,
+    roughness: 0.32,
+    metalness: 0.78,
+  })
+  const linerTopMat = new THREE.MeshStandardMaterial({
+    color: 0x6a5a4c,
+    roughness: 0.55,
+    metalness: 0.25,
+    emissive: 0x2a2218,
+    emissiveIntensity: 0.12,
+    side: THREE.DoubleSide,
+  })
+  const linerBotMat = new THREE.MeshStandardMaterial({
+    color: 0x2a221c,
+    roughness: 0.72,
+    metalness: 0.12,
+    emissive: 0x14100c,
+    emissiveIntensity: 0.16,
+    side: THREE.DoubleSide,
+  })
+  const floorMat = new THREE.MeshStandardMaterial({
+    color: 0x1c1814,
+    roughness: 0.8,
+    metalness: 0.08,
+    emissive: 0x1a160e,
+    emissiveIntensity: 0.18,
+  })
+  const collarMat = new THREE.MeshStandardMaterial({
+    color: 0x5a4036,
+    roughness: 0.75,
+    metalness: 0.06,
+  })
+
+  const lipGeo = new THREE.TorusGeometry(mouthR, lipTube, 10, 40)
+  const flangeGeo = new THREE.RingGeometry(mouthR * 0.92, mouthR + lipTube * 0.4, 40)
+  flangeGeo.rotateX(-Math.PI / 2)
+  const upperH = sleeveH * 0.35
+  const lowerH = sleeveH * 0.65
+  const midR = wallTopR * 0.55 + wallBotR * 0.45
+  const wallTopGeo = new THREE.CylinderGeometry(wallTopR, midR, upperH, 40, 1, true)
+  const wallBotGeo = new THREE.CylinderGeometry(midR, wallBotR, lowerH, 40, 1, true)
+  const floorGeo = new THREE.CircleGeometry(wallBotR * 0.98, 40)
+  floorGeo.rotateX(-Math.PI / 2)
+  const bottomRingGeo = new THREE.TorusGeometry(wallBotR * 0.7, lipTube * 0.45, 8, 28)
+  const collarGeo = new THREE.TorusGeometry(mouthR + lipTube * 1.1, lipTube * 0.75, 8, 36)
+  // Warm fill glow — cheap sphere that reads as “light in the cup”.
+  const glowGeo = new THREE.SphereGeometry(wallBotR * 0.55, 12, 10)
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: 0xffe2a8,
+    transparent: true,
+    opacity: 0.08,
+    depthWrite: false,
+  })
+
+  const anchors = getCupWellAnchors()
+  for (const { x, z } of anchors) {
+    const collar = new THREE.Mesh(collarGeo, collarMat)
+    collar.rotation.x = -Math.PI / 2
+    collar.position.set(x, railTop + lipTube * 0.1, z)
+
+    const flange = new THREE.Mesh(flangeGeo, rimMat)
+    flange.position.set(x, railTop + 0.0008, z)
+
     const lip = new THREE.Mesh(lipGeo, rimMat)
     lip.rotation.x = -Math.PI / 2
-    lip.position.set(x, railTop + lipTube * 0.85, z)
+    lip.position.set(x, railTop + lipTube * 0.65, z)
     lip.castShadow = true
 
-    // Open tube so the dark floor shows through as a real recess.
-    const wall = new THREE.Mesh(wallGeo, wellMat)
-    wall.position.set(x, railTop - 0.018, z)
-    wall.receiveShadow = true
+    const wallTop = new THREE.Mesh(wallTopGeo, linerTopMat)
+    wallTop.position.set(x, railTop - upperH * 0.5, z)
+    wallTop.receiveShadow = true
 
-    const floor = new THREE.Mesh(floorGeo, wellMat)
-    floor.position.set(x, railTop - 0.042, z)
+    const wallBot = new THREE.Mesh(wallBotGeo, linerBotMat)
+    wallBot.position.set(x, railTop - upperH - lowerH * 0.5, z)
+    wallBot.receiveShadow = true
+
+    const floor = new THREE.Mesh(floorGeo, floorMat)
+    floor.position.set(x, railTop - sleeveH + 0.001, z)
     floor.receiveShadow = true
 
-    group.add(lip, wall, floor)
+    const bottomRing = new THREE.Mesh(bottomRingGeo, rimMat)
+    bottomRing.rotation.x = -Math.PI / 2
+    bottomRing.position.set(x, railTop - sleeveH + lipTube * 0.85, z)
+
+    const glow = new THREE.Mesh(glowGeo, glowMat)
+    glow.position.set(x, railTop - sleeveH * 0.55, z)
+    glow.renderOrder = 3
+
+    // Tiny warm point light — distance capped so it only fills this well.
+    const wellLight = new THREE.PointLight(0xffd9a0, 0.18, wellDepth * 2.2, 2)
+    wellLight.position.set(x, railTop - wellDepth * 0.4, z)
+
+    group.add(collar, flange, lip, wallTop, wallBot, floor, bottomRing, glow, wellLight)
   }
 
   return group

@@ -15,7 +15,7 @@ export const PLAQUE = { width: 0.11, depth: 0.072, height: 0.011 }
 
 /**
  * Casino-style color ladder (low → high), same idea as $1 white / $5 red / $25 green / $100 black / $500 purple.
- * Mapped onto our faces: 1k → 5k → 1万 → 5万 → 10万 → plaque.
+ * Mapped onto our faces: 1K → 5K → 10K → 50K → 100K → plaque.
  */
 const ROUND_COLORS = {
   1000: 0, // cream / white — lowest
@@ -277,7 +277,7 @@ export function planChipColumns(amount) {
   const columns = []
   const smallCols = []
 
-  // Keep change chips on the tray (e.g. buy-in 10万 → five 1k + four 5k + the rest).
+  // Keep change chips on the tray (e.g. buy-in 100K → five 1K + four 5K + the rest).
   for (const slot of SMALL_TRAY) {
     if (left < slot.value) continue
     const take = Math.min(slot.prefer, Math.floor(left / slot.value))
@@ -428,9 +428,109 @@ export function chipStackHeight(amount, _bigBlind = 20, { plaques = 0, plaqueVal
   return Math.max(...columns.map((col) => pieceHeight(col.plaque) * col.count))
 }
 
+/** Half-extent of one column in the felt plane (round chip or plaque). */
+function columnRadius(col) {
+  return col?.plaque ? Math.max(PLAQUE.width, PLAQUE.depth) * 0.5 : CHIP.radius
+}
+
+/** Half-width / half-depth that must stay clear of a neighbouring column. */
+function columnFootprint(col) {
+  if (col?.plaque) return { rx: PLAQUE.width / 2, rz: PLAQUE.depth / 2 }
+  return { rx: CHIP.radius, rz: CHIP.radius }
+}
+
+/** Push columns apart until their bodies no longer overlap. */
+function separateColumns(places, columns) {
+  const feet = columns.map(columnFootprint)
+  const eps = 0.003
+  for (let iter = 0; iter < 10; iter++) {
+    for (let i = 0; i < places.length; i++) {
+      for (let j = i + 1; j < places.length; j++) {
+        const a = places[i]
+        const b = places[j]
+        const dx = b.x - a.x
+        const dz = b.z - a.z
+        const round = !columns[i].plaque && !columns[j].plaque
+        if (round) {
+          const need = feet[i].rx + feet[j].rx + eps
+          const dist = Math.hypot(dx, dz)
+          if (dist >= need) continue
+          const gap = need - dist
+          const ux = dist < 1e-6 ? 1 : dx / dist
+          const uz = dist < 1e-6 ? 0 : dz / dist
+          a.x -= ux * gap * 0.5
+          a.z -= uz * gap * 0.5
+          b.x += ux * gap * 0.5
+          b.z += uz * gap * 0.5
+          continue
+        }
+        const needX = feet[i].rx + feet[j].rx + eps
+        const needZ = feet[i].rz + feet[j].rz + eps
+        if (Math.abs(dx) >= needX || Math.abs(dz) >= needZ) continue
+        const penX = needX - Math.abs(dx)
+        const penZ = needZ - Math.abs(dz)
+        if (penX <= penZ) {
+          const s = dx >= 0 ? 1 : -1
+          a.x -= s * penX * 0.5
+          b.x += s * penX * 0.5
+        } else {
+          const s = dz >= 0 ? 1 : -1
+          a.z -= s * penZ * 0.5
+          b.z += s * penZ * 0.5
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Remaining chips: at most 2 rows, centred in the assigned slot box.
+ * Columns are nudged off a grid, then pushed apart so stacks never interpenetrate.
+ * The outer edge is shifted inward so bodies stay off the skirt.
+ */
+function clusterColumnXZ(columns, region, { rows: rowMode = 2, salt = 1 } = {}) {
+  const n = columns.length
+  const inset = Math.max(...columns.map((col) => columnRadius(col)))
+  const ox = region?.offsetX || 0
+  const oz = region?.offsetZ || 0
+  const rows = n <= 1 ? 1 : rowMode === 1 ? 1 : Math.min(2, n)
+  const perRow = Math.ceil(n / rows)
+  const touchX = Math.max(...columns.map((col) => columnFootprint(col).rx * 2))
+  const touchZ = Math.max(...columns.map((col) => columnFootprint(col).rz * 2))
+  // Centres start a full body apart. Jitter may close that; separateColumns opens it again.
+  const gapX = perRow <= 1 ? 0 : touchX
+  const gapZ = rows <= 1 ? 0 : touchZ
+  const places = columns.map((col, i) => {
+    const r = Math.floor(i / perRow)
+    const c = i % perRow
+    const inRow = Math.min(perRow, n - r * perRow)
+    const wobble = col.plaque ? 0.2 : 1
+    const jx = (hashRand(i * 17 + salt * 3) - 0.5) * CHIP.radius * 0.45 * wobble
+    const jz = (hashRand(i * 29 + salt * 5) - 0.5) * CHIP.radius * 0.35 * wobble
+    const stagger = r === 1 ? gapX * 0.22 : 0
+    return {
+      x: ox + (c - (inRow - 1) / 2) * gapX + stagger + jx,
+      z: oz + (r - (rows - 1) / 2) * gapZ + jz,
+    }
+  })
+  separateColumns(places, columns)
+  // maxCenterZ is the outermost local Z a round-chip centre may use.
+  // Thicker plaques need to sit further in by the extra radius.
+  const limit = Number(region?.maxCenterZ)
+  if (Number.isFinite(limit)) {
+    const outer = Math.max(...places.map((p) => p.z))
+    const overflow = outer - (limit - Math.max(0, inset - CHIP.radius))
+    if (overflow > 0) {
+      for (const p of places) p.z -= overflow
+    }
+  }
+  return places
+}
+
 /** Flat list of local poses for a column plan (used by tidy animation). */
-export function columnLayoutPoses(columns) {
+export function columnLayoutPoses(columns, { cluster = false, region = null, rows = 2, salt = 1 } = {}) {
   if (!columns.length) return []
+  const clustered = cluster ? clusterColumnXZ(columns, region, { rows, salt }) : null
   const gaps = columns.map((col) => columnGap(col.plaque))
   const xs = [0]
   for (let i = 1; i < columns.length; i++) {
@@ -440,12 +540,15 @@ export function columnLayoutPoses(columns) {
   const poses = []
   columns.forEach((col, columnIndex) => {
     const h = pieceHeight(col.plaque)
-    const x = xs[columnIndex] - mid
+    const x = clustered ? clustered[columnIndex].x : xs[columnIndex] - mid
+    const z0 = clustered ? clustered[columnIndex].z : 0
     for (let i = 0; i < col.count; i++) {
+      // Clustered columns already sit a body apart; a sideways nudge would clip them.
+      const drift = clustered ? 0 : 0.0012
       poses.push({
-        x: x + Math.sin(i * 2.1 + columnIndex) * 0.0012,
+        x: x + Math.sin(i * 2.1 + columnIndex) * drift,
         y: h * (i + 0.5),
-        z: Math.cos(i * 1.7 + columnIndex) * 0.0012,
+        z: z0 + Math.cos(i * 1.7 + columnIndex) * drift,
         rotY: col.plaque ? columnIndex * 0.02 : i * 0.15 + columnIndex * 0.4,
         plaque: Boolean(col.plaque),
         value: col.value,
@@ -536,10 +639,18 @@ function layoutMessy(group, columns, salt = 1, { offsetX = 0, offsetZ = 0 } = {}
   return tallest
 }
 
+/** Round chips that already live on the shuffle stage keep the play-pile flag. */
+function markPlayPile(group, fromIndex) {
+  for (let i = fromIndex; i < group.children.length; i++) {
+    const piece = group.children[i]
+    if (piece.userData.pieceHeight === CHIP.height) piece.userData.playPile = true
+  }
+}
+
 /** Neat columns with a local X/Z shift (used when keeping won chips apart). */
-function layoutColumnsOffset(group, columns, { offsetX = 0, offsetZ = 0 } = {}) {
+function layoutColumnsOffset(group, columns, { offsetX = 0, offsetZ = 0, cluster = false, region = null, rows = 2, salt = 1 } = {}) {
   if (!columns.length) return 0
-  const poses = columnLayoutPoses(columns)
+  const poses = columnLayoutPoses(columns, { cluster, region, rows, salt })
   let tallest = 0
   let pi = 0
   columns.forEach((col) => {
@@ -558,6 +669,21 @@ function layoutColumnsOffset(group, columns, { offsetX = 0, offsetZ = 0 } = {}) 
 function planAmountColumns(amount, plaqueCount, unit) {
   if (amount <= 0) return []
   return plaqueCount > 0 ? planStackColumns(amount, plaqueCount, unit) : planChipColumns(amount)
+}
+
+/**
+ * Bow a straight row onto the felt arc.
+ * Chip groups yaw so local +X is the player's right and local +Z points out of the table,
+ * so the sag is −Z (back onto the felt).
+ */
+function applyArcBend(group, arcRadius) {
+  const r = Number(arcRadius)
+  if (!Number.isFinite(r) || r < 0.3 || r > 30) return
+  for (const piece of group.children) {
+    const x = piece.position.x
+    piece.position.z -= (x * x) / (2 * r)
+    piece.rotation.y -= x / r
+  }
 }
 
 /** Half-width of a neat column row or messy pile cluster (local X). */
@@ -587,7 +713,17 @@ function layoutFootprintHalfWidth(columns, messy) {
 }
 
 /** Plaques always stay neat; only round chips go messy. */
-function layoutRoundsMaybeMessy(group, columns, salt, { messy, offsetX = 0, offsetZ = 0 } = {}) {
+function layoutRoundsMaybeMessy(group, columns, salt, { messy, offsetX = 0, offsetZ = 0, cluster = false, region = null, rows = 2, layoutSalt = 0 } = {}) {
+  if (cluster) {
+    return layoutColumnsOffset(group, columns, {
+      offsetX,
+      offsetZ,
+      cluster: true,
+      region,
+      rows,
+      salt: layoutSalt || salt,
+    })
+  }
   const plaqueCols = columns.filter((col) => col.plaque)
   const roundCols = columns.filter((col) => !col.plaque)
   let tallest = 0
@@ -635,17 +771,39 @@ export function setChipStack(
     offsetZ = 0,
     /** Stable messy scatter seed — keep across blind posts so rails don’t reshuffle. */
     layoutSalt = 0,
+    /** Felt-edge circumradius (m). Bends a row so chips follow the rail. */
+    arcRadius = 0,
+    /** Pack columns in the assigned slot box instead of one rail line. */
+    cluster = false,
+    /** 1 = a single row, 2 = two rows. Recorded per player. */
+    rows = 2,
+    /** { halfX, halfZ, offsetX, offsetZ } of the remaining-chip cells, chip-local. */
+    region = null,
+    /**
+     * Local shift for chips already sitting on the shuffle stage.
+     * Newly won chips stay in the stack region and are not marked as the play pile.
+     */
+    playOffset = null,
   } = {},
 ) {
   const plaqueCount = Math.max(0, Math.floor(Number(plaques) || 0))
   const unit = normalizePlaqueValue(plaqueValue)
   const won = Math.max(0, Math.floor(Number(wonAmount) || 0))
+  const px = Number(playOffset?.x)
+  const pz = Number(playOffset?.z)
+  const hasPlay = Number.isFinite(px) && Number.isFinite(pz) && (px !== 0 || pz !== 0)
   const ox = Number(offsetX) || 0
   const oz = Number(offsetZ) || 0
   const salt = Math.floor(Number(layoutSalt) || 0)
+  const rowMode = Number(rows) === 1 ? 1 : 2
+  const bendKey = !cluster && Number.isFinite(Number(arcRadius)) ? Number(arcRadius).toFixed(2) : '0'
+  const regionKey = region
+    ? `${Number(region.halfX).toFixed(3)},${Number(region.halfZ).toFixed(3)},${Number(region.offsetX).toFixed(3)},${Number(region.offsetZ).toFixed(3)},${Number(region.maxCenterZ).toFixed(3)}`
+    : '0'
+  const playKey = hasPlay ? `${px.toFixed(3)},${pz.toFixed(3)}` : '0'
   const key = asCount
-    ? `c:${amountOrCount}:m${messy ? 1 : 0}:o${ox},${oz}`
-    : `a:${Math.floor(amountOrCount)}:p${plaqueCount}:v${unit}:m${messy ? 1 : 0}:w${won}:o${ox},${oz}:s${salt}`
+    ? `c:${amountOrCount}:m${messy ? 1 : 0}:o${ox},${oz}:r${bendKey}:g${cluster ? 1 : 0}:b${regionKey}:w${rowMode}:play${playKey}`
+    : `a:${Math.floor(amountOrCount)}:p${plaqueCount}:v${unit}:m${messy ? 1 : 0}:w${won}:o${ox},${oz}:s${salt}:r${bendKey}:g${cluster ? 1 : 0}:b${regionKey}:n${rowMode}:play${playKey}`
   if (group.userData.key === key) return
   group.clear()
   group.userData.key = key
@@ -668,6 +826,7 @@ export function setChipStack(
     }
     group.userData.height = CHIP.height * count
     group.visible = count > 0
+    if (!cluster) applyArcBend(group, arcRadius)
     return
   }
 
@@ -681,6 +840,41 @@ export function setChipStack(
   if (splitWon > 0 && base > 0) {
     const baseCols = planAmountColumns(base, plaqueCount, unit)
     const wonCols = planChipColumns(splitWon)
+    if (cluster && hasPlay) {
+      const start = group.children.length
+      const baseH = layoutColumnsOffset(group, baseCols, {
+        offsetX: px,
+        offsetZ: pz,
+        cluster: true,
+        region,
+        rows: rowMode,
+        salt,
+      })
+      markPlayPile(group, start)
+      const wonH = layoutColumnsOffset(group, wonCols, {
+        offsetX: ox,
+        offsetZ: oz,
+        cluster: true,
+        region,
+        rows: rowMode,
+        salt: salt + 17,
+      })
+      group.userData.height = Math.max(baseH, wonH)
+      group.visible = true
+      return
+    }
+    if (cluster) {
+      group.userData.height = layoutColumnsOffset(group, [...baseCols, ...wonCols], {
+        offsetX: ox,
+        offsetZ: oz,
+        cluster: true,
+        region,
+        rows: rowMode,
+        salt,
+      })
+      group.visible = true
+      return
+    }
     // Separate neat/messy piles by their real footprints so they never clip.
     const baseHalf = layoutFootprintHalfWidth(baseCols, messy)
     const wonHalf = layoutFootprintHalfWidth(wonCols, true)
@@ -698,6 +892,7 @@ export function setChipStack(
     })
     group.userData.height = Math.max(baseH, wonH)
     group.visible = true
+    applyArcBend(group, arcRadius)
     return
   }
 
@@ -707,15 +902,23 @@ export function setChipStack(
     group.visible = false
     return
   }
-  if (messy) {
+  const shiftX = hasPlay ? px : ox
+  const shiftZ = hasPlay ? pz : oz
+  if (messy || cluster) {
     group.userData.height = layoutRoundsMaybeMessy(group, columns, saltBase, {
       messy: true,
-      offsetX: ox,
-      offsetZ: oz,
+      cluster,
+      region,
+      rows: rowMode,
+      layoutSalt: salt,
+      offsetX: shiftX,
+      offsetZ: shiftZ,
     })
     group.visible = true
   } else {
-    group.userData.height = layoutColumnsOffset(group, columns, { offsetX: ox, offsetZ: oz })
+    group.userData.height = layoutColumnsOffset(group, columns, { offsetX: shiftX, offsetZ: shiftZ })
     group.visible = true
   }
+  if (hasPlay) markPlayPile(group, 0)
+  if (!cluster) applyArcBend(group, arcRadius)
 }

@@ -1,0 +1,23 @@
+{
+  "kind": "dzpk-seat-slots",
+  "version": 1,
+  "assign": {
+    "hole": ["B", "C", "H", "I"],
+    "stack": ["B", "E", "D", "A"],
+    "bet": ["H", "H", "K"],
+    "play": ["F"],
+    "button": ["L", "I"],
+    "hourglass": ["J", "G"]
+  },
+  "frontDepthShare": 1.2,
+  "grid": {
+    "apron": [
+      ["A", "B", "C"],
+      ["D", "E", "F"]
+    ],
+    "front": [
+      ["J", "K", "L"],
+      ["G", "H", "I"]
+    ]
+  }
+}

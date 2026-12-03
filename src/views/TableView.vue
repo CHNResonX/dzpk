@@ -1,8 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CUSTOM_AVATAR_ID } from '../../shared/avatars.js'
-import { formatCard, SEAT_COUNT } from '../../shared/cards.js'
+import { RED_SUITS, SEAT_COUNT, SUIT_SYMBOLS } from '../../shared/cards.js'
 import { DEFAULT_PLAQUE_VALUE, formatChipValue, looseChipValue } from '../../shared/chips.js'
 import { stopSpeech, unlockSpeech, speakCalloutNow, calloutForAction } from '../audio/callouts.js'
 import { isMuted, setMuted, unlockAudio } from '../audio/sfx.js'
@@ -14,16 +13,9 @@ import CoachPanel from '../components/CoachPanel.vue'
 import SettingsPanel from '../components/SettingsPanel.vue'
 import { useRoomStore } from '../stores/room'
 import { PokerScene } from '../three/PokerScene'
+import { getSavedSkyMode } from '../three/sky.js'
 import { usePanelOpen } from '../ui/panelOpen.js'
 
-const STAGE_LABELS = {
-  idle: '等待开局',
-  preflop: '翻牌前',
-  flop: '翻牌',
-  turn: '转牌',
-  river: '河牌',
-  showdown: '摊牌',
-}
 const route = useRoute()
 const router = useRouter()
 const store = useRoomStore()
@@ -33,6 +25,7 @@ const copied = ref(false)
 // null = closed, { seat } = choosing before sitting, { seat: null } = changing character.
 const picking = ref(null)
 const muted = ref(isMuted())
+const skyMode = ref(getSavedSkyMode())
 const rosterOpen = ref(false)
 const settingsOpen = ref(false)
 const exchangeOpen = ref(false)
@@ -40,10 +33,23 @@ const exchangeCount = ref(1)
 const B_LONG_MS = 420
 let bKeyTimer = null
 let bLongFired = false
-const botPickerOpen = ref(false)
 /** Spectator camera seat; null = free bird's-eye. */
 const watchSeat = ref(null)
-const { open: watchBarOpen, toggle: toggleWatchBar } = usePanelOpen('watchBar', true)
+const phoneLandscape = ref(false)
+/** Touch / small device that should play the table in landscape. */
+const touchGame = ref(false)
+const portraitPhone = ref(false)
+let landscapeMq = null
+let touchGameMq = null
+let portraitMq = null
+const compactHudDefault = (() => {
+  if (typeof window === 'undefined' || !window.matchMedia) return false
+  return window.matchMedia(
+    '(max-width: 720px), ((orientation: landscape) and (max-height: 600px)), ((hover: none) and (max-width: 1100px))',
+  ).matches
+})()
+const showRotateGate = computed(() => touchGame.value && portraitPhone.value)
+const { open: watchBarOpen, toggle: toggleWatchBar } = usePanelOpen('watchBar', !compactHudDefault)
 /** Desktop roster body; default collapsed so it doesn't cover the table. */
 const { open: rosterPanelOpen, toggle: toggleRosterPanel } = usePanelOpen('roster', false)
 /** In-table camera pose tuner for copying best seats to the agent. */
@@ -155,6 +161,10 @@ function toggleMute() {
   }
 }
 
+function setSkyMode(mode) {
+  skyMode.value = scene?.setSkyMode?.(mode) ?? mode
+}
+
 function act(action) {
   unlockAudio()
   // Must speak synchronously in this click/space handler or the browser mutes it.
@@ -167,15 +177,26 @@ function act(action) {
 function unlockOnGesture() {
   unlockAudio()
   unlockSpeech()
+  if (showRotateGate.value || touchGame.value) lockLandscape()
 }
 
 const code = computed(() => String(route.params.code))
 const room = computed(() => store.room)
 const stage = computed(() => room.value?.stage ?? 'idle')
 const seated = computed(() => room.value?.seats.filter((s) => s.playerId) ?? [])
-const myCards = computed(() => {
-  const seat = room.value?.seats[store.mySeat]
-  return seat?.cards?.length ? seat.cards.map(formatCard).join('  ') : ''
+/** Five community slots. Undealt seats stay null so the HUD can draw a dashed placeholder. */
+const boardSlots = computed(() => {
+  const cards = stage.value === 'idle' ? [] : (room.value?.board ?? [])
+  return Array.from({ length: 5 }, (_, i) => {
+    const code = cards[i]
+    if (!code || code.length < 2) return null
+    const suit = code[1]
+    return {
+      rank: code[0] === 'T' ? '10' : code[0],
+      suit: SUIT_SYMBOLS[suit] ?? '',
+      red: RED_SUITS.has(suit),
+    }
+  })
 })
 const inviteUrl = computed(() => {
   const base = store.shareUrls[0] ?? location.origin
@@ -219,16 +240,6 @@ const coach = computed(() => {
     seatCount,
   }
 })
-const potLines = computed(() => {
-  const pots = game.value?.pots ?? []
-  if (!handLive.value || !pots.length) return []
-  const pending = (room.value?.seats ?? []).reduce((sum, seat) => sum + (seat.bet ?? 0), 0)
-  if (pots.length === 1) {
-    const settled = Math.max(0, pots[0].amount - pending)
-    return settled > 0 ? [`${pots[0].label} ${settled}`] : []
-  }
-  return pots.filter((p) => p.amount > 0).map((p) => `${p.label} ${p.amount}`)
-})
 const botStyles = computed(() => game.value?.botStyles ?? [])
 const result = computed(() => (stage.value === 'showdown' ? game.value?.result : null))
 const resultLines = computed(() =>
@@ -236,66 +247,33 @@ const resultLines = computed(() =>
     const names = pot.winners.map((w) => w.name).join('、')
     const label = pots.length > 1 ? (i === 0 ? '主池' : `边池 ${i}`) : '底池'
     const how = pot.handName ? `，${pot.handName}` : ''
-    return `${names} 赢得${label} ${pot.amount}${how}`
+    return `${names} 赢得${label} ${formatChipValue(pot.amount)}${how}`
   }),
 )
-const now = ref(Date.now())
-const clock = setInterval(() => (now.value = Date.now()), 250)
-onBeforeUnmount(() => clearInterval(clock))
-
-const nextHandIn = computed(() => {
-  const at = game.value?.nextHandAt
-  if (!at) return null
-  return Math.max(0, Math.ceil((at - (now.value + store.clockOffset)) / 1000))
-})
-
-const hint = computed(() => {
-  if (!room.value) return '正在进入牌桌…'
-  if (store.mySeat === null) {
-    return watchSeat.value === null
-      ? '旁观可自由旋转；点有人的椅子或下方座位可切换到该玩家视角'
-      : `正在以 ${watchSeat.value + 1} 号位视角观看 · 点「鸟瞰」返回总览`
-  }
-  if (!handLive.value) {
-    if (seated.value.filter((s) => s.stack > 0).length < 2) {
-      return canRebuy.value ? '筹码不足，先补码或等对手入座' : '至少两人有筹码入座就会自动开局'
-    }
-    if (!game.value?.autoDeal) {
-      return room.value.canControl ? '自动发牌已暂停，点「发一手」或在设置里重新开启' : '自动发牌已暂停，等房主发牌'
-    }
-    if (nextHandIn.value !== null) {
-      return stage.value === 'showdown' ? `${nextHandIn.value}s 后发下一手` : `${nextHandIn.value}s 后开局`
-    }
-    return '即将自动开局…'
-  }
-  const turn = game.value?.toAct
-  if (turn !== null && turn !== store.mySeat) {
-    const actor = room.value.seats[turn]
-    if (actor && !actor.bot && !actor.connected) return `${actor.name} 断线中，约 8 秒后自动托管行动`
-    return `等待 ${actor?.name ?? ''} 行动`
-  }
-  return ''
-})
-const viewHint = computed(() =>
-  typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches
-    ? '拖动环顾 · 双击复位'
-    : '拖动环顾 · 滚轮前倾/后靠 · 双击复位',
-)
-const blindsText = computed(() => (game.value ? `盲注 ${game.value.smallBlind}/${game.value.bigBlind}` : ''))
-
 const myAvatar = computed(() => (store.me?.avatar?.characterId ? store.me.avatar : null))
+const showDeal = computed(
+  () =>
+    !!(
+      room.value?.canControl &&
+      !handLive.value &&
+      !game.value?.autoDeal &&
+      seated.value.filter((s) => s.stack > 0).length >= 2
+    ),
+)
+const showSeatSide = computed(
+  () => store.mySeat !== null || watchSeat.value !== null || showDeal.value || canRebuy.value,
+)
 
 function pushToScene() {
   if (!scene || !room.value) return
   scene.update({
     ...room.value,
     mySeat: store.mySeat,
-    avatarImages: store.avatarImages,
     clockOffset: store.clockOffset,
   })
 }
 
-watch([room, () => store.avatarImages], pushToScene)
+watch(room, pushToScene)
 
 watch(
   () => store.chipPlayEvent,
@@ -318,13 +296,6 @@ function pickCharacter(characterId) {
   picking.value = null
   if (seat === null) store.chooseCharacter(characterId)
   else store.sit(seat, characterId)
-}
-
-function pickCustom({ image, anchors }) {
-  const { seat } = picking.value
-  picking.value = null
-  store.setCustomAvatar(image, anchors)
-  if (seat !== null) store.sit(seat, CUSTOM_AVATAR_ID)
 }
 
 function openExchange() {
@@ -399,14 +370,64 @@ function onExchangeKeyUp(event) {
   quickExchangeByB()
 }
 
+function syncPhoneLandscape() {
+  // Landscape chrome: short landscape, or any landscape on a touch phone/tablet.
+  phoneLandscape.value = !!(
+    landscapeMq?.matches ||
+    (touchGameMq?.matches && window.matchMedia('(orientation: landscape)').matches)
+  )
+}
+
+function syncTouchGame() {
+  touchGame.value = !!touchGameMq?.matches
+  syncPhoneLandscape()
+}
+
+function syncPortraitPhone() {
+  portraitPhone.value = !!portraitMq?.matches
+}
+
+async function lockLandscape() {
+  try {
+    await screen.orientation?.lock?.('landscape')
+  } catch {
+    // iOS / insecure context: lock unsupported — rotate gate covers this.
+  }
+}
+
+function unlockOrientation() {
+  try {
+    screen.orientation?.unlock?.()
+  } catch {
+    // ignore
+  }
+}
+
 onMounted(async () => {
+  document.addEventListener('fullscreenchange', syncFullscreen)
+  document.addEventListener('webkitfullscreenchange', syncFullscreen)
+  landscapeMq = window.matchMedia('(orientation: landscape) and (max-height: 600px)')
+  touchGameMq = window.matchMedia('(hover: none) and (max-width: 1100px), (max-width: 720px)')
+  portraitMq = window.matchMedia('(orientation: portrait)')
+  syncTouchGame()
+  syncPortraitPhone()
+  syncPhoneLandscape()
+  landscapeMq.addEventListener?.('change', syncPhoneLandscape)
+  landscapeMq.addListener?.(syncPhoneLandscape)
+  touchGameMq.addEventListener?.('change', syncTouchGame)
+  touchGameMq.addListener?.(syncTouchGame)
+  portraitMq.addEventListener?.('change', syncPortraitPhone)
+  portraitMq.addListener?.(syncPortraitPhone)
+  lockLandscape()
+
   scene = new PokerScene(stageEl.value, {
     onSeatClick: (seat) => (picking.value = { seat }),
     onWatchSeat: (seat) => {
       watchSeat.value = seat
     },
     onDealerClick: () => openExchange(),
-    onChipPlay: ({ action, reverse }) => store.chipPlay(action, { reverse }),
+    onChipPlay: ({ action, reverse, rows, layoutSalt }) =>
+      store.chipPlay(action, { reverse, rows, layoutSalt }),
   })
   pushToScene()
   window.addEventListener('keydown', onExchangeKeyDown)
@@ -425,6 +446,18 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', syncFullscreen)
+  document.removeEventListener('webkitfullscreenchange', syncFullscreen)
+  landscapeMq?.removeEventListener?.('change', syncPhoneLandscape)
+  landscapeMq?.removeListener?.(syncPhoneLandscape)
+  touchGameMq?.removeEventListener?.('change', syncTouchGame)
+  touchGameMq?.removeListener?.(syncTouchGame)
+  portraitMq?.removeEventListener?.('change', syncPortraitPhone)
+  portraitMq?.removeListener?.(syncPortraitPhone)
+  landscapeMq = null
+  touchGameMq = null
+  portraitMq = null
+  unlockOrientation()
   clearInterval(cameraTuneTimer)
   cameraTuneTimer = null
   clearTimeout(bKeyTimer)
@@ -444,14 +477,37 @@ async function copyInvite() {
   }
 }
 
+const fullscreen = ref(false)
+const canFullscreen =
+  typeof document !== 'undefined' &&
+  !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)
+
+function syncFullscreen() {
+  fullscreen.value = !!(document.fullscreenElement || document.webkitFullscreenElement)
+}
+
+async function toggleFullscreen() {
+  const el = document.documentElement
+  try {
+    if (!fullscreen.value) {
+      const req = el.requestFullscreen || el.webkitRequestFullscreen
+      await req?.call(el)
+    } else {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen
+      await exit?.call(document)
+    }
+  } catch {
+    syncFullscreen()
+  }
+}
+
 function leave() {
   store.leaveRoom()
   router.push({ name: 'lobby' })
 }
 
-function addBotWithStyle(styleId) {
-  botPickerOpen.value = false
-  store.addBot(undefined, styleId)
+function addRandomBot() {
+  store.addBot()
 }
 
 function dealManual() {
@@ -460,25 +516,73 @@ function dealManual() {
 </script>
 
 <template>
-  <div class="table-page" @pointerdown="unlockOnGesture" @keydown="unlockOnGesture">
+  <div
+    class="table-page"
+    :class="{ 'phone-landscape': phoneLandscape, 'needs-landscape': showRotateGate }"
+    @pointerdown="unlockOnGesture"
+    @keydown="unlockOnGesture"
+  >
     <div ref="stageEl" class="stage" />
+
+    <div v-if="showRotateGate" class="rotate-gate" role="dialog" aria-label="请横屏">
+      <p class="rotate-icon" aria-hidden="true">↻</p>
+      <strong>请横屏游玩</strong>
+      <p>牌桌为横屏设计，把手机转过来即可继续。</p>
+      <button type="button" class="primary" @click="lockLandscape">已横屏 / 再试一次</button>
+    </div>
 
     <header class="hud hud-top">
       <div class="room-chip">
         <span class="room-label">牌桌编号</span>
         <strong class="room-code">{{ code }}</strong>
         <button type="button" class="ghost" @click="copyInvite">
-          {{ copied ? '已复制' : '复制邀请链接' }}
+          <span class="full">{{ copied ? '已复制' : '复制邀请链接' }}</span>
+          <span class="short">{{ copied ? '已复制' : '复制' }}</span>
         </button>
       </div>
       <div class="top-actions">
-        <span v-if="store.connection !== 'open'" class="badge">重连中</span>
+        <span v-if="store.connection !== 'open'" class="badge">重连</span>
         <button v-if="room" type="button" class="ghost roster-toggle" @click="rosterOpen = !rosterOpen">
-          名单 {{ seated.length }}/9
+          <span class="full">名单 {{ seated.length }}/9</span>
+          <span class="short">名单</span>
+        </button>
+        <button v-if="canFullscreen" type="button" class="ghost" @click="toggleFullscreen">
+          {{ fullscreen ? '退出全屏' : '全屏' }}
         </button>
         <button v-if="room" type="button" class="ghost" @click="settingsOpen = true">设置</button>
-        <button type="button" class="ghost" @click="toggleMute">{{ muted ? '开声' : '静音' }}</button>
-        <button type="button" class="ghost" @click="leave">离开</button>
+        <button type="button" class="icon-btn" aria-label="离开房间" title="离开房间" @click="leave">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M14 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4M14 5v14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M11 12H3M6 8.5 2.5 12 6 15.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+      </div>
+      <div class="board-strip" aria-label="公共牌">
+        <span
+          v-for="(slot, i) in boardSlots"
+          :key="i"
+          class="board-pip"
+          :class="{ empty: !slot, red: slot?.red }"
+        >
+          <template v-if="slot">
+            <b>{{ slot.rank }}</b>
+            <i>{{ slot.suit }}</i>
+          </template>
+        </span>
       </div>
     </header>
 
@@ -527,28 +631,16 @@ function dealManual() {
           v-if="room.canControl && seated.length < 9"
           type="button"
           class="ghost add-bot"
-          @click="botPickerOpen = !botPickerOpen"
+          @click="addRandomBot"
         >
-          + 加一个电脑对手
+          + 随机加一个电脑对手
         </button>
-        <div v-if="botPickerOpen && room.canControl" class="bot-styles">
-          <button
-            v-for="style in botStyles"
-            :key="style.id"
-            type="button"
-            class="ghost bot-style"
-            @click="addBotWithStyle(style.id)"
-          >
-            <strong>{{ style.name }}</strong>
-            <span>{{ style.hint }}</span>
-          </button>
-        </div>
         <template v-if="room.records?.length">
           <p class="roster-title">最近战绩</p>
           <ul class="records">
             <li v-for="entry in room.records.slice(-5).reverse()" :key="entry.handId">
               #{{ entry.handId }}
-              {{ entry.pots.map((p) => p.winners.map((w) => w.name).join('、') + ' +' + p.amount).join(' · ') }}
+              {{ entry.pots.map((p) => p.winners.map((w) => w.name).join('、') + ' +' + formatChipValue(p.amount)).join(' · ') }}
             </li>
           </ul>
         </template>
@@ -571,9 +663,13 @@ function dealManual() {
       :can-edit="room.canControl"
       :locked="handLive"
       :config="game"
+      :muted="muted"
+      :sky-mode="skyMode"
       @close="settingsOpen = false"
       @save="store.setConfig($event)"
       @toggle-auto-deal="store.setAutoDeal($event)"
+      @toggle-mute="toggleMute"
+      @set-sky-mode="setSkyMode"
     />
 
     <div v-if="exchangeOpen" class="exchange-layer">
@@ -590,7 +686,7 @@ function dealManual() {
         <dl class="exchange-stats">
           <div>
             <dt>总筹码</dt>
-            <dd>{{ mySeatState?.stack ?? 0 }}</dd>
+            <dd>{{ formatChipValue(mySeatState?.stack ?? 0) }}</dd>
           </div>
           <div>
             <dt>零碎圆形</dt>
@@ -651,75 +747,13 @@ function dealManual() {
       <p v-for="line in resultLines" :key="line">{{ line }}</p>
     </div>
 
-    <footer class="hud hud-bottom" :class="{ acting: legal }">
+    <footer v-if="legal && mySeatState" class="hud hud-bottom">
       <ActionBar
-        v-if="legal && mySeatState"
         :legal="legal"
         :pot="game.pot"
         :stack="mySeatState.stack"
-        :bet="mySeatState.bet"
-        :deadline="game.actionDeadline"
-        :clock-offset="store.clockOffset"
-        :action-seconds="game.actionSeconds"
-        :action-duration-ms="game.actionDurationMs"
-        :action-phase="game.actionPhase"
         @act="act"
       />
-      <div class="status">
-        <p class="stage-name">
-          {{ STAGE_LABELS[stage] }}
-          <span v-if="potLines.length" class="pot">{{ potLines.join(' · ') }}</span>
-          <span v-else-if="handLive && game" class="pot">底池 {{ game.pot }}</span>
-          <span class="blinds">{{ blindsText }}</span>
-          <span v-if="game && !game.autoDeal" class="paused">暂停发牌</span>
-        </p>
-        <p v-if="myCards" class="my-cards">我的手牌 {{ myCards }}</p>
-        <p v-if="mySeatState" class="hint">
-          我的筹码 {{ mySeatState.stack }}
-          <template v-if="myPlaques"> · 方形 {{ myPlaques }}×{{ plaqueLabel }}</template>
-        </p>
-        <button
-          v-if="store.mySeat !== null"
-          type="button"
-          class="ghost"
-          @click="openExchange"
-        >
-          兑换 B
-        </button>
-        <p v-if="hint" class="hint">{{ hint }}</p>
-        <p v-else-if="store.mySeat !== null && !legal" class="hint">{{ viewHint }}</p>
-      </div>
-      <div class="actions">
-        <button
-          v-if="room?.canControl && !handLive && !game?.autoDeal && seated.filter((s) => s.stack > 0).length >= 2"
-          type="button"
-          class="primary"
-          @click="dealManual"
-        >
-          发一手
-        </button>
-        <button v-if="canRebuy" type="button" class="primary" @click="store.rebuy()">
-          补码 {{ game.buyIn }}
-        </button>
-        <button
-          v-if="store.mySeat !== null || watchSeat !== null"
-          type="button"
-          class="ghost"
-          @click="scene?.resetView()"
-        >
-          复位
-        </button>
-        <button
-          v-if="canTuneCamera()"
-          type="button"
-          class="ghost"
-          :class="{ active: cameraTune }"
-          @click="cameraTune ? stopCameraTune() : startCameraTune()"
-        >
-          {{ cameraTune ? '退出调视角' : '调视角' }}
-        </button>
-        <button v-if="store.mySeat !== null" type="button" @click="store.stand()">起身</button>
-      </div>
     </footer>
 
     <aside v-if="cameraTune" class="camera-tune">
@@ -777,17 +811,37 @@ function dealManual() {
       </template>
     </div>
 
-    <AvatarPanel
-      v-if="myAvatar && store.mySeat !== null"
-      :class="{ 'yield-narrow': legal }"
-      :avatar="myAvatar"
-      :images="store.avatarImages"
-      :clock-offset="store.clockOffset"
-      @toggle="store.setAccessory"
-      @light="store.lightCigarette"
-      @stub="store.stubCigarette"
-      @change="picking = { seat: null }"
-    />
+    <div v-if="showSeatSide" class="seat-side">
+      <div class="seat-tools">
+        <button v-if="store.mySeat !== null" type="button" class="ghost" @click="openExchange">兑换</button>
+        <button v-if="canRebuy" type="button" class="primary" @click="store.rebuy()">补码</button>
+        <button v-if="showDeal" type="button" class="primary" @click="dealManual">发牌</button>
+        <button
+          v-if="store.mySeat !== null || watchSeat !== null"
+          type="button"
+          class="ghost"
+          @click="scene?.resetView()"
+        >
+          复位
+        </button>
+        <button
+          v-if="canTuneCamera()"
+          type="button"
+          class="ghost desk-only-btn"
+          :class="{ active: cameraTune }"
+          @click="cameraTune ? stopCameraTune() : startCameraTune()"
+        >
+          {{ cameraTune ? '退出调视角' : '调视角' }}
+        </button>
+        <button v-if="store.mySeat !== null" type="button" @click="store.stand()">起身</button>
+      </div>
+      <AvatarPanel
+        v-if="myAvatar && store.mySeat !== null"
+        :class="{ 'yield-narrow': legal }"
+        :avatar="myAvatar"
+        @change="picking = { seat: null }"
+      />
+    </div>
 
     <CharacterPicker
       v-if="picking && room"
@@ -796,7 +850,6 @@ function dealManual() {
       :player-id="store.playerId"
       :current-id="myAvatar?.characterId ?? null"
       @pick="pickCharacter"
-      @pick-custom="pickCustom"
       @close="picking = null"
     />
 
@@ -824,9 +877,53 @@ function dealManual() {
   isolation: isolate;
 }
 
+.rotate-gate {
+  position: absolute;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 24px;
+  background: rgba(6, 8, 10, 0.92);
+  color: #f2ebe0;
+  text-align: center;
+}
+
+.rotate-icon {
+  margin: 0;
+  font-size: 42px;
+  line-height: 1;
+  color: var(--gold);
+}
+
+.rotate-gate strong {
+  font-size: 20px;
+  color: var(--gold);
+}
+
+.rotate-gate p {
+  margin: 0;
+  max-width: 16em;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+.rotate-gate .primary {
+  margin-top: 8px;
+  min-height: 44px;
+  padding: 10px 18px;
+}
+
 .hud {
   position: absolute;
   z-index: 2;
+}
+
+.short {
+  display: none;
 }
 
 .hud-top {
@@ -871,6 +968,66 @@ function dealManual() {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.board-strip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+}
+
+.icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.board-pip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 38px;
+  border-radius: 4px;
+  background: #f6f1e8;
+  color: #1c1c1c;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  line-height: 1;
+}
+
+.board-pip b {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.board-pip i {
+  margin-top: 1px;
+  font-style: normal;
+  font-size: 11px;
+}
+
+.board-pip.red {
+  color: #c23a3a;
+}
+
+.board-pip.empty {
+  background: transparent;
+  border: 1.5px dashed rgba(255, 231, 160, 0.55);
+  box-shadow: none;
 }
 
 .badge {
@@ -1033,28 +1190,6 @@ function dealManual() {
   font-size: 12px;
 }
 
-.bot-styles {
-  display: grid;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.bot-style {
-  display: grid;
-  gap: 2px;
-  padding: 8px 10px;
-  text-align: left;
-}
-
-.bot-style strong {
-  color: var(--gold);
-  font-size: 13px;
-}
-
-.bot-style span {
-  color: var(--text-dim);
-  font-size: 11px;
-}
 
 .records {
   max-width: 180px;
@@ -1201,8 +1336,7 @@ function dealManual() {
   gap: 6px;
 }
 
-.camera-tune-actions .ghost.active,
-.actions .ghost.active {
+.camera-tune-actions .ghost.active {
   border-color: var(--gold);
   color: var(--gold);
 }
@@ -1221,46 +1355,70 @@ function dealManual() {
   word-break: break-all;
 }
 
-/* Kept in the corner: the bottom centre of the screen is where my own cards land. */
 .hud-bottom {
-  right: 16px;
+  left: 50%;
+  bottom: 14px;
+  width: max-content;
+  max-width: min(640px, calc(100vw - 24px));
+  transform: translateX(-50%);
+  display: flex;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.hud-bottom > * {
+  pointer-events: auto;
+}
+
+.seat-side {
+  position: absolute;
+  z-index: 2;
+  left: 16px;
   bottom: 20px;
-  max-width: min(360px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: min(320px, calc(100vw - 32px));
+}
+
+.seat-tools {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px 20px;
-  padding: 12px 12px 12px 18px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-  backdrop-filter: blur(8px);
+  gap: 6px;
 }
 
-.hud-bottom.acting {
-  width: min(400px, calc(100vw - 32px));
-  max-width: none;
+.seat-tools button {
+  padding: 6px 12px;
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.72);
+  font-size: 13px;
 }
 
-.stage-name .paused {
-  margin-left: 10px;
-  color: #ff9a8a;
-  font-size: 12px;
+.seat-tools button:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.84);
 }
 
-.stage-name .pot {
-  margin-left: 10px;
+.seat-tools button.primary,
+.seat-tools button.primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--felt);
+}
+
+.seat-tools button.primary:hover:not(:disabled) {
+  background: #26905f;
+}
+
+.seat-tools button.active {
+  border-color: var(--gold);
   color: var(--gold);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
 }
 
-.stage-name .blinds {
-  margin-left: 10px;
-  color: var(--text-dim);
-  font-size: 12px;
-  font-weight: 400;
+.seat-side :deep(.avatar-panel) {
+  position: static;
 }
 
 .result-banner {
@@ -1302,6 +1460,14 @@ function dealManual() {
       env(safe-area-inset-left, 0);
   }
 
+  .full {
+    display: none;
+  }
+
+  .short {
+    display: inline;
+  }
+
   .hud-top {
     top: max(8px, env(safe-area-inset-top, 0px));
     left: 8px;
@@ -1337,8 +1503,30 @@ function dealManual() {
     font-size: 12px;
   }
 
+  .desk-only-btn {
+    display: none;
+  }
+
   .roster-toggle {
     display: inline-flex;
+  }
+
+  .board-pip {
+    width: 22px;
+    height: 30px;
+  }
+
+  .board-pip b {
+    font-size: 10px;
+  }
+
+  .board-pip i {
+    font-size: 9px;
+  }
+
+  .icon-btn {
+    width: 30px;
+    height: 30px;
   }
 
   .roster-scrim {
@@ -1414,53 +1602,21 @@ function dealManual() {
   .watch-bar {
     left: 8px;
     right: 8px;
-    bottom: max(88px, calc(env(safe-area-inset-bottom, 0px) + 80px));
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
     transform: none;
     max-width: none;
     border-radius: 14px;
     justify-content: flex-start;
   }
 
-  .hud-bottom,
-  .hud-bottom.acting {
-    top: auto;
+  .seat-side {
     left: 8px;
-    right: 8px;
     bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    width: auto;
-    max-width: none;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-    gap: 8px;
-    padding: 10px 12px;
-    border-radius: 14px;
   }
 
-  .hud-bottom.acting .status {
-    display: none;
-  }
-
-  .hud-bottom.acting .actions {
-    display: none;
-  }
-
-  .stage-name {
-    font-size: 15px;
-  }
-
-  .my-cards,
-  .hint {
-    font-size: 12px;
-  }
-
-  .actions {
-    flex-wrap: wrap;
-  }
-
-  .actions button {
-    min-height: 40px;
-    flex: 1 1 auto;
+  .hud-bottom {
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 16px);
   }
 
   .result-banner {
@@ -1480,6 +1636,184 @@ function dealManual() {
     transform: none;
     text-align: center;
   }
+}
+
+/* Phone landscape: keep the felt open; chrome stays as chips / drawers. */
+.table-page.phone-landscape {
+  padding:
+    env(safe-area-inset-top, 0)
+    env(safe-area-inset-right, 0)
+    env(safe-area-inset-bottom, 0)
+    env(safe-area-inset-left, 0);
+}
+
+.table-page.phone-landscape .full {
+  display: none;
+}
+
+.table-page.phone-landscape .short {
+  display: inline;
+}
+
+.table-page.phone-landscape .hud-top {
+  top: max(6px, env(safe-area-inset-top, 0px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  right: max(8px, env(safe-area-inset-right, 0px));
+  gap: 6px;
+}
+
+.table-page.phone-landscape .room-label {
+  display: none;
+}
+
+.table-page.phone-landscape .room-chip {
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+}
+
+.table-page.phone-landscape .room-code {
+  font-size: 14px;
+  letter-spacing: 0.1em;
+}
+
+.table-page.phone-landscape .room-chip .ghost,
+.table-page.phone-landscape .top-actions .ghost {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.table-page.phone-landscape .top-actions {
+  gap: 4px;
+}
+
+.table-page.phone-landscape .board-strip {
+  gap: 3px;
+}
+
+.table-page.phone-landscape .board-pip {
+  width: 20px;
+  height: 28px;
+}
+
+.table-page.phone-landscape .board-pip b {
+  font-size: 9px;
+}
+
+.table-page.phone-landscape .board-pip i {
+  font-size: 8px;
+}
+
+.table-page.phone-landscape .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.table-page.phone-landscape .roster-toggle {
+  display: inline-flex;
+}
+
+.table-page.phone-landscape .roster-scrim {
+  display: block;
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  border: none;
+  border-radius: 0;
+  background: rgba(4, 6, 8, 0.55);
+}
+
+.table-page.phone-landscape .roster {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  z-index: 6;
+  width: min(280px, 48vw);
+  min-width: 0;
+  max-height: none;
+  height: 100%;
+  padding:
+    max(12px, env(safe-area-inset-top, 0px))
+    max(12px, env(safe-area-inset-right, 0px))
+    max(12px, env(safe-area-inset-bottom, 0px))
+    12px;
+  border-radius: 14px 0 0 14px;
+  transform: translateX(105%);
+  transition: transform 0.2s ease-out;
+  pointer-events: none;
+}
+
+.table-page.phone-landscape .roster.open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.table-page.phone-landscape .roster-close {
+  display: inline-flex;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.table-page.phone-landscape .roster-collapse {
+  pointer-events: none;
+}
+
+.table-page.phone-landscape .roster-collapse .chev {
+  display: none;
+}
+
+.table-page.phone-landscape .desk-only-btn {
+  display: none;
+}
+
+.table-page.phone-landscape .seat-side {
+  left: max(8px, env(safe-area-inset-left, 0px));
+  bottom: max(6px, env(safe-area-inset-bottom, 0px));
+}
+
+.table-page.phone-landscape .seat-tools button {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.table-page.phone-landscape .hud-bottom {
+  bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  max-width: calc(100vw - 16px);
+}
+
+.table-page.phone-landscape .watch-bar {
+  left: auto;
+  right: max(8px, env(safe-area-inset-right, 0px));
+  bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  transform: none;
+  max-width: min(280px, 42vw);
+  border-radius: 12px;
+}
+
+.table-page.phone-landscape .result-banner {
+  top: max(44px, calc(env(safe-area-inset-top, 0px) + 40px));
+  left: 50%;
+  right: auto;
+  width: auto;
+  max-width: min(360px, 70vw);
+  transform: translateX(-50%);
+  font-size: 12px;
+  padding: 6px 12px;
+}
+
+.table-page.phone-landscape .toast {
+  bottom: max(64px, calc(env(safe-area-inset-bottom, 0px) + 56px));
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+
+
+.table-page.phone-landscape :deep(.coach) {
+  top: max(44px, calc(env(safe-area-inset-top, 0px) + 40px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  max-width: min(260px, 40vw);
 }
 
 .exchange-layer {
@@ -1596,31 +1930,6 @@ function dealManual() {
   margin-bottom: 0;
   opacity: 0.55;
   font-size: 12px;
-}
-
-.status p {
-  margin: 0;
-}
-
-.stage-name {
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.my-cards {
-  color: var(--gold);
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
-}
-
-.hint {
-  color: var(--text-dim);
-  font-size: 13px;
-}
-
-.actions {
-  display: flex;
-  gap: 8px;
 }
 
 .toast {

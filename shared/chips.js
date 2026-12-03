@@ -12,26 +12,28 @@ export const ROUND_CHIP_VALUES = [100000, 50000, 10000, 5000, 1000]
 export const DEFAULT_PLAQUE_VALUE = 100000
 
 export const PLAQUE_VALUE_OPTIONS = [
-  { value: 50000, label: '50k' },
-  { value: 100000, label: '100k' },
-  { value: 200000, label: '200k' },
-  { value: 500000, label: '500k' },
+  { value: 50000, label: '50K' },
+  { value: 100000, label: '100K' },
+  { value: 200000, label: '200K' },
+  { value: 500000, label: '500K' },
 ]
 
 /** @deprecated use DEFAULT_PLAQUE_VALUE — kept for older imports */
 export const PLAQUE_VALUE = DEFAULT_PLAQUE_VALUE
 
-/** Chip-face / plaque labels — Latin units only (no 万). */
+/**
+ * American chip units: 1,500 → 1.5K, 10,000 → 10K, 2,500,000 → 2.5M.
+ * Never 万 / 千万.
+ */
 export function formatChipValue(value) {
   const n = Math.max(0, Math.floor(Number(value) || 0))
-  if (n >= 1000000) {
-    const m = n / 1000000
-    return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1).replace(/\.0$/, '')}M`
+  const compact = (amount, suffix) => {
+    const text = Number.isInteger(amount) ? String(amount) : amount.toFixed(1).replace(/\.0$/, '')
+    return `${text}${suffix}`
   }
-  if (n >= 1000) {
-    const k = n / 1000
-    return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1).replace(/\.0$/, '')}k`
-  }
+  if (n >= 1000000000) return compact(n / 1000000000, 'B')
+  if (n >= 1000000) return compact(n / 1000000, 'M')
+  if (n >= 1000) return compact(n / 1000, 'K')
   return String(n)
 }
 

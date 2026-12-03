@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { emptyAccessories } from '../shared/avatars.js'
+import { isPresetId } from '../shared/avatars.js'
 import { emptyStats } from '../shared/stats.js'
 import { DEFAULT_CONFIG, emptyHand, isHandLive } from './holdem.js'
 
@@ -73,11 +73,11 @@ export function serializeRoom(room) {
         plaques: Math.max(0, Math.floor(Number(player.plaques) || 0)),
         bot: Boolean(player.bot),
         botStyle: player.botStyle ?? null,
+        railRows: player.railRows === 1 ? 1 : 2,
+        railSalt: Math.max(1, Math.floor(Number(player.railSalt) || 1)),
         stats: player.stats ? { ...player.stats } : undefined,
         avatar: {
-          characterId: player.avatar.characterId,
-          custom: player.avatar.custom,
-          accessories: { ...player.avatar.accessories },
+          characterId: isPresetId(player.avatar?.characterId) ? player.avatar.characterId : null,
         },
       }
     }),
@@ -113,15 +113,13 @@ export function restoreRoom(snapshot) {
       connected: Boolean(saved.bot),
       bot: Boolean(saved.bot),
       botStyle: saved.botStyle ?? null,
+      railRows: saved.railRows === 1 ? 1 : 2,
+      railSalt: Math.max(1, Math.floor(Number(saved.railSalt) || 1)),
       stack: Math.max(0, Number(saved.stack) || 0),
       plaques: Math.max(0, Math.floor(Number(saved.plaques) || 0)),
       stats: saved.stats ? { ...emptyStats(), ...saved.stats } : emptyStats(),
       avatar: {
-        characterId: saved.avatar?.characterId ?? null,
-        custom: saved.avatar?.custom ?? null,
-        accessories: { ...emptyAccessories(), ...(saved.avatar?.accessories ?? {}) },
-        cigarette: null,
-        cigaretteTimer: null,
+        characterId: isPresetId(saved.avatar?.characterId) ? saved.avatar.characterId : null,
       },
     })
   }

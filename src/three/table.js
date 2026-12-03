@@ -5,10 +5,11 @@ import { drawSuit } from './suitShapes.js'
  * Stadium (racetrack) table: straight long sides + semicircle ends.
  * `dealerNotch` is how far the dealer-side scoop cuts inward.
  */
-export const TABLE = { a: 2.05, b: 1.05, height: 0.78, rail: 0.2, dealerNotch: 0.28 }
+/** Tuned in seat-layout lab → poseLab/saved-seat-layout.json */
+export const TABLE = { a: 1.95, b: 1.05, height: 0.7, rail: 0.17, dealerNotch: 0.32 }
 
 /** Inset from felt edge + stroke width for the gold betting ring. */
-export const BETTING_LINE = { margin: 0.28, band: 0.012 }
+export const BETTING_LINE = { margin: 0.22, band: 0.008 }
 
 /**
  * Dealer scoop on shape +Y. Two cubics leave the straight rail horizontally
@@ -132,6 +133,12 @@ export function getFeltOutline() {
   return feltOutline()
 }
 
+/** Drop outline caches after mutating `TABLE` / `BETTING_LINE` (layout lab). */
+export function invalidateTableCaches() {
+  feltOutlineCache = null
+  bettingOutlineCache = null
+}
+
 /**
  * Shape XY → table XZ after rotation.x = -π/2: (x,y) → (x, −y).
  * Dealer sits at world −Z ⇒ shape +Y.
@@ -156,22 +163,33 @@ function createFeltTexture() {
   canvas.height = height
   const ctx = canvas.getContext('2d')
 
-  const glow = ctx.createRadialGradient(width / 2, height / 2, 80, width / 2, height / 2, width / 2)
-  glow.addColorStop(0, '#16704a')
-  glow.addColorStop(1, '#0a3d27')
+  // Casino baize: warmer mid-green centre, deeper edge — less “flat plastic”.
+  const glow = ctx.createRadialGradient(width / 2, height / 2, 60, width / 2, height / 2, width * 0.58)
+  glow.addColorStop(0, '#1f8a58')
+  glow.addColorStop(0.45, '#146b42')
+  glow.addColorStop(1, '#0b3a24')
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, width, height)
 
-  for (let i = 0; i < 26000; i++) {
-    ctx.fillStyle = `rgba(0, 0, 0, ${Math.random() * 0.08})`
-    ctx.fillRect(Math.random() * width, Math.random() * height, 2, 2)
+  // Fine cloth grain.
+  for (let i = 0; i < 42000; i++) {
+    const n = Math.random()
+    ctx.fillStyle = n > 0.55 ? `rgba(255,255,255,${n * 0.035})` : `rgba(0,0,0,${(1 - n) * 0.07})`
+    ctx.fillRect(Math.random() * width, Math.random() * height, 1 + (n > 0.8 ? 1 : 0), 1)
   }
+  // Soft weave streaks.
+  ctx.globalAlpha = 0.04
+  for (let y = 0; y < height; y += 3) {
+    ctx.fillStyle = y % 6 === 0 ? '#ffffff' : '#000000'
+    ctx.fillRect(0, y, width, 1)
+  }
+  ctx.globalAlpha = 1
 
-  // Decoration sit in UV space matching ShapeGeometry.
+  // Decrations sit in UV space matching ShapeGeometry.
   const { a, b } = TABLE
   const X = (x) => (x / (2 * a) + 0.5) * width
   const Y = (y) => (0.5 - y / (2 * b)) * height
-  ctx.fillStyle = 'rgba(232, 200, 120, 0.22)'
+  ctx.fillStyle = 'rgba(232, 200, 120, 0.2)'
   const suits = ['s', 'h', 'c', 'd']
   suits.forEach((suit, i) => drawSuit(ctx, suit, X((i - 1.5) * 0.12), Y(-0.28), 26))
   ctx.font = '600 52px "PingFang SC", "Microsoft YaHei", sans-serif'
@@ -184,6 +202,76 @@ function createFeltTexture() {
   texture.repeat.set(1 / (TABLE.a * 2), 1 / (TABLE.b * 2))
   texture.offset.set(0.5, 0.5)
   return texture
+}
+
+/** Procedural padded-leather map for the rail / skirt. */
+function createLeatherTextures(baseHex = '#4a2a24') {
+  const size = 512
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = baseHex
+  ctx.fillRect(0, 0, size, size)
+
+  for (let i = 0; i < 28000; i++) {
+    const x = Math.random() * size
+    const y = Math.random() * size
+    const light = Math.random() > 0.5
+    ctx.fillStyle = light
+      ? `rgba(255,230,200,${0.015 + Math.random() * 0.04})`
+      : `rgba(20,8,4,${0.03 + Math.random() * 0.07})`
+    ctx.beginPath()
+    ctx.ellipse(x, y, 0.6 + Math.random() * 2.2, 0.4 + Math.random() * 1.4, Math.random() * Math.PI, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  // Soft pore clusters.
+  for (let i = 0; i < 900; i++) {
+    const x = Math.random() * size
+    const y = Math.random() * size
+    ctx.fillStyle = `rgba(0,0,0,${0.08 + Math.random() * 0.12})`
+    ctx.beginPath()
+    ctx.arc(x, y, 0.4 + Math.random() * 0.9, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.wrapS = map.wrapT = THREE.RepeatWrapping
+  map.repeat.set(6, 2)
+  map.anisotropy = 8
+
+  // Roughness variation from the same canvas (desaturated).
+  const roughCanvas = document.createElement('canvas')
+  roughCanvas.width = size
+  roughCanvas.height = size
+  const rctx = roughCanvas.getContext('2d')
+  rctx.drawImage(canvas, 0, 0)
+  const img = rctx.getImageData(0, 0, size, size)
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = (img.data[i] + img.data[i + 1] + img.data[i + 2]) / 3
+    const g = Math.min(255, Math.max(40, v * 0.9 + 30))
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = g
+  }
+  rctx.putImageData(img, 0, 0)
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas)
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping
+  roughnessMap.repeat.copy(map.repeat)
+
+  return { map, roughnessMap }
+}
+
+function createLeatherMaterial(colorHex = 0x5a322c) {
+  const { map, roughnessMap } = createLeatherTextures(
+    `#${colorHex.toString(16).padStart(6, '0')}`,
+  )
+  return new THREE.MeshStandardMaterial({
+    color: colorHex,
+    map,
+    roughnessMap,
+    roughness: 0.78,
+    metalness: 0.02,
+  })
 }
 
 /**
@@ -206,19 +294,106 @@ function createBettingLine(height) {
     }),
   )
   mesh.rotation.x = -Math.PI / 2
-  mesh.position.y = height + 0.0025
-  mesh.renderOrder = 2
+  // Barely above felt — must stay under hole-card centres (CARD_Y ≈ height+0.004).
+  mesh.position.y = height + 0.0004
+  mesh.renderOrder = 1
   return mesh
 }
 
-export function createTable() {
+/**
+ * Padded rail cross-section. Extrude + dual-end bevel;
+ * crown ≈ height + yOffset + depth + 2×bevelThickness.
+ */
+export const RAIL_PROFILE = {
+  depth: 0.02,
+  bevelThickness: 0.006,
+  bevelSize: 0.01,
+  bevelSegments: 4,
+  /** Extrude origin relative to felt Y (world). */
+  yOffset: -0.008,
+  /** Padded leather cushion / skirt color. */
+  color: 0x5c342e,
+  /** Thin leather fascia under the cushion (m). 0 = none. */
+  skirtDepth: 0.055,
+  skirtThickness: 0.045,
+}
+
+/** Central metal column + floor plate under the stadium. */
+export const PEDESTAL = {
+  topR: 0.32,
+  botR: 0.4,
+  baseTopR: 0.62,
+  baseBotR: 0.6,
+  baseH: 0.1,
+}
+
+/**
+ * Cup-well look (read by createRailCupWells). Tuned in table lab.
+ * Mouth disc + open cylinder fake a recess without CSG into the rail.
+ */
+export const CUP_WELL = {
+  enabled: true,
+  /** Recess depth — must read clearly below the leather crown. */
+  depth: 0.09,
+  mouthR: 0.056,
+  wallTopR: 0.052,
+  wallBotR: 0.042,
+  lipTube: 0.007,
+  /** Fraction of TABLE.rail outward from felt edge (0.5 ≈ mid-rail). */
+  railInset: 0.46,
+}
+
+/** World Y of the rail cushion top (cup-well lip sits here). */
+export function railCrownY(height = TABLE.height) {
+  const { depth, bevelThickness, yOffset } = RAIL_PROFILE
+  return height + yOffset + depth + 2 * bevelThickness
+}
+
+/** World Y where the rail underside meets the pedestal. */
+export function railUndersideY(height = TABLE.height) {
+  return height + RAIL_PROFILE.yOffset
+}
+
+/**
+ * Punch cup-well circles into a stadium Shape.
+ * Shape XY maps to world XZ via rotation.x=-π/2: (x,y)→(x,-y) so y_shape = -z_world.
+ */
+function addCupHolesToShape(shape, cupHoles, radius) {
+  if (!cupHoles?.length || !(radius > 0)) return
+  for (const p of cupHoles) {
+    const hole = new THREE.Path()
+    hole.absarc(p.x, -p.z, radius, 0, Math.PI * 2, true)
+    shape.holes.push(hole)
+  }
+}
+
+/**
+ * @param {{ cupHoles?: Array<{ x: number, z: number }> }} [options]
+ * `cupHoles` — world XZ anchors from getCupWellAnchors(); cuts open the leather rail/skirt.
+ */
+export function createTable(options = {}) {
   const group = new THREE.Group()
   const { a, b, height, rail } = TABLE
   const curveSegments = 64
+  const {
+    depth,
+    bevelThickness,
+    bevelSize,
+    bevelSegments,
+    yOffset,
+    color: railColor,
+    skirtDepth = 0.055,
+    skirtThickness = 0.045,
+  } = RAIL_PROFILE
+
+  const leather = createLeatherMaterial(railColor ?? 0x5c342e)
+  const cupHoles = options.cupHoles || []
+  // Cut slightly larger than the brass mouth so the insert sleeve is visible.
+  const holeR = Math.max(0.04, (CUP_WELL.mouthR ?? 0.056) + (CUP_WELL.lipTube ?? 0.007) * 0.5)
 
   const felt = new THREE.Mesh(
     new THREE.ShapeGeometry(stadiumShape(a, b), curveSegments),
-    new THREE.MeshStandardMaterial({ map: createFeltTexture(), roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ map: createFeltTexture(), roughness: 0.9, metalness: 0 }),
   )
   felt.rotation.x = -Math.PI / 2
   felt.position.y = height
@@ -229,58 +404,61 @@ export function createTable() {
 
   const railShape = stadiumShape(a + rail, b + rail)
   railShape.holes.push(stadiumPath(a, b))
+  addCupHolesToShape(railShape, cupHoles, holeR)
   const railMesh = new THREE.Mesh(
     new THREE.ExtrudeGeometry(railShape, {
-      depth: 0.06,
+      depth,
       bevelEnabled: true,
-      bevelThickness: 0.05,
-      bevelSize: 0.05,
-      bevelSegments: 5,
+      bevelThickness,
+      bevelSize,
+      bevelSegments,
       curveSegments,
     }),
-    new THREE.MeshStandardMaterial({ color: 0x2a1812, roughness: 0.38, metalness: 0.05 }),
+    leather,
   )
   railMesh.rotation.x = -Math.PI / 2
-  railMesh.position.y = height - 0.03
+  railMesh.position.y = height + yOffset
   railMesh.castShadow = true
   railMesh.receiveShadow = true
   group.add(railMesh)
 
-  // Wood fascia under the padded rail only — flush with the rail outer edge,
-  // no raised lip beyond/above the cushion.
-  const woodMaterial = new THREE.MeshStandardMaterial({ color: 0x3b2417, roughness: 0.55 })
-  const apronOuter = a + rail
-  const apronInner = a + rail - 0.06
-  const apronShape = stadiumShape(apronOuter, b + rail)
-  apronShape.holes.push(stadiumPath(apronInner, b + rail - 0.06))
-  const apron = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(apronShape, {
-      depth: 0.14,
-      bevelEnabled: false,
-      curveSegments,
-    }),
-    woodMaterial,
-  )
-  apron.rotation.x = -Math.PI / 2
-  // Extrude goes up in world Y; start at underside so the band fills under the rail.
-  apron.position.y = height - 0.16
-  apron.castShadow = true
-  group.add(apron)
+  // Thin leather-wrapped fascia under the cushion (reads as padded skirt, not thick wood).
+  if (skirtDepth > 0.01 && skirtThickness > 0.01) {
+    const outer = a + rail
+    const inner = Math.max(a + rail - skirtThickness, a + 0.02)
+    const skirtShape = stadiumShape(outer, b + rail)
+    skirtShape.holes.push(stadiumPath(inner, b + rail - skirtThickness))
+    addCupHolesToShape(skirtShape, cupHoles, holeR)
+    const skirt = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(skirtShape, {
+        depth: skirtDepth,
+        bevelEnabled: false,
+        curveSegments,
+      }),
+      leather.clone(),
+    )
+    skirt.rotation.x = -Math.PI / 2
+    skirt.position.y = height + yOffset - skirtDepth
+    skirt.castShadow = true
+    skirt.receiveShadow = true
+    group.add(skirt)
+  }
 
-  const underside = new THREE.Mesh(
-    new THREE.ShapeGeometry(stadiumShape(apronOuter, b + rail), curveSegments),
-    woodMaterial,
-  )
-  underside.rotation.x = Math.PI / 2
-  underside.position.y = height - 0.16
-  group.add(underside)
-
+  // Pedestal meets the leather skirt / rail underside.
+  const railBottom = Math.max(0.05, height + yOffset - Math.max(0, skirtDepth))
   const metal = new THREE.MeshStandardMaterial({ color: 0x1c1d21, roughness: 0.3, metalness: 0.85 })
-  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, height - 0.16, 32), metal)
-  pedestal.position.y = (height - 0.16) / 2
+  const pedH = Math.max(0.05, railBottom)
+  const pedestal = new THREE.Mesh(
+    new THREE.CylinderGeometry(PEDESTAL.topR, PEDESTAL.botR, pedH, 32),
+    metal,
+  )
+  pedestal.position.y = pedH / 2
   pedestal.castShadow = true
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.8, 0.05, 48), metal)
-  base.position.y = 0.025
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(PEDESTAL.baseTopR, PEDESTAL.baseBotR, PEDESTAL.baseH, 48),
+    metal,
+  )
+  base.position.y = PEDESTAL.baseH / 2
   base.receiveShadow = true
   group.add(pedestal, base)
 

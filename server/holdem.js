@@ -41,6 +41,8 @@ export function emptyHand(id = 0) {
     /** `shot` = normal clock, `bank` = hourglass time bank. */
     actionPhase: null,
     bankStartedAt: null,
+    /** Epoch ms — no acts / shot clock until this (hole-card look window). */
+    lookUntil: null,
   }
 }
 
@@ -156,6 +158,8 @@ export function legalActions(room, playerId) {
   const hand = room.hand
   const state = hand.players.get(playerId)
   if (!isHandLive(hand) || !state || state.seat !== hand.toAct) return null
+  // Hole-card look window: deal finished, but the shot clock hasn't started.
+  if (hand.lookUntil && Date.now() < hand.lookUntil) return null
   const stack = room.players.get(playerId).stack
   const toCall = Math.max(0, hand.currentBet - state.bet)
   const maxRaiseTo = state.bet + stack
@@ -317,7 +321,12 @@ function payout(room, pot, winners) {
   for (const playerId of ordered) {
     const extra = remainder > 0 ? 1 : 0
     remainder -= extra
-    room.players.get(playerId).stack += share + extra
+    const player = room.players.get(playerId)
+    player.stack += share + extra
+    if (player.bot) {
+      player.railRows = Math.random() < 0.5 ? 1 : 2
+      player.railSalt = 1 + Math.floor(Math.random() * 90000)
+    }
   }
 }
 
@@ -345,7 +354,12 @@ function winByFold(room) {
   const hand = room.hand
   const [winner] = contenders(hand)
   const amount = entries(hand).reduce((sum, p) => sum + p.total, 0)
-  room.players.get(winner.playerId).stack += amount
+  const player = room.players.get(winner.playerId)
+  player.stack += amount
+  if (player.bot) {
+    player.railRows = Math.random() < 0.5 ? 1 : 2
+    player.railSalt = 1 + Math.floor(Math.random() * 90000)
+  }
   hand.stage = 'showdown'
   hand.toAct = null
   hand.result = { byFold: true, pots: [{ amount, winners: [winner.playerId], handName: null }], hands: {} }

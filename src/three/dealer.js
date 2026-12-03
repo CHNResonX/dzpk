@@ -1,393 +1,327 @@
 import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { getActiveSitPose } from './sitPose.js'
+import { DEALER_FIGURE } from './tableLayout.js'
 
-const UP = new THREE.Vector3(0, 1, 0)
+/** Character scale — tuned with seat-layout lab. */
+export const DEALER_SCALE = 1
+/** Slot-machine stool from the same Polyfork kit. */
+export const DEALER_CHAIR_SCALE = 1.24
+/**
+ * Vertical scale of the stool pedestal only (seat/swivel stay attached).
+ * Authoring: pedestal ≈0.48m, swivel at y=0.45. Use this to match player
+ * armchair seat height without blowing up the whole stool.
+ */
+export const DEALER_PEDESTAL_SCALE_Y = 0.54
+/** Default local hip height while seated (before DEALER_SCALE). Tuned for slot stool. */
+export const DEALER_SIT_HIP_Y = 0.68
+/** Seconds between idle outfit rotations when nobody is dealing. */
+const IDLE_ROTATE_S = 75
 
-function lathe(points, material, segments = 56) {
-  return new THREE.Mesh(
-    new THREE.LatheGeometry(
-      points.map(([radius, y]) => new THREE.Vector2(radius, y)),
-      segments,
-    ),
-    material,
-  )
+/** Authored swivel height on the unscaled slot-machine stool. */
+const STOOL_SWIVEL_Y = 0.45
+
+export const DEALER_MODELS = [
+  { id: 'blackjack-dealer', url: '/models/dealers/blackjack-dealer.glb', label: '荷官' },
+  { id: 'cocktail-server', url: '/models/dealers/cocktail-server.glb', label: '侍应' },
+  { id: 'showgirl', url: '/models/dealers/showgirl.glb', label: '秀女郎' },
+]
+
+const CHAIR_URL = '/models/slot-machine-stool.glb'
+
+/**
+ * Stretch only the stool support column; keep the seat on top of it.
+ * Safe to call before or after the GLB is attached (no-op if parts missing).
+ */
+export function applyDealerStoolPedestal(root, scaleY = DEALER_PEDESTAL_SCALE_Y) {
+  if (!root) return
+  const s = Math.max(0.35, Number(scaleY) || 1)
+  const pedestal = root.getObjectByName('pedestal')
+  const swivel = root.getObjectByName('swivel')
+  if (pedestal) pedestal.scale.set(1, s, 1)
+  if (swivel) swivel.position.y = STOOL_SWIVEL_Y * s
 }
 
-function limb(material, from, to, fromRadius, toRadius, segments = 16) {
-  const direction = new THREE.Vector3().subVectors(to, from)
-  const length = direction.length()
-  const mesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(toRadius, fromRadius, Math.max(length, 0.001), segments),
-    material,
-  )
-  mesh.position.copy(from).addScaledVector(direction, 0.5)
-  mesh.quaternion.setFromUnitVectors(UP, direction.clone().normalize())
-  return mesh
-}
+const loader = new GLTFLoader()
+/** @type {Map<string, Promise<{ scene: THREE.Object3D, animations: THREE.AnimationClip[] }>>} */
+const cache = new Map()
 
-function joint(material, at, radius, segments = 14) {
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, segments, segments), material)
-  mesh.position.copy(at)
-  return mesh
-}
-
-function createHand(side, skin, nail) {
-  const hand = new THREE.Group()
-  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.018, 16, 12), skin)
-  palm.scale.set(1.55, 0.48, 1.0)
-  palm.position.set(0, 0, 0.012)
-  hand.add(palm)
-
-  const fingers = [
-    { x: -0.03, length: 0.06, curl: 0.018 },
-    { x: -0.01, length: 0.068, curl: 0.014 },
-    { x: 0.01, length: 0.066, curl: 0.015 },
-    { x: 0.03, length: 0.056, curl: 0.02 },
-  ]
-  for (const finger of fingers) {
-    const x = finger.x * side
-    const root = new THREE.Vector3(x, 0.002, 0.03)
-    const mid = new THREE.Vector3(x, -finger.curl * 0.4, 0.03 + finger.length * 0.5)
-    const tip = new THREE.Vector3(x, -finger.curl, 0.03 + finger.length)
-    const nailMesh = new THREE.Mesh(new THREE.SphereGeometry(0.0065, 8, 6), nail)
-    nailMesh.scale.set(1.15, 0.35, 1.45)
-    nailMesh.position.copy(tip).add(new THREE.Vector3(0, 0.0035, 0.002))
-    hand.add(
-      limb(skin, root, mid, 0.009, 0.0075),
-      joint(skin, mid, 0.0075),
-      limb(skin, mid, tip, 0.007, 0.005),
-      joint(skin, tip, 0.0052),
-      nailMesh,
-    )
+function loadModel(url) {
+  let pending = cache.get(url)
+  if (!pending) {
+    pending = loader.loadAsync(url).then((gltf) => {
+      gltf.scene.traverse((object) => {
+        if (object.isMesh) {
+          object.castShadow = true
+          object.receiveShadow = true
+          if (object.material) {
+            const materials = Array.isArray(object.material) ? object.material : [object.material]
+            for (const material of materials) {
+              if (material.roughness != null) material.roughness = Math.min(material.roughness ?? 0.6, 0.65)
+            }
+          }
+        }
+      })
+      return { scene: gltf.scene, animations: gltf.animations ?? [] }
+    })
+    cache.set(url, pending)
   }
-
-  const thumbRoot = new THREE.Vector3(-0.026 * side, 0, 0.008)
-  const thumbMid = new THREE.Vector3(-0.048 * side, -0.006, 0.028)
-  const thumbTip = new THREE.Vector3(-0.042 * side, -0.014, 0.052)
-  const thumbNail = new THREE.Mesh(new THREE.SphereGeometry(0.006, 8, 6), nail)
-  thumbNail.scale.set(1.1, 0.35, 1.3)
-  thumbNail.position.copy(thumbTip)
-  hand.add(
-    limb(skin, thumbRoot, thumbMid, 0.01, 0.008),
-    joint(skin, thumbMid, 0.008),
-    limb(skin, thumbMid, thumbTip, 0.007, 0.005),
-    joint(skin, thumbTip, 0.005),
-    thumbNail,
-  )
-  return hand
+  return pending
 }
 
-function createArm(side, skin, gloss, nail) {
-  const arm = new THREE.Group()
-  arm.position.set(0.15 * side, 1.4, 0.02)
-
-  const shoulder = new THREE.Vector3(0, 0, 0)
-  const elbow = new THREE.Vector3(0.04 * side, -0.22, 0.06)
-  const wrist = new THREE.Vector3(0.01 * side, -0.36, 0.28)
-
-  const bracelet = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.004, 8, 20), gloss)
-  const forearmDir = new THREE.Vector3().subVectors(wrist, elbow).normalize()
-  bracelet.position.copy(wrist).addScaledVector(forearmDir, -0.03)
-  bracelet.quaternion.setFromUnitVectors(UP, forearmDir)
-
-  const hand = createHand(side, skin, nail)
-  hand.position.copy(wrist)
-  hand.rotation.x = 1.05
-  hand.rotation.y = 0.15 * side
-  hand.rotation.z = 0.1 * side
-
-  arm.add(
-    joint(skin, shoulder, 0.046),
-    limb(skin, shoulder, elbow, 0.04, 0.03),
-    joint(skin, elbow, 0.03),
-    limb(skin, elbow, wrist, 0.028, 0.022),
-    bracelet,
-    hand,
-  )
-  return arm
-}
-
-function createLeg(side, skin, gloss, sheer) {
-  const leg = new THREE.Group()
-  const hip = new THREE.Vector3(0.072 * side, 0.8, 0)
-  const knee = new THREE.Vector3(0.068 * side, 0.45, 0.025)
-  const ankle = new THREE.Vector3(0.06 * side, 0.1, -0.01)
-
-  leg.add(
-    limb(sheer, hip, knee, 0.068, 0.042),
-    joint(sheer, knee, 0.042),
-    limb(sheer, knee, ankle, 0.04, 0.026),
-    joint(skin, ankle, 0.026),
-  )
-
-  const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.022, 0.15), gloss)
-  shoe.position.set(ankle.x, 0.05, 0.038)
-  shoe.rotation.x = 0.42
-  const heel = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.01, 0.088, 10), gloss)
-  heel.position.set(ankle.x, 0.038, -0.03)
-  const toe = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 8), gloss)
-  toe.scale.set(1.05, 0.38, 1.25)
-  toe.position.set(ankle.x, 0.052, 0.09)
-  leg.add(shoe, heel, toe)
-  return leg
-}
-
-function createJapaneseHead(skin, hairMat, lip, gloss, accent, blushMat) {
-  const head = new THREE.Group()
-  head.position.y = 1.58
-
-  // Compact East-Asian skull + soft jaw, continuous with the neck.
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.078, 36, 28), skin)
-  skull.scale.set(0.93, 1.1, 0.95)
-  skull.position.y = 0.1
-  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.048, 22, 16), skin)
-  jaw.scale.set(0.92, 0.58, 0.8)
-  jaw.position.set(0, 0.028, 0.022)
-  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 10), skin)
-  chin.scale.set(1.1, 0.7, 1)
-  chin.position.set(0, 0.01, 0.05)
-
-  for (const side of [-1, 1]) {
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 10), skin)
-    cheek.scale.set(0.65, 0.8, 0.65)
-    cheek.position.set(0.052 * side, 0.068, 0.048)
-    const blush = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), blushMat)
-    blush.scale.set(1.2, 0.7, 0.4)
-    blush.position.set(0.048 * side, 0.06, 0.068)
-    head.add(cheek, blush)
+function playClip(mixer, clips, name, { loop = THREE.LoopRepeat, fade = 0.3 } = {}) {
+  const clip = clips.find((c) => c.name === name) ?? clips[0]
+  if (!clip) return null
+  const next = mixer.clipAction(clip)
+  next.reset()
+  next.setLoop(loop, Infinity)
+  next.clampWhenFinished = loop === THREE.LoopOnce
+  next.enabled = true
+  if (fade > 0 && mixer._activeAction && mixer._activeAction !== next) {
+    mixer._activeAction.fadeOut(fade)
+    next.reset().fadeIn(fade).play()
+  } else {
+    next.play()
   }
+  mixer._activeAction = next
+  return next
+}
 
-  // Long straight black hair with heavy bangs.
-  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.088, 32, 24), hairMat)
-  hairCap.scale.set(1.08, 1.05, 1.1)
-  hairCap.position.set(0, 0.115, -0.018)
-  const bangs = new THREE.Mesh(new THREE.SphereGeometry(0.05, 18, 12), hairMat)
-  bangs.scale.set(1.85, 0.5, 0.6)
-  bangs.position.set(0, 0.16, 0.055)
-  for (const side of [-1, 1]) {
-    const fringe = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), hairMat)
-    fringe.scale.set(0.65, 1.55, 0.5)
-    fringe.position.set(0.05 * side, 0.125, 0.062)
-    head.add(fringe)
-  }
-
-  const longLocks = [-1, 1].flatMap((side) =>
-    [
-      [0.082, 0.02, 0.05, 1.9],
-      [0.078, -0.1, 0.042, 2.1],
-      [0.07, -0.24, 0.034, 1.8],
-      [0.058, -0.36, 0.028, 1.4],
-    ].map(([x, y, r, sy]) => {
-      const lock = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 12), hairMat)
-      lock.scale.set(0.7, sy, 0.65)
-      lock.position.set(x * side, y, side * 0.005)
-      return lock
-    }),
-  )
-  const backHair = new THREE.Mesh(new THREE.SphereGeometry(0.068, 18, 14), hairMat)
-  backHair.scale.set(1.15, 2.0, 0.75)
-  backHair.position.set(0, -0.08, -0.05)
-  const backTip = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), hairMat)
-  backTip.scale.set(1.1, 1.6, 0.7)
-  backTip.position.set(0, -0.28, -0.04)
-
-  // Large almond eyes.
-  const eyeWhite = new THREE.MeshStandardMaterial({ color: 0xfff8f2, roughness: 0.22 })
-  const irisMat = new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.25 })
-  const browMat = new THREE.MeshStandardMaterial({ color: 0x14100e, roughness: 0.5 })
-  const eyes = [-0.03, 0.03].map((x) => {
-    const eye = new THREE.Group()
-    const white = new THREE.Mesh(new THREE.SphereGeometry(0.019, 14, 12), eyeWhite)
-    white.scale.set(1.45, 1.05, 0.36)
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 10), irisMat)
-    iris.position.z = 0.007
-    const highlight = new THREE.Mesh(
-      new THREE.SphereGeometry(0.004, 8, 6),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.1 }),
-    )
-    highlight.position.set(0.004, 0.005, 0.014)
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.005, 0.008), browMat)
-    lid.position.set(0, 0.016, 0.008)
-    lid.rotation.z = x > 0 ? -0.22 : 0.22
-    const lash = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.003, 0.005), browMat)
-    lash.position.set(0, 0.011, 0.013)
-    eye.add(white, iris, highlight, lid, lash)
-    eye.position.set(x, 0.108, 0.072)
-    return eye
+function collectBones(root) {
+  /** @type {Record<string, THREE.Bone>} */
+  const bones = {}
+  root.traverse((object) => {
+    if (object.isBone) bones[object.name] = object
   })
-
-  // Soft brows
-  for (const side of [-1, 1]) {
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.004, 0.006), browMat)
-    brow.position.set(0.03 * side, 0.132, 0.07)
-    brow.rotation.z = side > 0 ? -0.25 : 0.25
-    head.add(brow)
-  }
-
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.008, 10, 8), skin)
-  nose.scale.set(0.5, 0.9, 1.1)
-  nose.position.set(0, 0.07, 0.086)
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.022, 0.009), skin)
-  bridge.position.set(0, 0.088, 0.078)
-
-  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.014, 12, 8), lip)
-  mouth.scale.set(1.65, 0.4, 0.55)
-  mouth.position.set(0, 0.036, 0.074)
-  const lowerLip = new THREE.Mesh(new THREE.SphereGeometry(0.01, 10, 8), lip)
-  lowerLip.scale.set(1.35, 0.38, 0.6)
-  lowerLip.position.set(0, 0.027, 0.076)
-
-  for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), skin)
-    ear.scale.set(0.38, 1.05, 0.55)
-    ear.position.set(0.074 * side, 0.092, 0.004)
-    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0025, 8, 18), gloss)
-    hoop.rotation.y = Math.PI / 2
-    hoop.position.set(0.08 * side, 0.07, 0.01)
-    const drop = new THREE.Mesh(new THREE.SphereGeometry(0.006, 8, 6), accent)
-    drop.position.set(0.08 * side, 0.052, 0.01)
-    head.add(ear, hoop, drop)
-  }
-
-  head.add(
-    skull,
-    jaw,
-    chin,
-    hairCap,
-    bangs,
-    backHair,
-    backTip,
-    ...longLocks,
-    nose,
-    bridge,
-    mouth,
-    lowerLip,
-    ...eyes,
-  )
-  return head
+  return bones
 }
 
 /**
- * Japanese female dealer — long black hair, fitted dress, facing +z.
+ * Full seated pose. Standing Idle spine/legs fight a sit, so we rewrite them
+ * after the mixer and keep Idle only as a soft arm/shoulder base.
+ * Bone axes are identity at rest; −X on the thigh swings it toward +Z.
+ */
+function applySeatedPose(bones, time, dealing, armSwing, lean, fidgetBurst, sitHipY) {
+  const breath = Math.sin(time * 1.5) * 0.015
+  const fidget = Math.sin(time * 1.1) * 0.025 + fidgetBurst * 0.04
+  const shift = Math.sin(time * 0.55) * 0.035
+  const lookY = Math.sin(time * 0.65) * 0.22 + Math.sin(time * 0.21) * 0.1
+  const lookX = Math.sin(time * 0.85) * 0.05
+
+  if (bones.Hips) {
+    bones.Hips.position.y = sitHipY
+    bones.Hips.position.x = shift * 0.02
+    bones.Hips.position.z = 0
+    bones.Hips.rotation.set(0.08 + lean * 0.2 + fidget * 0.3, shift * 0.25, shift * 0.12)
+  }
+
+  // Torso upright toward the table (rewrite Idle's standing spine).
+  if (bones.Spine) bones.Spine.rotation.set(0.2 + lean * 0.25 + breath, lookY * 0.15, 0)
+  if (bones.Spine1) bones.Spine1.rotation.set(0.1 + lean * 0.15 + breath * 0.5, lookY * 0.2, 0)
+  if (bones.Spine2) bones.Spine2.rotation.set(0.06 + lean * 0.08, lookY * 0.25, 0)
+  if (bones.Neck) bones.Neck.rotation.set(0.05 + lean * 0.08 + lookX * 0.4, lookY * 0.45, 0)
+  if (bones.Head) bones.Head.rotation.set(lookX - lean * 0.05, lookY, Math.sin(time * 0.4) * 0.03)
+
+  const thigh = -1.12 + fidget * 0.35
+  const shin = 1.58 - fidget * 0.25
+  const foot = -0.42
+
+  if (bones.LeftUpLeg) bones.LeftUpLeg.rotation.set(thigh, 0.04 + shift * 0.12, 0.03)
+  if (bones.LeftLeg) bones.LeftLeg.rotation.set(shin, 0, 0)
+  if (bones.LeftFoot) bones.LeftFoot.rotation.set(foot, 0.04, 0)
+  if (bones.LeftToeBase) bones.LeftToeBase.rotation.set(0.12, 0, 0)
+
+  if (bones.RightUpLeg) bones.RightUpLeg.rotation.set(thigh, -0.04 + shift * 0.12, -0.03)
+  if (bones.RightLeg) bones.RightLeg.rotation.set(shin, 0, 0)
+  if (bones.RightFoot) bones.RightFoot.rotation.set(foot, -0.04, 0)
+  if (bones.RightToeBase) bones.RightToeBase.rotation.set(0.12, 0, 0)
+
+  // Arms from shared sit pose (both hands rest mirrored); dealing lifts the right hand.
+  const deal = armSwing
+  const armBones = getActiveSitPose()?.bones || {}
+  const lSh = armBones.LeftShoulder || { rx: 0.31416, ry: 0, rz: 0.1 }
+  const rSh = armBones.RightShoulder || { rx: 0.31416, ry: 0, rz: -0.1 }
+  const lArm = armBones.LeftArm || { rx: -0.31416, ry: -1.20428, rz: -0.27925 }
+  const rArm = armBones.RightArm || { rx: -0.31416, ry: 1.20428, rz: 0.27925 }
+  const lFore = armBones.LeftForeArm || { rx: -0.5236, ry: -0.94248, rz: 0.05 }
+  const rFore = armBones.RightForeArm || { rx: -0.5236, ry: 0.94248, rz: -0.05 }
+  const lHand = armBones.LeftHand || { rx: 0.2, ry: 0, rz: 0.1 }
+  const rHand = armBones.RightHand || { rx: 0.2, ry: 0, rz: -0.1 }
+
+  if (bones.LeftShoulder) bones.LeftShoulder.rotation.set(lSh.rx, lSh.ry, lSh.rz)
+  if (bones.RightShoulder) bones.RightShoulder.rotation.set(rSh.rx, rSh.ry, rSh.rz)
+
+  if (bones.LeftArm) {
+    bones.LeftArm.rotation.set(lArm.rx + Math.sin(time * 1.4) * 0.04, lArm.ry, lArm.rz)
+  }
+  if (bones.LeftForeArm) {
+    bones.LeftForeArm.rotation.set(lFore.rx, lFore.ry + Math.sin(time * 1.2) * 0.06, lFore.rz)
+  }
+  if (bones.LeftHand) bones.LeftHand.rotation.set(lHand.rx, lHand.ry, lHand.rz)
+
+  if (bones.RightArm) {
+    bones.RightArm.rotation.set(rArm.rx + deal * 1.05, rArm.ry, rArm.rz + deal * 0.15)
+  }
+  if (bones.RightForeArm) {
+    bones.RightForeArm.rotation.set(rFore.rx, rFore.ry + deal * 0.55, rFore.rz)
+  }
+  if (bones.RightHand) bones.RightHand.rotation.set(rHand.rx, rHand.ry, rHand.rz)
+}
+
+/**
+ * Seated Polyfork dealers on a matching table-game chair — three outfits rotate.
  * Call `update(time, dealing, dt)` every frame.
  */
-/** Slightly larger than real scale to match the oversized table / chairs. */
-export const DEALER_SCALE = 1.16
-
 export function createDealer() {
   const group = new THREE.Group()
-  group.scale.setScalar(DEALER_SCALE)
-  const skin = new THREE.MeshStandardMaterial({ color: 0xf2cbb0, roughness: 0.48 })
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0x0e0b09, roughness: 0.48 })
-  const lip = new THREE.MeshStandardMaterial({ color: 0xc84e5a, roughness: 0.32 })
-  const nail = new THREE.MeshStandardMaterial({ color: 0xd66a74, roughness: 0.28 })
-  const dress = new THREE.MeshStandardMaterial({ color: 0x0e0c12, roughness: 0.3, metalness: 0.18 })
-  const accent = new THREE.MeshStandardMaterial({ color: 0xb01028, roughness: 0.3, metalness: 0.28 })
-  const gloss = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.2, metalness: 0.9 })
-  const blushMat = new THREE.MeshStandardMaterial({
-    color: 0xf0a0a8,
-    roughness: 0.6,
-    transparent: true,
-    opacity: 0.45,
-  })
-  const sheer = new THREE.MeshStandardMaterial({
-    color: 0xf2cbb0,
-    roughness: 0.52,
-    transparent: true,
-    opacity: 0.9,
-  })
 
-  const torso = new THREE.Group()
-  torso.scale.z = 0.68
-  // Hourglass dress + continuous neck into head.
-  torso.add(
-    lathe(
-      [
-        [0, 0.55],
-        [0.205, 0.55],
-        [0.22, 0.7],
-        [0.2, 0.86],
-        [0.145, 0.98],
-        [0.115, 1.06],
-        [0.15, 1.16],
-        [0.178, 1.26],
-        [0.165, 1.34],
-        [0.1, 1.38],
-        [0, 1.38],
-      ],
-      dress,
-    ),
-    lathe(
-      [
-        [0, 1.34],
-        [0.095, 1.34],
-        [0.11, 1.4],
-        [0.085, 1.46],
-        [0.048, 1.5],
-        [0.038, 1.54],
-        [0.036, 1.58],
-        [0.028, 1.6],
-        [0, 1.605],
-      ],
-      skin,
-    ),
-  )
+  const chairRoot = new THREE.Group()
+  chairRoot.scale.setScalar(DEALER_CHAIR_SCALE)
+  group.add(chairRoot)
 
-  // Bust volume under the dress.
-  for (const side of [-1, 1]) {
-    const bust = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 12), dress)
-    bust.scale.set(0.95, 0.85, 0.7)
-    bust.position.set(0.055 * side, 1.28, 0.08)
-    torso.add(bust)
-  }
+  const stage = new THREE.Group()
+  stage.scale.setScalar(DEALER_SCALE)
+  // Local offset on the stool — from seat-layout lab (DEALER_FIGURE).
+  stage.position.set(DEALER_FIGURE.x, DEALER_FIGURE.y, DEALER_FIGURE.z)
+  group.add(stage)
 
-  const vLeft = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.2, 0.008), accent)
-  vLeft.position.set(-0.032, 1.28, 0.125)
-  vLeft.rotation.z = 0.38
-  const vRight = vLeft.clone()
-  vRight.position.x = 0.032
-  vRight.rotation.z = -0.38
-
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.012, 12, 48), gloss)
-  belt.rotation.x = Math.PI / 2
-  belt.position.y = 1.06
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.024, 0.016), gloss)
-  buckle.position.set(0, 1.06, 0.125)
-  const choker = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.005, 10, 28), gloss)
-  choker.rotation.x = Math.PI / 2
-  choker.position.y = 1.555
-  const pendant = new THREE.Mesh(new THREE.SphereGeometry(0.009, 10, 8), accent)
-  pendant.position.set(0, 1.53, 0.042)
-  torso.add(belt, buckle, choker, pendant, vLeft, vRight)
-
-  const head = createJapaneseHead(skin, hairMat, lip, gloss, accent, blushMat)
-
-  for (const side of [-1, 1]) {
-    const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.15, 8), dress)
-    strap.position.set(0.095 * side, 1.4, 0.015)
-    strap.rotation.z = -0.58 * side
-    strap.rotation.x = 0.12
-    group.add(strap)
-  }
-
-  const rightArm = createArm(-1, skin, gloss, nail)
-  const leftArm = createArm(1, skin, gloss, nail)
-  group.add(torso, head, rightArm, leftArm, createLeg(-1, skin, gloss, sheer), createLeg(1, skin, gloss, sheer))
-
-  group.traverse((object) => {
-    if (object.isMesh) object.castShadow = true
-  })
-
+  /** @type {{ id: string, root: THREE.Object3D, mixer: THREE.AnimationMixer, clips: THREE.AnimationClip[], bones: Record<string, THREE.Bone> }[]} */
+  const variants = []
+  let index = Math.floor(Math.random() * DEALER_MODELS.length)
+  let ready = false
+  let wasDealing = false
+  let idleRotateAt = IDLE_ROTATE_S
+  let rotateCooldown = 0
   let armSwing = 0
-  const headBaseY = head.position.y
-  group.userData.update = (time, dealing, dt) => {
-    const breath = Math.sin(time * 1.5) * 0.005
-    torso.scale.y = 1 + breath
-    head.position.y = headBaseY + breath * 1.4
-    head.rotation.y = Math.sin(time * 0.65) * 0.05
-    const target = dealing ? -0.26 + Math.sin(time * 16) * 0.15 : 0
-    armSwing += (target - armSwing) * Math.min(1, dt * 10)
-    rightArm.rotation.x = armSwing
-    leftArm.rotation.x = armSwing * 0.22
+  let lean = 0
+  let fidgetTimer = 4 + Math.random() * 6
+  let fidgetBurst = 0
+  let sitHipY = DEALER_SIT_HIP_Y
+  let pedestalScaleY = DEALER_PEDESTAL_SCALE_Y
+  /** When true, outfits still idle-rotate; lab locks a single outfit. */
+  let allowAutoRotate = true
+  /** Applied once GLBs finish loading (layout lab may set before ready). */
+  let pendingVariantId = null
+
+  const show = (nextIndex) => {
+    if (!variants.length) return
+    index = ((nextIndex % variants.length) + variants.length) % variants.length
+    for (let i = 0; i < variants.length; i++) {
+      const on = i === index
+      variants[i].root.visible = on
+      if (on) playClip(variants[i].mixer, variants[i].clips, 'Idle')
+    }
+    idleRotateAt = IDLE_ROTATE_S
+    rotateCooldown = 35
   }
+
+  const advance = () => {
+    if (!allowAutoRotate || variants.length < 2 || rotateCooldown > 0) return
+    show(index + 1)
+  }
+
+  Promise.all([
+    loadModel(CHAIR_URL),
+    ...DEALER_MODELS.map((model) => loadModel(model.url).then((asset) => ({ model, asset }))),
+  ])
+    .then(([chairAsset, ...loaded]) => {
+      const chair = chairAsset.scene
+      chair.name = 'dealer-chair'
+      chairRoot.add(chair)
+      applyDealerStoolPedestal(chairRoot, pedestalScaleY)
+
+      for (const { model, asset } of loaded) {
+        const root = asset.scene
+        root.name = model.id
+        root.visible = false
+        stage.add(root)
+
+        const mixer = new THREE.AnimationMixer(root)
+        const clips = asset.animations
+        const bones = collectBones(root)
+        variants.push({ id: model.id, root, mixer, clips, bones })
+      }
+      ready = true
+      if (pendingVariantId) {
+        const locked = variants.findIndex((v) => v.id === pendingVariantId)
+        show(locked >= 0 ? locked : index)
+      } else {
+        show(index)
+      }
+    })
+    .catch((error) => {
+      console.warn('[dealer] failed to load GLB models', error)
+    })
+
+  group.userData.update = (time, dealing, dt) => {
+    if (!ready) return
+
+    rotateCooldown = Math.max(0, rotateCooldown - dt)
+
+    if (dealing && !wasDealing) advance()
+    wasDealing = dealing
+
+    if (!dealing) {
+      idleRotateAt -= dt
+      if (idleRotateAt <= 0) advance()
+    } else {
+      idleRotateAt = IDLE_ROTATE_S
+    }
+
+    // Occasional fidget burst so Idle doesn't look stuck.
+    fidgetTimer -= dt
+    if (fidgetTimer <= 0) {
+      fidgetBurst = 1
+      fidgetTimer = 5 + Math.random() * 8
+    }
+    fidgetBurst = Math.max(0, fidgetBurst - dt * 0.7)
+
+    const leanTarget = dealing ? 0.55 : 0.12 + Math.sin(time * 0.35) * 0.06 + fidgetBurst * 0.2
+    lean += (leanTarget - lean) * Math.min(1, dt * 3)
+
+    const armTarget = dealing ? -0.7 + Math.sin(time * 15) * 0.32 : Math.sin(time * 1.8) * 0.04 * fidgetBurst
+    armSwing += (armTarget - armSwing) * Math.min(1, dt * 10)
+
+    const current = variants[index]
+    if (!current) return
+
+    // Advance Idle so face / micro-channels stay alive, then overwrite body for sit.
+    const action = current.mixer._activeAction
+    if (action) action.timeScale = dealing ? 1.25 : 1 + fidgetBurst * 0.25
+    current.mixer.update(dt)
+    applySeatedPose(current.bones, time, dealing, armSwing, lean, fidgetBurst, sitHipY)
+
+    // Soft chair / body sway.
+    stage.rotation.y = Math.sin(time * 0.4) * 0.03
+    const swivel = chairRoot.getObjectByName('swivel')
+    if (swivel) swivel.rotation.y = Math.sin(time * 0.28) * 0.1 + Math.sin(time * 0.09) * 0.05
+  }
+
+  group.userData.getVariantId = () => variants[index]?.id ?? null
+  group.userData.setVariantId = (id) => {
+    pendingVariantId = id
+    allowAutoRotate = false
+    if (!ready) return true
+    const next = variants.findIndex((v) => v.id === id)
+    if (next < 0) return false
+    show(next)
+    return true
+  }
+  group.userData.setAutoRotate = (on) => {
+    allowAutoRotate = Boolean(on)
+  }
+  group.userData.setSitHipY = (y) => {
+    sitHipY = y
+  }
+  group.userData.getSitHipY = () => sitHipY
+  group.userData.setPedestalScaleY = (s) => {
+    pedestalScaleY = Math.max(0.35, Number(s) || 1)
+    applyDealerStoolPedestal(chairRoot, pedestalScaleY)
+  }
+  group.userData.getPedestalScaleY = () => pedestalScaleY
+  group.userData.getStage = () => stage
+  group.userData.getChairRoot = () => chairRoot
+  group.userData.advance = advance
+
   return group
 }

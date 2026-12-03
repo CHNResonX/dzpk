@@ -83,6 +83,27 @@ const join = () => validCode.value && run(() => store.joinRoom(code.value, name.
     <p v-if="lanUrl" class="lan">
       朋友在浏览器打开 <code>{{ lanUrl }}</code>，输入编号即可加入
     </p>
+
+    <p class="dev-link">
+      <router-link :to="{ name: 'pose-lab' }">手牌姿态实验室</router-link>
+      <span> · 手动调 flat / peek / rest，复制 JSON 发给 AI</span>
+    </p>
+    <p class="dev-link">
+      <router-link :to="{ name: 'seat-lab' }">座位布局实验室</router-link>
+      <span> · 调牌桌大小 / 每座人物坐下位置，复制 JSON 发给 AI</span>
+    </p>
+    <p class="dev-link">
+      <router-link :to="{ name: 'char-pose-lab' }">角色坐姿实验室</router-link>
+      <span> · 桌外单椅调坐姿/手臂，同步到牌桌玩家</span>
+    </p>
+    <p class="dev-link">
+      <router-link :to="{ name: 'table-lab' }">牌桌实验室</router-link>
+      <span> · 调围边厚度 / 杯托深度 / 桌面尺寸，复制 JSON 发给 AI</span>
+    </p>
+    <p class="dev-link">
+      <router-link :to="{ name: 'seat-slot-lab' }">座位分区实验室</router-link>
+      <span> · 围裙 A–F / 前方 G–L，规定手牌·筹码·D钮·沙漏位置</span>
+    </p>
   </main>
 </template>
 
@@ -207,6 +228,17 @@ input:focus {
 
 .lan code {
   color: var(--text);
+}
+
+.dev-link {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.dev-link a {
+  color: var(--gold);
 }
 
 @media (max-width: 760px) {

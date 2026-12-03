@@ -1,19 +1,11 @@
-import { createHash, randomInt, randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { WebSocketServer } from 'ws'
-import {
-  ACCESSORIES,
-  CIGARETTE_DURATION_MS,
-  CUSTOM_AVATAR_ID,
-  CUSTOM_IMAGE_MAX_CHARS,
-  PRESET_AVATARS,
-  cleanAnchors,
-  emptyAccessories,
-  isPresetId,
-} from '../shared/avatars.js'
+import { PRESET_AVATARS, isPresetId } from '../shared/avatars.js'
 import { HIDDEN_CARD, SEAT_COUNT } from '../shared/cards.js'
 import {
   DEFAULT_PLAQUE_VALUE,
   clampPlaques,
+  formatChipValue,
   looseChipValue,
   normalizePlaqueValue,
 } from '../shared/chips.js'
@@ -39,6 +31,13 @@ const EMPTY_ROOM_TTL_MS = 10 * 60 * 1000
 const BOT_THINK_MS = { min: 2500, max: 6500 }
 const NEXT_HAND_MS = { showdown: 4500, idle: 1400 }
 const AWAY_ACTION_MS = 8000
+/**
+ * Client hole anim budget (must stay in sync with PokerScene deal + 咪牌):
+ * deal: (2n-1)*DEAL_STAGGER + DEAL_DURATION; peek ≈ delay+flip+bend+hold+settle.
+ */
+const HOLE_DEAL_STAGGER_MS = 130
+const HOLE_DEAL_FLY_MS = 420
+const HOLE_PEEK_MS = 250 + 300 + 80 + 700 + 450 + 650 + 60
 const HEARTBEAT_MS = 30 * 1000
 const NAME_MAX_LENGTH = 12
 
@@ -52,13 +51,7 @@ function cleanName(value) {
 }
 
 function emptyAvatar() {
-  return {
-    characterId: null,
-    custom: null,
-    accessories: emptyAccessories(),
-    cigarette: null,
-    cigaretteTimer: null,
-  }
+  return { characterId: null }
 }
 
 function send(socket, message) {
@@ -141,18 +134,6 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       case 'chooseCharacter':
         chooseCharacter(room, player, message.characterId)
         break
-      case 'setCustomAvatar':
-        setCustomAvatar(room, player, message)
-        return session
-      case 'setAccessory':
-        setAccessory(player, message.key, message.on)
-        break
-      case 'lightCigarette':
-        lightCigarette(room, player)
-        break
-      case 'stubCigarette':
-        stubCigarette(player)
-        break
       case 'stand':
         stand(room, player)
         break
@@ -211,16 +192,38 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return session
   }
 
+  /** One row or two. Assigned once per player and kept until the next tidy. */
+  function ensureRailLayout(player) {
+    if (player.railRows === 1 || player.railRows === 2) {
+      player.railSalt = Math.max(1, Math.floor(Number(player.railSalt) || 1))
+      return player
+    }
+    player.railRows = Math.random() < 0.5 ? 1 : 2
+    player.railSalt = 1 + Math.floor(Math.random() * 90000)
+    store.schedule()
+    return player
+  }
+
   /** Seat flourish (shuffle / tidy) — peers play the same local animation. */
   function chipPlay(room, player, message) {
     if (player.seat === null) throw new RoomError('入座后才能玩弄筹码')
     const action = message.action === 'tidy' ? 'tidy' : 'shuffle'
+    ensureRailLayout(player)
+    if (action === 'tidy') {
+      const rows = Number(message.rows) === 1 ? 1 : 2
+      const salt = Math.max(1, Math.floor(Number(message.layoutSalt) || 0) || 1 + Math.floor(Math.random() * 90000))
+      player.railRows = rows
+      player.railSalt = salt
+      store.schedule()
+    }
     const payload = {
       type: 'chipPlay',
       seat: player.seat,
       playerId: player.id,
       action,
       reverse: Boolean(message.reverse),
+      rows: player.railRows === 1 ? 1 : 2,
+      layoutSalt: Math.max(1, Math.floor(Number(player.railSalt) || 1)),
     }
     for (const other of room.players.values()) send(other.socket, payload)
   }
@@ -235,6 +238,10 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     room.nextHandAt = null
     topUpBots(room)
     startHand(room, (size) => randomInt(size))
+    // Hold shot clock until client hole deal + 咪牌 finish (no extra fixed look).
+    const n = Math.max(2, room.hand.dealOrder?.length || 2)
+    const dealMs = (2 * n - 1) * HOLE_DEAL_STAGGER_MS + HOLE_DEAL_FLY_MS
+    room.hand.lookUntil = Date.now() + dealMs + HOLE_PEEK_MS + 200
   }
 
   /** Auto-deal once two stacks are seated; after showdown wait a beat so the result can be read. */
@@ -329,6 +336,20 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     hand.bankStartedAt = null
     if (!key) return
 
+    // First street after deal: hold the shot clock for the hole-card look window.
+    const lookLeft = Math.max(0, (hand.lookUntil ?? 0) - Date.now())
+    if (lookLeft > 0) {
+      room.turnTimer = setTimeout(() => {
+        if (room.turnKey !== key) return
+        hand.lookUntil = null
+        room.turnKey = ''
+        scheduleTurn(room)
+        broadcast(room)
+      }, lookLeft)
+      return
+    }
+    hand.lookUntil = null
+
     const playerId = room.seats[hand.toAct]
     const player = room.players.get(playerId)
     const bot = player?.bot
@@ -419,15 +440,20 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (index < 0) throw new RoomError('座位已经坐满了')
     if (!Number.isInteger(index) || index >= SEAT_COUNT) throw new RoomError('没有这个座位')
     if (room.seats[index]) throw new RoomError('这个位置已经有人了')
-    const characterId = firstFreePreset(room)
-    if (characterId === CUSTOM_AVATAR_ID) throw new RoomError('没有空闲的角色给电脑了')
+    const freePresets = PRESET_AVATARS.filter((preset) => !characterOwner(room, preset.id))
+    const characterId = freePresets[Math.floor(Math.random() * freePresets.length)]?.id
+    if (!characterId) throw new RoomError('没有空闲的角色给电脑了')
     const preset = PRESET_AVATARS.find((p) => p.id === characterId)
-    const style = BOT_STYLES.find((s) => s.id === styleId) ?? BOT_STYLES[room.players.size % BOT_STYLES.length]
+    const style =
+      BOT_STYLES.find((s) => s.id === styleId) ??
+      BOT_STYLES[Math.floor(Math.random() * BOT_STYLES.length)]
     const bot = {
       id: `bot-${randomUUID()}`,
       name: `${preset.name}·${style.name}`,
       bot: true,
       botStyle: style.id,
+      railRows: Math.random() < 0.5 ? 1 : 2,
+      railSalt: 1 + Math.floor(Math.random() * 90000),
       seat: index,
       socket: null,
       connected: true,
@@ -488,7 +514,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (n > 0) {
       const loose = looseChipValue(player.stack, player.plaques, unit)
       const maxBuy = Math.floor(loose / unit)
-      if (maxBuy <= 0) throw new RoomError(`零碎筹码不足一张 ${unit >= 1000000 ? `${unit / 1000000}M` : `${unit / 1000}k`} 牌片`)
+      if (maxBuy <= 0) throw new RoomError(`零碎筹码不足一张 ${formatChipValue(unit)} 牌片`)
       player.plaques += Math.min(n, maxBuy)
     } else {
       const breakCount = Math.min(-n, player.plaques)
@@ -546,6 +572,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         connected: false,
         stack: 0,
         plaques: 0,
+        railRows: Math.random() < 0.5 ? 1 : 2,
+        railSalt: 1 + Math.floor(Math.random() * 90000),
         stats: emptyStats(),
         avatar: emptyAvatar(),
       }
@@ -554,10 +582,6 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (!player.stats) player.stats = emptyStats()
     if (player.plaques == null) player.plaques = 0
     syncPlayerPlaques(player, room)
-    for (const other of room.players.values()) {
-      if (other.avatar.custom) send(socket, avatarImageMessage(other))
-    }
-
     const previousSocket = player.socket
     player.name = cleanName(message.name)
     player.socket = socket
@@ -615,7 +639,6 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   function removePlayer(room, player) {
-    clearTimeout(player.avatar?.cigaretteTimer)
     room.players.delete(player.id)
     player.pendingLeave = false
 
@@ -655,7 +678,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (inLiveHand(room, player)) throw new RoomError('这手牌打完才能换位置')
 
     if (characterId !== undefined) chooseCharacter(room, player, characterId)
-    else if (!player.avatar.characterId) player.avatar.characterId = firstFreePreset(room)
+    else if (!isPresetId(player.avatar.characterId)) {
+      const free = firstFreePreset(room)
+      if (!free) throw new RoomError('没有空闲的角色了')
+      player.avatar.characterId = free
+    }
 
     if (player.seat !== null) room.seats[player.seat] = null
     room.seats[index] = player.id
@@ -680,66 +707,19 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   function firstFreePreset(room) {
-    return PRESET_AVATARS.find((preset) => !characterOwner(room, preset.id))?.id ?? CUSTOM_AVATAR_ID
+    return PRESET_AVATARS.find((preset) => !characterOwner(room, preset.id))?.id ?? null
   }
 
   function chooseCharacter(room, player, characterId) {
-    if (characterId === CUSTOM_AVATAR_ID) {
-      if (!player.avatar.custom) throw new RoomError('请先上传自己的形象图片')
-    } else {
-      if (!isPresetId(characterId)) throw new RoomError('没有这个角色')
-      const owner = characterOwner(room, characterId)
-      if (owner && owner !== player) throw new RoomError(`这个角色已经被 ${owner.name} 选了`)
-    }
+    if (!isPresetId(characterId)) throw new RoomError('没有这个角色')
+    const owner = characterOwner(room, characterId)
+    if (owner && owner !== player) throw new RoomError(`这个角色已经被 ${owner.name} 选了`)
     player.avatar.characterId = characterId
   }
 
-  function avatarImageMessage(player) {
-    const { hash, image } = player.avatar.custom
-    return { type: 'avatarImage', hash, image }
-  }
-
-  function setCustomAvatar(room, player, message) {
-    const image = String(message.image ?? '')
-    if (!/^data:image\/(png|webp|jpeg);base64,/.test(image)) throw new RoomError('图片格式不支持')
-    if (image.length > CUSTOM_IMAGE_MAX_CHARS) throw new RoomError('图片太大了，换一张小一点的')
-
-    const hash = createHash('sha1').update(image).digest('hex').slice(0, 16)
-    player.avatar.custom = { hash, image, anchors: cleanAnchors(message.anchors) }
-    player.avatar.characterId = CUSTOM_AVATAR_ID
-    for (const other of room.players.values()) send(other.socket, avatarImageMessage(player))
-    broadcast(room)
-  }
-
-  function setAccessory(player, key, on) {
-    if (!ACCESSORIES.some((item) => item.key === key)) throw new RoomError('没有这个装饰')
-    player.avatar.accessories[key] = Boolean(on)
-  }
-
-  function lightCigarette(room, player) {
-    const { avatar } = player
-    clearTimeout(avatar.cigaretteTimer)
-    avatar.cigarette = { litAt: Date.now(), duration: CIGARETTE_DURATION_MS }
-    avatar.cigaretteTimer = setTimeout(() => {
-      avatar.cigarette = null
-      if (room.players.get(player.id) === player) broadcast(room)
-    }, CIGARETTE_DURATION_MS)
-  }
-
-  function stubCigarette(player) {
-    clearTimeout(player.avatar.cigaretteTimer)
-    player.avatar.cigarette = null
-  }
-
   function avatarView(player) {
-    const { characterId, custom, accessories, cigarette } = player.avatar
-    return {
-      characterId,
-      imageHash: characterId === CUSTOM_AVATAR_ID ? custom.hash : null,
-      anchors: characterId === CUSTOM_AVATAR_ID ? custom.anchors : null,
-      accessories: { ...accessories },
-      cigarette,
-    }
+    const characterId = isPresetId(player.avatar?.characterId) ? player.avatar.characterId : null
+    return { characterId }
   }
 
   /** Leaving the seat mid-hand folds the hand; chips already in the pot stay there. */
@@ -800,6 +780,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         actionDeadline: hand.actionDeadline ?? null,
         actionDurationMs: hand.actionDurationMs ?? null,
         actionPhase: hand.actionPhase ?? null,
+        lookUntil: hand.lookUntil ?? null,
         nextHandAt: room.nextHandAt,
         sbSeat: hand.sbSeat,
         bbSeat: hand.bbSeat,
@@ -818,6 +799,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
           connected: player.connected,
           bot: Boolean(player.bot),
           botStyle: player.botStyle ?? null,
+          railRows: ensureRailLayout(player).railRows,
+          railSalt: player.railSalt,
           avatar: avatarView(player),
           stack: player.stack,
           plaques: (syncPlayerPlaques(player, room), player.plaques),
@@ -841,7 +824,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         })),
       takenCharacters: Object.fromEntries(
         [...room.players.values()]
-          .filter((p) => p.avatar.characterId && p.avatar.characterId !== CUSTOM_AVATAR_ID)
+          .filter((p) => isPresetId(p.avatar?.characterId))
           .map((p) => [p.avatar.characterId, p.id]),
       ),
       records: room.records ?? [],
@@ -904,7 +887,6 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       clearTimeout(room.cleanupTimer)
       clearTurnTimers(room)
       clearTimeout(room.nextHandTimer)
-      for (const player of room.players.values()) clearTimeout(player.avatar.cigaretteTimer)
     }
     store.flush().catch((error) => console.error('[dzpk] final save', error))
     for (const socket of wss.clients) socket.terminate()
