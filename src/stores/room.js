@@ -242,6 +242,7 @@ export const useRoomStore = defineStore('room', () => {
       }),
     addBot: (seat, style) => send({ type: 'addBot', seat, style }),
     removeBot: (playerId) => send({ type: 'removeBot', playerId }),
+    kick: (playerId) => send({ type: 'kick', playerId }),
     setConfig: (config) => send({ type: 'setConfig', config }),
     setAutoDeal: (on) => send({ type: 'setAutoDeal', on }),
     readyNextHand: () => send({ type: 'readyNextHand' }),

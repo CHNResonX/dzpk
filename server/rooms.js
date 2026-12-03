@@ -165,6 +165,10 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         requireControl(room, player, '移除电脑对手')
         removeBot(room, message.playerId)
         return session
+      case 'kick':
+        requireControl(room, player, '踢人')
+        kickPlayer(room, message.playerId, player)
+        break
       case 'setConfig':
         requireControl(room, player, '修改设置')
         setConfig(room, message.config)
@@ -551,6 +555,16 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     const bot = room.players.get(String(playerId ?? ''))
     if (!bot?.bot) throw new RoomError('这不是电脑玩家')
     leave(room, bot)
+  }
+
+  /** Host-only: remove an offline human so their seat (or spectator slot) frees up. */
+  function kickPlayer(room, playerId, actor) {
+    const target = room.players.get(String(playerId ?? ''))
+    if (!target) throw new RoomError('没有这个玩家')
+    if (target.bot) throw new RoomError('请用移除电脑')
+    if (target.id === actor.id) throw new RoomError('不能踢自己')
+    if (target.connected) throw new RoomError('只能踢离线玩家')
+    leave(room, target)
   }
 
   function topUpBots(room) {

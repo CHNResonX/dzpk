@@ -860,6 +860,15 @@ function dealManual() {
             >
               ×
             </button>
+            <button
+              v-else-if="!seat.bot && !seat.connected && room.canControl && seat.playerId !== store.playerId"
+              type="button"
+              class="roster-remove"
+              title="踢掉离线玩家"
+              @click="store.kick(seat.playerId)"
+            >
+              ×
+            </button>
           </li>
         </ul>
         <button
@@ -883,7 +892,21 @@ function dealManual() {
           <p class="roster-title">旁观</p>
           <ul>
             <li v-for="p in room.spectators" :key="p.playerId" :class="{ offline: !p.connected }">
-              {{ p.name }}
+              <span class="roster-body">
+                <span class="roster-name">
+                  {{ p.name }}
+                  <span v-if="!p.connected" class="roster-tag warn">离线</span>
+                </span>
+              </span>
+              <button
+                v-if="!p.connected && room.canControl && p.playerId !== store.playerId"
+                type="button"
+                class="roster-remove"
+                title="踢掉离线旁观"
+                @click="store.kick(p.playerId)"
+              >
+                ×
+              </button>
             </li>
           </ul>
         </template>
