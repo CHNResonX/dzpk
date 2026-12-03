@@ -92,6 +92,24 @@ function modeLabel(mode) {
   return mode === 'bots' ? '人机' : '真人'
 }
 
+function roleLabel(role) {
+  if (role === 'admin') return '管理员'
+  return '用户'
+}
+
+function stageLabel(stage) {
+  const map = {
+    idle: '空闲',
+    waiting: '等待',
+    preflop: '翻前',
+    flop: '翻牌',
+    turn: '转牌',
+    river: '河牌',
+    showdown: '摊牌',
+  }
+  return map[stage] || stage || '—'
+}
+
 function formatTime(value) {
   if (!value) return '—'
   try {
@@ -364,19 +382,50 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="admin">
+  <main class="admin" :class="{ 'is-login': needLogin }">
+    <div class="admin-watermark" aria-hidden="true" />
+    <section v-if="needLogin" class="login-screen">
+      <div class="login-card">
+        <p class="eyebrow">私人牌局</p>
+        <h1>后台管理</h1>
+        <p class="login-lead">请使用管理员账号登录。登录后可管理邀请码、用户与牌桌。</p>
+        <p v-if="!ready" class="muted">加载中…</p>
+        <p v-if="error" class="error banner">{{ error }}</p>
+        <form v-if="ready" class="form-grid" @submit.prevent="submitLogin">
+          <label>
+            账号
+            <input v-model.trim="loginUser" autocomplete="username" placeholder="管理员账号" />
+          </label>
+          <label>
+            密码
+            <input
+              v-model="loginPass"
+              type="password"
+              autocomplete="current-password"
+              placeholder="登录密码"
+            />
+          </label>
+          <button class="primary" type="submit" :disabled="loginBusy">
+            {{ loginBusy ? '登录中…' : '进入后台' }}
+          </button>
+        </form>
+        <router-link class="back-link" :to="{ name: 'lobby' }">返回大厅</router-link>
+      </div>
+    </section>
+
+    <template v-else>
     <header class="admin-head">
       <div class="head-title">
-        <p class="eyebrow">Admin Console</p>
+        <p class="eyebrow">私人牌局</p>
         <h1>后台管理</h1>
         <p v-if="auth.isAdmin" class="head-sub">
           {{ auth.user?.displayName || auth.user?.username }}
           · 在线 {{ liveCount }} 桌
           ·
           <span :class="realtime.connected ? 'live-dot' : 'off-dot'">
-            {{ realtime.connected ? '实时连接' : '重连中…' }}
+            {{ realtime.connected ? '实时已连接' : '正在重连…' }}
           </span>
-          <span v-if="lastRefreshAt"> · 推送 {{ formatTime(lastRefreshAt) }}</span>
+          <span v-if="lastRefreshAt"> · 更新于 {{ formatTime(lastRefreshAt) }}</span>
         </p>
       </div>
       <div class="head-actions">
@@ -384,29 +433,13 @@ onBeforeUnmount(() => {
           {{ refreshing ? '同步中' : '同步账号数据' }}
         </button>
         <button v-if="auth.isAdmin" type="button" class="ghost" @click="logoutAdmin">退出</button>
-        <router-link class="ghost link-btn" :to="{ name: 'lobby' }">回大厅</router-link>
+        <router-link class="back-btn" :to="{ name: 'lobby' }">返回大厅</router-link>
       </div>
     </header>
 
     <p v-if="!ready" class="muted banner">加载中…</p>
     <p v-if="error" class="error banner">{{ error }}</p>
     <p v-if="note" class="ok banner">{{ note }}</p>
-
-    <section v-if="needLogin" class="panel narrow">
-      <h2>管理员登录</h2>
-      <p class="muted">未登录或当前账号无管理权限。</p>
-      <form class="form-grid" @submit.prevent="submitLogin">
-        <label>
-          账号
-          <input v-model.trim="loginUser" autocomplete="username" />
-        </label>
-        <label>
-          密码
-          <input v-model="loginPass" type="password" autocomplete="current-password" />
-        </label>
-        <button class="primary" type="submit" :disabled="loginBusy">登录后台</button>
-      </form>
-    </section>
 
     <template v-if="auth.isAdmin">
       <nav class="tabs" aria-label="后台分区">
@@ -463,8 +496,8 @@ onBeforeUnmount(() => {
             </p>
           </article>
         </div>
-        <p v-else class="muted panel">总览依赖数据库；牌桌页仍可看内存中的在线桌。</p>
-        <p class="hint-line">牌桌状态走 WebSocket 实时推送；用户/邀请码点「同步账号数据」或切换页签时拉取。</p>
+        <p v-else class="muted panel">总览需要数据库；牌桌页仍可查看当前在线桌。</p>
+        <p class="hint-line">牌桌状态实时推送；用户与邀请码可点「同步账号数据」，或切换页签时自动拉取。</p>
       </section>
 
       <section v-if="tab === 'invites'" class="panel">
@@ -536,7 +569,9 @@ onBeforeUnmount(() => {
                   {{ u.status === 'active' ? '正常' : '停用' }}
                 </span>
               </div>
-              <p class="meta">@{{ u.username }} · {{ u.role }} · 最近登录 {{ formatTime(u.lastLoginAt) }}</p>
+              <p class="meta">
+                @{{ u.username }} · {{ roleLabel(u.role) }} · 最近登录 {{ formatTime(u.lastLoginAt) }}
+              </p>
             </div>
             <span class="chevron" aria-hidden="true">详情</span>
           </li>
@@ -593,7 +628,7 @@ onBeforeUnmount(() => {
               <p class="meta">
                 {{ r.human_count }}人 / {{ r.seat_count }}座
                 · 房主 {{ r.host_display_name || r.host_username || '—' }}
-                <template v-if="r.stage"> · {{ r.stage }}</template>
+                <template v-if="r.stage"> · {{ stageLabel(r.stage) }}</template>
               </p>
             </div>
             <div class="row-actions" @click.stop>
@@ -611,6 +646,7 @@ onBeforeUnmount(() => {
           </li>
         </ul>
       </section>
+    </template>
     </template>
 
     <div v-if="drawer" class="drawer-root" @click.self="closeDrawer">
@@ -635,7 +671,7 @@ onBeforeUnmount(() => {
             <div>
               <span class="k">状态</span>{{ statusLabel(drawer.room.status, drawer.room) }}
             </div>
-            <div><span class="k">阶段</span>{{ drawer.room.stage || '—' }}</div>
+            <div><span class="k">阶段</span>{{ stageLabel(drawer.room.stage) }}</div>
             <div><span class="k">底池</span>{{ drawer.room.pot ?? '—' }}</div>
             <div><span class="k">公共牌</span>{{ boardText(drawer.room.board) }}</div>
             <div>
@@ -671,8 +707,8 @@ onBeforeUnmount(() => {
           <div v-if="!drawer.hands?.length" class="empty small">暂无已落库牌局（需数据库，且打完一手后才有）</div>
           <ul v-else class="mini-list">
             <li v-for="hand in drawer.hands" :key="hand.id">
-              #{{ hand.hand_no }} · {{ formatTime(hand.created_at) }}
-              <div class="meta">板面 {{ handSummary(hand).board }}</div>
+              第 {{ hand.hand_no }} 手 · {{ formatTime(hand.created_at) }}
+              <div class="meta">公共牌 {{ handSummary(hand).board }}</div>
               <div class="meta">玩家 {{ handSummary(hand).players }}</div>
               <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
             </li>
@@ -682,7 +718,7 @@ onBeforeUnmount(() => {
         <template v-if="drawer.type === 'user' && drawer.user">
           <div class="detail-grid">
             <div><span class="k">账号</span>@{{ drawer.user.username }}</div>
-            <div><span class="k">角色</span>{{ drawer.user.role }}</div>
+            <div><span class="k">角色</span>{{ roleLabel(drawer.user.role) }}</div>
             <div><span class="k">状态</span>{{ drawer.user.status === 'active' ? '正常' : '停用' }}</div>
             <div><span class="k">最近登录</span>{{ formatTime(drawer.user.lastLoginAt) }}</div>
           </div>
@@ -725,8 +761,8 @@ onBeforeUnmount(() => {
           </div>
           <ul v-else class="mini-list">
             <li v-for="hand in drawer.hands" :key="hand.id">
-              桌 {{ hand.room_code }} · #{{ hand.hand_no }} · {{ formatTime(hand.created_at) }}
-              <div class="meta">板面 {{ handSummary(hand).board }}</div>
+              桌 {{ hand.room_code }} · 第 {{ hand.hand_no }} 手 · {{ formatTime(hand.created_at) }}
+              <div class="meta">公共牌 {{ handSummary(hand).board }}</div>
               <div class="meta">玩家 {{ handSummary(hand).players }}</div>
               <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
             </li>
@@ -739,14 +775,110 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .admin {
+  position: relative;
+  z-index: 0;
   box-sizing: border-box;
   max-width: 960px;
+  min-height: 100vh;
+  min-height: 100dvh;
   margin: 0 auto;
   padding:
     max(20px, calc(env(safe-area-inset-top, 0px) + 14px))
     max(14px, env(safe-area-inset-right, 0px))
     max(40px, calc(env(safe-area-inset-bottom, 0px) + 20px))
-    max(14px, env(safe-area-inset-left, 0px));
+    max(16px, env(safe-area-inset-left, 0px));
+}
+
+.admin > *:not(.admin-watermark) {
+  position: relative;
+  z-index: 1;
+}
+
+.admin-watermark {
+  position: fixed;
+  inset: -8%;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 70% 50% at 50% 18%, rgba(31, 122, 80, 0.16), transparent 62%),
+    radial-gradient(ellipse 45% 35% at 88% 82%, rgba(226, 191, 114, 0.07), transparent 55%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cg font-family='Georgia,%20Times%20New%20Roman,%20serif' font-size='32'%3E%3Ctext x='24' y='48' fill='rgba(232,237,240,0.11)'%3E%E2%99%A0%3C/text%3E%3Ctext x='118' y='48' fill='rgba(196,91,91,0.14)'%3E%E2%99%A5%3C/text%3E%3Ctext x='70' y='108' fill='rgba(232,237,240,0.11)'%3E%E2%99%A3%3C/text%3E%3Ctext x='164' y='108' fill='rgba(196,91,91,0.14)'%3E%E2%99%A6%3C/text%3E%3Ctext x='24' y='168' fill='rgba(196,91,91,0.12)'%3E%E2%99%A5%3C/text%3E%3Ctext x='118' y='168' fill='rgba(232,237,240,0.11)'%3E%E2%99%A0%3C/text%3E%3C/g%3E%3C/svg%3E");
+  background-size: auto, auto, 200px 200px;
+  background-repeat: no-repeat, no-repeat, repeat;
+  transform: rotate(-9deg);
+  transform-origin: center center;
+}
+
+.admin.is-login {
+  max-width: none;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.login-screen {
+  width: min(420px, calc(100% - 32px));
+  padding:
+    max(24px, env(safe-area-inset-top, 0px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(24px, env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
+}
+
+.login-card {
+  display: grid;
+  gap: 14px;
+  padding: 28px 24px 22px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  background: rgba(14, 20, 17, 0.82);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
+}
+
+.login-lead {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.back-link,
+.back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.back-link {
+  margin-top: 4px;
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.back-btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 14px;
+}
+
+.back-link:hover,
+.back-link:visited,
+.back-link:active,
+.back-btn:hover,
+.back-btn:visited,
+.back-btn:active {
+  color: var(--text);
+  border-color: rgba(226, 191, 114, 0.45);
+  background: rgba(255, 255, 255, 0.08);
+  text-decoration: none;
 }
 
 .admin-head {
@@ -766,9 +898,8 @@ onBeforeUnmount(() => {
 .eyebrow {
   margin: 0 0 4px;
   color: var(--gold);
-  letter-spacing: 0.12em;
-  font-size: 11px;
-  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 12px;
 }
 
 h1 {
@@ -795,13 +926,7 @@ h2 {
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
-}
-
-.link-btn {
-  text-decoration: none;
-  display: inline-flex;
   align-items: center;
-  justify-content: center;
 }
 
 .banner {
@@ -822,6 +947,10 @@ h2 {
 
 .narrow {
   max-width: 440px;
+}
+
+.login-card .form-grid {
+  margin-top: 4px;
 }
 
 .section-head {
