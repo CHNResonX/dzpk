@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { RED_SUITS, formatCard } from '../../shared/cards.js'
 import { useAdminRealtime } from '../stores/adminRealtime'
 import { useAuthStore } from '../stores/auth'
 
@@ -121,23 +122,62 @@ function formatTime(value) {
   }
 }
 
-function boardText(board) {
-  if (!Array.isArray(board) || !board.length) return '—'
-  return board.join(' ')
+function normalizeBoard(board) {
+  if (typeof board === 'string') {
+    try {
+      board = JSON.parse(board)
+    } catch {
+      return []
+    }
+  }
+  return Array.isArray(board) ? board : []
+}
+
+function formatBoardCards(board) {
+  const cards = normalizeBoard(board)
+  if (!cards.length) return []
+  return cards.map((code) => ({
+    text: formatCard(code),
+    red: RED_SUITS.has(code?.[1]),
+  }))
+}
+
+function playerLabel(player) {
+  if (!player) return '?'
+  return `${player.name || '?'}${player.bot ? '(机)' : ''}`
 }
 
 function handSummary(hand) {
   const result = hand?.result || {}
+  const players = Array.isArray(result.players) ? result.players : []
+  const nameById = new Map(players.map((p) => [p.playerId, playerLabel(p)]))
   const pots = Array.isArray(result.pots) ? result.pots : []
   const winners = pots
     .flatMap((p) => p.winners || [])
-    .map((w) => (typeof w === 'string' ? w : w?.name || w?.seat))
+    .map((w) => {
+      if (typeof w === 'string') return nameById.get(w) || w
+      if (w?.name) return `${w.name}${w.bot ? '(机)' : ''}`
+      if (w?.id) return nameById.get(w.id) || w.name || w.id
+      if (w?.playerId) return nameById.get(w.playerId) || w.name || w.playerId
+      if (w?.seat != null) return `${Number(w.seat) + 1}号`
+      return null
+    })
     .filter(Boolean)
-  const players = Array.isArray(result.players) ? result.players : []
   return {
     winners: winners.length ? [...new Set(winners)].join('、') : result.byFold ? '弃牌获胜' : '—',
-    players: players.map((p) => `${p.name || '?'}${p.bot ? '(机)' : ''}`).join('、') || '—',
-    board: boardText(hand?.board),
+    players: players.map(playerLabel).join('、') || '—',
+    board: formatBoardCards(hand?.board),
+  }
+}
+
+async function refreshHistoryRooms({ quiet = true } = {}) {
+  if (!auth.isAdmin) return
+  try {
+    // 拉全量牌桌，再筛出已离线的，避免退出对局后只靠实时列表导致「消失」
+    const r = await auth.adminFetch('/api/admin/rooms?limit=100')
+    historyRooms.value = (r.rooms || []).filter((row) => !row.online && !row.live)
+  } catch (e) {
+    if (!quiet) error.value = e.message
   }
 }
 
@@ -162,13 +202,12 @@ async function loadMeta({ quiet = false } = {}) {
       auth.adminFetch(
         `/api/admin/users?limit=100&q=${encodeURIComponent(userQuery.value || '')}`,
       ),
-      auth.adminFetch('/api/admin/rooms?status=closed&limit=100').catch(() => ({ rooms: [] })),
+      refreshHistoryRooms({ quiet: true }),
     ]
-    const [s, i, u, r] = await Promise.all(requests)
+    const [s, i, u] = await Promise.all(requests)
     stats.value = s
     invites.value = i.invites || []
     users.value = u.users || []
-    historyRooms.value = (r.rooms || []).filter((row) => !row.online && !row.live)
     metaSyncedAt.value = new Date()
     startRealtime()
   } catch (e) {
@@ -405,9 +444,19 @@ watch(
   },
 )
 
+watch(
+  () => realtime.liveRooms.map((r) => r.code).join(','),
+  (now, prev) => {
+    if (!auth.isAdmin) return
+    if (now === prev) return
+    // 有人退出导致牌桌从实时列表消失时，立刻补拉历史，避免「退出就没了」
+    refreshHistoryRooms({ quiet: true })
+  },
+)
+
 watch(tab, () => {
   if (!auth.isAdmin) return
-  if (tab.value === 'users' || tab.value === 'invites' || tab.value === 'overview') {
+  if (tab.value === 'users' || tab.value === 'invites' || tab.value === 'overview' || tab.value === 'rooms') {
     loadMeta({ quiet: true })
   }
 })
@@ -621,7 +670,7 @@ onBeforeUnmount(() => {
       <section v-if="tab === 'rooms'" class="panel">
         <div class="section-head">
           <h2>牌桌</h2>
-          <p class="muted">点击一行查看座位与牌局记录；强制关闭会提示桌内玩家</p>
+          <p class="muted">在线桌实时更新；退出后仍保留已关闭历史，可点进看牌局记录</p>
         </div>
         <form class="toolbar" @submit.prevent="loadAll()">
           <label class="field-sm">
@@ -717,7 +766,18 @@ onBeforeUnmount(() => {
               </div>
               <div><span class="k">阶段</span>{{ stageLabel(drawer.room.stage) }}</div>
               <div><span class="k">底池</span>{{ drawer.room.pot ?? '—' }}</div>
-              <div><span class="k">公共牌</span>{{ boardText(drawer.room.board) }}</div>
+              <div>
+                <span class="k">公共牌</span>
+                <span v-if="!formatBoardCards(drawer.room.board).length">—</span>
+                <span v-else class="card-row">
+                  <span
+                    v-for="(card, idx) in formatBoardCards(drawer.room.board)"
+                    :key="`${card.text}-${idx}`"
+                    class="card-chip"
+                    :class="{ red: card.red }"
+                  >{{ card.text }}</span>
+                </span>
+              </div>
               <div>
                 <span class="k">房主</span>
                 {{ drawer.room.host_display_name || drawer.room.host_username || '—' }}
@@ -752,7 +812,18 @@ onBeforeUnmount(() => {
             <ul v-else class="mini-list">
               <li v-for="hand in drawer.hands" :key="hand.id">
                 第 {{ hand.hand_no }} 手 · {{ formatTime(hand.created_at) }}
-                <div class="meta">公共牌 {{ handSummary(hand).board }}</div>
+                <div class="meta card-meta">
+                  公共牌
+                  <span v-if="!handSummary(hand).board.length">—</span>
+                  <span v-else class="card-row">
+                    <span
+                      v-for="(card, idx) in handSummary(hand).board"
+                      :key="`${hand.id}-${idx}`"
+                      class="card-chip"
+                      :class="{ red: card.red }"
+                    >{{ card.text }}</span>
+                  </span>
+                </div>
                 <div class="meta">玩家 {{ handSummary(hand).players }}</div>
                 <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
               </li>
@@ -811,7 +882,18 @@ onBeforeUnmount(() => {
                 @click="openRoomDetail(hand.room_code, { push: true })"
               >
                 桌 {{ hand.room_code }} · 第 {{ hand.hand_no }} 手 · {{ formatTime(hand.created_at) }}
-                <div class="meta">公共牌 {{ handSummary(hand).board }}</div>
+                <div class="meta card-meta">
+                  公共牌
+                  <span v-if="!handSummary(hand).board.length">—</span>
+                  <span v-else class="card-row">
+                    <span
+                      v-for="(card, idx) in handSummary(hand).board"
+                      :key="`${hand.id}-u-${idx}`"
+                      class="card-chip"
+                      :class="{ red: card.red }"
+                    >{{ card.text }}</span>
+                  </span>
+                </div>
                 <div class="meta">玩家 {{ handSummary(hand).players }}</div>
                 <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
               </li>
@@ -1344,6 +1426,40 @@ input:focus {
   margin-bottom: 4px;
   color: var(--text-dim);
   font-size: 11px;
+}
+
+.card-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.card-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.1em;
+  padding: 2px 7px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f2f4ef;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.card-chip.red {
+  color: #ff7b7b;
+  border-color: rgba(255, 123, 123, 0.35);
+}
+
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
 
 .block-title {

@@ -1270,7 +1270,24 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
           roomCode: room.code,
           handNo: room.hand.id,
           board: room.hand.board,
-          result: { ...room.hand.result, players: participants },
+          result: {
+            ...room.hand.result,
+            players: participants,
+            // Persist winner names so admin history does not show raw bot/player ids.
+            pots: (room.hand.result.pots || []).map((pot) => ({
+              ...pot,
+              winners: (pot.winners || []).map((id) => {
+                const p = room.players.get(id)
+                const state = room.hand.players.get(id)
+                return {
+                  id,
+                  name: p?.name || '已离开',
+                  bot: Boolean(p?.bot),
+                  seat: state?.seat ?? p?.seat ?? null,
+                }
+              }),
+            })),
+          },
         }).catch((error) => console.error('[dzpk] hand record db', error))
       }
     }
