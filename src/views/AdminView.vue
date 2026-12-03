@@ -649,127 +649,129 @@ onBeforeUnmount(() => {
     </template>
     </template>
 
-    <div v-if="drawer" class="modal-root" @click.self="closeDrawer">
-      <section class="modal" role="dialog" aria-modal="true">
-        <header class="modal-head">
-          <div>
-            <p class="eyebrow">{{ drawer.type === 'room' ? '牌桌详情' : '用户详情' }}</p>
-            <h2>
-              <template v-if="drawer.type === 'room'">{{ drawer.code }}</template>
-              <template v-else>{{ drawer.user?.displayName || '加载中…' }}</template>
-            </h2>
-          </div>
-          <button type="button" class="ghost" @click="closeDrawer">关闭</button>
-        </header>
-
-        <p v-if="drawer.loading" class="muted">加载中…</p>
-        <p v-if="drawer.error" class="error">{{ drawer.error }}</p>
-
-        <template v-if="drawer.type === 'room' && drawer.room">
-          <div class="detail-grid">
-            <div><span class="k">模式</span>{{ modeLabel(drawer.room.mode) }}</div>
+    <Teleport to="body">
+      <div v-if="drawer" class="modal-root" @click.self="closeDrawer">
+        <section class="modal" role="dialog" aria-modal="true">
+          <header class="modal-head">
             <div>
-              <span class="k">状态</span>{{ statusLabel(drawer.room.status, drawer.room) }}
+              <p class="eyebrow">{{ drawer.type === 'room' ? '牌桌详情' : '用户详情' }}</p>
+              <h2>
+                <template v-if="drawer.type === 'room'">{{ drawer.code }}</template>
+                <template v-else>{{ drawer.user?.displayName || '加载中…' }}</template>
+              </h2>
             </div>
-            <div><span class="k">阶段</span>{{ stageLabel(drawer.room.stage) }}</div>
-            <div><span class="k">底池</span>{{ drawer.room.pot ?? '—' }}</div>
-            <div><span class="k">公共牌</span>{{ boardText(drawer.room.board) }}</div>
-            <div>
-              <span class="k">房主</span>
-              {{ drawer.room.host_display_name || drawer.room.host_username || '—' }}
+            <button type="button" class="ghost" @click="closeDrawer">关闭</button>
+          </header>
+
+          <p v-if="drawer.loading" class="muted">加载中…</p>
+          <p v-if="drawer.error" class="error">{{ drawer.error }}</p>
+
+          <template v-if="drawer.type === 'room' && drawer.room">
+            <div class="detail-grid">
+              <div><span class="k">模式</span>{{ modeLabel(drawer.room.mode) }}</div>
+              <div>
+                <span class="k">状态</span>{{ statusLabel(drawer.room.status, drawer.room) }}
+              </div>
+              <div><span class="k">阶段</span>{{ stageLabel(drawer.room.stage) }}</div>
+              <div><span class="k">底池</span>{{ drawer.room.pot ?? '—' }}</div>
+              <div><span class="k">公共牌</span>{{ boardText(drawer.room.board) }}</div>
+              <div>
+                <span class="k">房主</span>
+                {{ drawer.room.host_display_name || drawer.room.host_username || '—' }}
+              </div>
             </div>
-          </div>
 
-          <button
-            v-if="drawer.room.online || drawer.room.live"
-            type="button"
-            class="ghost danger-btn full"
-            :disabled="closingCode === drawer.code"
-            @click="closeRoom(drawer.code)"
-          >
-            {{ closingCode === drawer.code ? '关闭中…' : '强制关闭此桌' }}
-          </button>
-
-          <h3 class="block-title">座位</h3>
-          <ul class="mini-list">
-            <li v-for="seat in drawer.room.seats || []" :key="seat.index">
-              <template v-if="seat.empty">{{ seat.index + 1 }} 号空位</template>
-              <template v-else>
-                {{ seat.index + 1 }} · {{ seat.name }}
-                {{ seat.bot ? '（机）' : '' }}
-                · {{ seat.stack }}
-                · {{ seat.connected ? '在线' : '离线' }}
-              </template>
-            </li>
-          </ul>
-
-          <h3 class="block-title">最近牌局</h3>
-          <div v-if="!drawer.hands?.length" class="empty small">暂无已落库牌局（需数据库，且打完一手后才有）</div>
-          <ul v-else class="mini-list">
-            <li v-for="hand in drawer.hands" :key="hand.id">
-              第 {{ hand.hand_no }} 手 · {{ formatTime(hand.created_at) }}
-              <div class="meta">公共牌 {{ handSummary(hand).board }}</div>
-              <div class="meta">玩家 {{ handSummary(hand).players }}</div>
-              <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
-            </li>
-          </ul>
-        </template>
-
-        <template v-if="drawer.type === 'user' && drawer.user">
-          <div class="detail-grid">
-            <div><span class="k">账号</span>@{{ drawer.user.username }}</div>
-            <div><span class="k">角色</span>{{ roleLabel(drawer.user.role) }}</div>
-            <div><span class="k">状态</span>{{ drawer.user.status === 'active' ? '正常' : '停用' }}</div>
-            <div><span class="k">最近登录</span>{{ formatTime(drawer.user.lastLoginAt) }}</div>
-          </div>
-
-          <div class="row-actions spread">
             <button
-              v-if="drawer.user.status === 'active' && drawer.user.role !== 'admin'"
+              v-if="drawer.room.online || drawer.room.live"
               type="button"
-              class="ghost danger-btn"
-              @click="setStatus(drawer.user.id, 'disabled')"
+              class="ghost danger-btn full"
+              :disabled="closingCode === drawer.code"
+              @click="closeRoom(drawer.code)"
             >
-              停用账号
+              {{ closingCode === drawer.code ? '关闭中…' : '强制关闭此桌' }}
             </button>
-            <button
-              v-else-if="drawer.user.status === 'disabled'"
-              type="button"
-              class="ghost"
-              @click="setStatus(drawer.user.id, 'active')"
-            >
-              启用账号
-            </button>
-          </div>
 
-          <h3 class="block-title">主持过的牌桌</h3>
-          <div v-if="!drawer.hostedRooms?.length" class="empty small">暂无</div>
-          <ul v-else class="mini-list">
-            <li
-              v-for="r in drawer.hostedRooms"
-              :key="r.id"
-              class="linkish"
-              @click="openRoomDetail(r.code)"
-            >
-              {{ r.code }} · {{ modeLabel(r.mode) }} · {{ statusLabel(r.status, r) }}
-            </li>
-          </ul>
+            <h3 class="block-title">座位</h3>
+            <ul class="mini-list">
+              <li v-for="seat in drawer.room.seats || []" :key="seat.index">
+                <template v-if="seat.empty">{{ seat.index + 1 }} 号空位</template>
+                <template v-else>
+                  {{ seat.index + 1 }} · {{ seat.name }}
+                  {{ seat.bot ? '（机）' : '' }}
+                  · {{ seat.stack }}
+                  · {{ seat.connected ? '在线' : '离线' }}
+                </template>
+              </li>
+            </ul>
 
-          <h3 class="block-title">历史对局</h3>
-          <div v-if="!drawer.hands?.length" class="empty small">
-            暂无记录。新打完的牌局会按账号归档；旧数据可能没有用户关联。
-          </div>
-          <ul v-else class="mini-list">
-            <li v-for="hand in drawer.hands" :key="hand.id">
-              桌 {{ hand.room_code }} · 第 {{ hand.hand_no }} 手 · {{ formatTime(hand.created_at) }}
-              <div class="meta">公共牌 {{ handSummary(hand).board }}</div>
-              <div class="meta">玩家 {{ handSummary(hand).players }}</div>
-              <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
-            </li>
-          </ul>
-        </template>
-      </section>
-    </div>
+            <h3 class="block-title">最近牌局</h3>
+            <div v-if="!drawer.hands?.length" class="empty small">暂无已落库牌局（需数据库，且打完一手后才有）</div>
+            <ul v-else class="mini-list">
+              <li v-for="hand in drawer.hands" :key="hand.id">
+                第 {{ hand.hand_no }} 手 · {{ formatTime(hand.created_at) }}
+                <div class="meta">公共牌 {{ handSummary(hand).board }}</div>
+                <div class="meta">玩家 {{ handSummary(hand).players }}</div>
+                <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
+              </li>
+            </ul>
+          </template>
+
+          <template v-if="drawer.type === 'user' && drawer.user">
+            <div class="detail-grid">
+              <div><span class="k">账号</span>@{{ drawer.user.username }}</div>
+              <div><span class="k">角色</span>{{ roleLabel(drawer.user.role) }}</div>
+              <div><span class="k">状态</span>{{ drawer.user.status === 'active' ? '正常' : '停用' }}</div>
+              <div><span class="k">最近登录</span>{{ formatTime(drawer.user.lastLoginAt) }}</div>
+            </div>
+
+            <div class="row-actions spread">
+              <button
+                v-if="drawer.user.status === 'active' && drawer.user.role !== 'admin'"
+                type="button"
+                class="ghost danger-btn"
+                @click="setStatus(drawer.user.id, 'disabled')"
+              >
+                停用账号
+              </button>
+              <button
+                v-else-if="drawer.user.status === 'disabled'"
+                type="button"
+                class="ghost"
+                @click="setStatus(drawer.user.id, 'active')"
+              >
+                启用账号
+              </button>
+            </div>
+
+            <h3 class="block-title">主持过的牌桌</h3>
+            <div v-if="!drawer.hostedRooms?.length" class="empty small">暂无</div>
+            <ul v-else class="mini-list">
+              <li
+                v-for="r in drawer.hostedRooms"
+                :key="r.id"
+                class="linkish"
+                @click="openRoomDetail(r.code)"
+              >
+                {{ r.code }} · {{ modeLabel(r.mode) }} · {{ statusLabel(r.status, r) }}
+              </li>
+            </ul>
+
+            <h3 class="block-title">历史对局</h3>
+            <div v-if="!drawer.hands?.length" class="empty small">
+              暂无记录。新打完的牌局会按账号归档；旧数据可能没有用户关联。
+            </div>
+            <ul v-else class="mini-list">
+              <li v-for="hand in drawer.hands" :key="hand.id">
+                桌 {{ hand.room_code }} · 第 {{ hand.hand_no }} 手 · {{ formatTime(hand.created_at) }}
+                <div class="meta">公共牌 {{ handSummary(hand).board }}</div>
+                <div class="meta">玩家 {{ handSummary(hand).players }}</div>
+                <div class="meta">胜者 {{ handSummary(hand).winners }}</div>
+              </li>
+            </ul>
+          </template>
+        </section>
+      </div>
+    </Teleport>
   </main>
 </template>
 
@@ -789,7 +791,7 @@ onBeforeUnmount(() => {
     max(16px, env(safe-area-inset-left, 0px));
 }
 
-.admin > *:not(.admin-watermark) {
+.admin > *:not(.admin-watermark):not(.modal-root) {
   position: relative;
   z-index: 1;
 }
@@ -1231,9 +1233,10 @@ input:focus {
 .modal-root {
   position: fixed;
   inset: 0;
-  z-index: 40;
-  display: grid;
-  place-items: center;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding:
     max(16px, env(safe-area-inset-top, 0px))
     max(16px, env(safe-area-inset-right, 0px))
@@ -1246,7 +1249,8 @@ input:focus {
 
 .modal {
   width: min(560px, 100%);
-  max-height: min(860px, calc(100dvh - 32px));
+  max-height: min(820px, calc(100dvh - 32px));
+  margin: auto;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   box-sizing: border-box;
