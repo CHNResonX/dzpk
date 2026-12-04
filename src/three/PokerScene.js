@@ -8,7 +8,7 @@ import { playSound, unlockAudio } from '../audio/sfx.js'
 import { PrefKey, getJson, setJson } from '../prefs.js'
 import { PLAYER_LABEL_HEIGHT, PlayerFigure } from './playerFigure.js'
 import { createBackdrop } from './backdrop.js'
-import { createSky, getSavedSkyMode, saveSkyMode } from './sky.js'
+import { createSky } from './sky.js'
 import {
   CARD_SIZE,
   CARD_THICKNESS,
@@ -51,7 +51,15 @@ const SHUFFLE_MAX_CHARGES = 10
 const SHUFFLE_REFILL_MS = 30_000
 import { createChair } from './chair.js'
 import { createDealer } from './dealer.js'
-import { isLowPowerGpu, renderPixelRatio, shadowMapSize } from './graphicsQuality.js'
+import {
+  cardAnisotropyCap,
+  enableSceneShadows,
+  isLowPowerGpu,
+  preferAntialias,
+  renderPixelRatio,
+  shadowMapSize,
+  skyPropCounts,
+} from './graphicsQuality.js'
 import { createHourglass } from './hourglass.js'
 import { enrichSeatLayout, resetSlotAssign } from './seatSlots.js'
 
@@ -169,6 +177,16 @@ const FAR_BOARD_SCALE = BOARD.scale * 1.28
 const FAR_BOARD_TILT = 0.88
 const SHOWDOWN_TILT = 0.95
 const SHOWDOWN_SCALE = 1.22
+/** Phone / short landscape: hole + board cards read small on a short FOV — bump modestly. */
+const MOBILE_CARD_SCALE = 1.18
+const MOBILE_OTHER_HOLE_SCALE = 1.12
+const MOBILE_TABLE_MQ =
+  '(max-width: 760px), ((orientation: landscape) and (max-height: 520px))'
+
+function isMobileTableView() {
+  if (typeof window === 'undefined' || !window.matchMedia) return false
+  return window.matchMedia(MOBILE_TABLE_MQ).matches
+}
 /** How long each player stays on screen during the showdown tour. */
 const SHOWDOWN_STOP_MS = 3200
 /**
@@ -396,7 +414,7 @@ function createButtonDisc() {
 }
 
 export class PokerScene {
-  constructor(container, { onSeatClick, onWatchSeat, onDealerClick, onChipPlay } = {}) {
+  constructor(container, { onSeatClick, onWatchSeat, onDealerClick, onChipPlay, onShuffleUi } = {}) {
     // Table always uses bundled seat-slot JSON — ignore in-memory lab edits.
     resetSlotAssign()
     this.container = container
@@ -404,6 +422,7 @@ export class PokerScene {
     this.onWatchSeat = onWatchSeat
     this.onDealerClick = onDealerClick
     this.onChipPlay = onChipPlay
+    this.onShuffleUi = onShuffleUi
     this.time = 0
     this.lastFrame = performance.now()
     this.tweens = []
@@ -477,16 +496,22 @@ export class PokerScene {
     this.tuneResetPending = false
 
     const lowGpu = isLowPowerGpu()
+    const sceneShadows = enableSceneShadows()
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !lowGpu,
+      antialias: preferAntialias(),
       powerPreference: lowGpu ? 'low-power' : 'high-performance',
     })
     this.renderer.setPixelRatio(renderPixelRatio())
-    this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = lowGpu ? THREE.BasicShadowMap : THREE.PCFShadowMap
+    // Mobile: skip shadow maps entirely — characters/chairs already soft; keep cards/chips sharp.
+    this.renderer.shadowMap.enabled = sceneShadows
+    this.renderer.shadowMap.type = sceneShadows
+      ? lowGpu
+        ? THREE.BasicShadowMap
+        : THREE.PCFShadowMap
+      : THREE.BasicShadowMap
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.1
-    setCardAnisotropy(this.renderer.capabilities.getMaxAnisotropy())
+    setCardAnisotropy(cardAnisotropyCap(this.renderer.capabilities.getMaxAnisotropy()))
     container.appendChild(this.renderer.domElement)
 
     this.labelRenderer = new CSS2DRenderer()
@@ -565,18 +590,25 @@ export class PokerScene {
     const spot = new THREE.SpotLight(0xfff1d6, 68, 0, 0.72, 0.6, 2)
     spot.position.set(0, 5.6, 0.4)
     spot.target.position.set(0, TABLE.height, 0)
-    spot.castShadow = true
-    const mapSize = shadowMapSize()
-    spot.shadow.mapSize.set(mapSize, mapSize)
-    spot.shadow.bias = -0.0004
+    const sceneShadows = enableSceneShadows()
+    spot.castShadow = sceneShadows
+    if (sceneShadows) {
+      const mapSize = shadowMapSize()
+      spot.shadow.mapSize.set(mapSize, mapSize)
+      spot.shadow.bias = -0.0004
+    }
     scene.add(spot, spot.target)
 
-    const dealerFill = new THREE.SpotLight(0xffe0d0, 14, 0, 0.5, 0.6, 2)
-    dealerFill.position.set(0, 2.6, 0.6)
-    dealerFill.target.position.set(0, 1.2, DEALER_Z)
-    scene.add(dealerFill, dealerFill.target)
+    // Extra dealer fill is nice on PC; skip on phones to cut light cost.
+    if (!isLowPowerGpu()) {
+      const dealerFill = new THREE.SpotLight(0xffe0d0, 14, 0, 0.5, 0.6, 2)
+      dealerFill.position.set(0, 2.6, 0.6)
+      dealerFill.target.position.set(0, 1.2, DEALER_Z)
+      scene.add(dealerFill, dealerFill.target)
+    }
 
-    this.sky = createSky({ mode: getSavedSkyMode() })
+    // Formal table always uses night sky (day/night toggle removed from settings).
+    this.sky = createSky({ mode: 'night', ...skyPropCounts() })
     this.sky.userData.bindScene(scene, { renderer: this.renderer, hemi: this.hemi })
     scene.add(this.sky)
 
@@ -775,12 +807,28 @@ export class PokerScene {
     return this.mySeat !== null ? this.mySeat : this.watchSeat
   }
 
+  /**
+   * Hide the figure/nameplate for the seat we're looking from — immediately,
+   * so a watch/sit switch never shows a flash of the hero model in frame.
+   */
+  syncViewSeatFigures() {
+    const view = this.viewSeat()
+    for (let i = 0; i < this.seatViews.length; i++) {
+      const seatView = this.seatViews[i]
+      if (!seatView) continue
+      const hide = view !== null && i === view
+      seatView.avatar?.setHidden(hide)
+      if (seatView.label) seatView.label.visible = !hide
+    }
+  }
+
   /** Spectate from a seated player's angle, or `null` for free bird's-eye orbit. */
   setWatchSeat(seat) {
     const next = seat === null || seat === undefined ? null : Number(seat)
     if (this.mySeat !== null) return
     if (this.watchSeat === next) return
     this.watchSeat = Number.isFinite(next) ? next : null
+    this.syncViewSeatFigures()
     this.aimCamera()
     this.resumeDealCameraIfNeeded()
     this.syncBoardViewStyle()
@@ -792,6 +840,7 @@ export class PokerScene {
     if (state.mySeat !== this.mySeat) {
       this.mySeat = state.mySeat
       if (this.mySeat !== null) this.watchSeat = null
+      this.syncViewSeatFigures()
       this.aimCamera()
       this.resumeDealCameraIfNeeded()
       this.syncBoardViewStyle()
@@ -1089,22 +1138,26 @@ export class PokerScene {
     if (key === this.shuffleUiKey) return
     this.shuffleUiKey = key
 
+    let label = `洗 ${charges}/${SHUFFLE_MAX_CHARGES}`
+    let title = `两摞交替叠成一摞（F / H）· 剩余 ${charges} 次`
+    let disabled = false
+    if (charges <= 0) {
+      label = waitSec > 0 ? `洗 ${waitSec}s` : `洗 0/${SHUFFLE_MAX_CHARGES}`
+      title =
+        waitSec > 0
+          ? `${waitSec} 秒后恢复 1 次（最多 ${SHUFFLE_MAX_CHARGES} 次）`
+          : `次数已用完，每 ${SHUFFLE_REFILL_MS / 1000} 秒恢复 1 次`
+      disabled = true
+    }
+
     for (const view of this.seatViews) {
       const btn = view.shuffleBtn
       if (!btn) continue
-      if (charges > 0) {
-        btn.textContent = `洗 ${charges}/${SHUFFLE_MAX_CHARGES}`
-        btn.title = `两摞交替叠成一摞（F / H）· 剩余 ${charges} 次`
-        btn.disabled = false
-      } else {
-        btn.textContent = waitSec > 0 ? `洗 ${waitSec}s` : `洗 0/${SHUFFLE_MAX_CHARGES}`
-        btn.title =
-          waitSec > 0
-            ? `${waitSec} 秒后恢复 1 次（最多 ${SHUFFLE_MAX_CHARGES} 次）`
-            : `次数已用完，每 ${SHUFFLE_REFILL_MS / 1000} 秒恢复 1 次`
-        btn.disabled = true
-      }
+      btn.textContent = label
+      btn.title = title
+      btn.disabled = disabled
     }
+    this.onShuffleUi?.({ label, title, disabled, charges, waitSec })
   }
 
   /**
@@ -1442,6 +1495,7 @@ export class PokerScene {
     else if (taken && !seat.connected) tag = '离线'
     else if (taken && seat.playerId === hostId) tag = '房主'
     else if (!taken && this.mySeat === null) tag = '点击入座'
+    else if (!taken && this.mySeat !== null) tag = '点击换座'
 
     view.numberEl.textContent = String(seat.index + 1)
     view.nameEl.textContent = taken ? seat.name : '空位'
@@ -2149,18 +2203,30 @@ export class PokerScene {
     return { position, yaw, tilt, roll, scale }
   }
 
+  /** Phone table chrome shares the lobby/table mobile breakpoint. */
+  mobileCardBoost(mine = true) {
+    if (!isMobileTableView()) return 1
+    return mine ? MOBILE_CARD_SCALE : MOBILE_OTHER_HOLE_SCALE
+  }
+
+  withMobileCardScale(placement, mine = true) {
+    const boost = this.mobileCardBoost(mine)
+    if (boost === 1 || !placement) return placement
+    return { ...placement, scale: (placement.scale ?? 1) * boost }
+  }
+
   myHoleFlatPlacement(layout, slot) {
     // Lab-tuned flat keyframes (seat-relative); falls back only if missing.
-    return flatKeyframePlacement(layout, slot)
+    return this.withMobileCardScale(flatKeyframePlacement(layout, slot), true)
   }
 
   myHoleRestPlacement(layout, slot) {
-    return restKeyframePlacement(layout, slot)
+    return this.withMobileCardScale(restKeyframePlacement(layout, slot), true)
   }
 
   /** 咪牌 hold pose from lab peek keyframes (+ mesh bend separately). */
   myHolePeekPlacement(layout, slot, _amount = 0) {
-    return peekKeyframePlacement(layout, slot)
+    return this.withMobileCardScale(peekKeyframePlacement(layout, slot), true)
   }
 
   /** Hole cards sit in this seat’s own apron; mine use flat or resting pose. */
@@ -2178,9 +2244,11 @@ export class PokerScene {
     const layout = getSeatLayout(seat, CARD_Y)
     const yaw = layout.holeYaw ?? layout.yaw
     const position = layout.hole.clone()
-    const spread = (slot - 0.5) * CARD_SIZE.width * 0.98
+    const boost = this.mobileCardBoost(false)
+    const scale = 1 * boost
+    const spread = (slot - 0.5) * CARD_SIZE.width * scale * 0.98
     position.addScaledVector(layout.tangent, spread)
-    return { position, yaw, tilt: 0, scale: 1 }
+    return { position, yaw, tilt: 0, scale }
   }
 
   clearMyHolePeekTimer() {
@@ -2278,10 +2346,11 @@ export class PokerScene {
 
   /** Board scale/tilt depend on whether this seat is far along the long rail. */
   boardViewStyle(seat = this.viewSeat()) {
+    const boost = this.mobileCardBoost(true)
     if (seat !== null && FAR_BOARD_SEATS.has(seat)) {
-      return { scale: FAR_BOARD_SCALE, tilt: FAR_BOARD_TILT }
+      return { scale: FAR_BOARD_SCALE * boost, tilt: FAR_BOARD_TILT }
     }
-    return { scale: BOARD_SCALE, tilt: seat === null ? 0 : BOARD_TILT }
+    return { scale: BOARD_SCALE * boost, tilt: seat === null ? 0 : BOARD_TILT }
   }
 
   /** Seated players see the board lifted slightly at the far edge so it reads at a glance. */
@@ -2613,7 +2682,7 @@ export class PokerScene {
     const layout = getSeatLayout(seat, CARD_Y)
     const { tangent, inward, eye } = this.showdownRowFrame(seat)
     const mine = seat === this.mySeat
-    const scale = MY_HOLE_REST.scale
+    const scale = MY_HOLE_REST.scale * this.mobileCardBoost(mine)
     // Room for the gold rim so neighbouring cards don't cut through each other.
     const spacing = CARD_SIZE.width * scale * 1.2
     const center = layout.hole.clone().addScaledVector(inward, mine ? 0.08 : 0.04)
@@ -2631,7 +2700,7 @@ export class PokerScene {
     const layout = getSeatLayout(seat, CARD_Y)
     const { tangent, inward, eye } = this.showdownRowFrame(seat)
     const mine = seat === this.mySeat
-    const scale = mine ? MY_HOLE_REST.scale : 1.28
+    const scale = (mine ? MY_HOLE_REST.scale : 1.28) * this.mobileCardBoost(mine)
     const spacing = CARD_SIZE.width * scale * (mine ? 1.2 : 1.18)
     const center = layout.hole.clone().addScaledVector(inward, mine ? 0.42 : 0.3)
     const position = center.clone().addScaledVector(tangent, (slot - 0.5) * spacing)
@@ -3336,17 +3405,6 @@ export class PokerScene {
     const empty = seat !== null && this.seatViews[seat].status === 'empty'
     const watchable = this.mySeat === null && seat !== null && this.seatViews[seat].status !== 'empty'
     this.renderer.domElement.style.cursor = empty || watchable ? 'pointer' : ''
-  }
-
-  /** Client-local day / night sky (persisted). */
-  setSkyMode(mode) {
-    const next = saveSkyMode(mode)
-    this.sky?.userData.setMode?.(next)
-    return next
-  }
-
-  getSkyMode() {
-    return this.sky?.userData.getMode?.() ?? getSavedSkyMode()
   }
 
   resize() {

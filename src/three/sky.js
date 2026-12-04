@@ -171,8 +171,12 @@ export function createSky(options = {}) {
   if (options.starCount != null) SKY.starCount = options.starCount
   if (options.brightness != null) SKY.brightness = options.brightness
 
+  const lowSky = SKY.cloudCount <= 5 || SKY.starCount <= 200
   const domeMat = makeDomeMaterial(NIGHT.zenith, NIGHT.horizon)
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(46, 32, 20), domeMat)
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(46, lowSky ? 16 : 32, lowSky ? 12 : 20),
+    domeMat,
+  )
   dome.renderOrder = -10
   group.add(dome)
 
@@ -180,7 +184,7 @@ export function createSky(options = {}) {
   const dayLayer = new THREE.Group()
   dayLayer.name = 'sky-day'
   const sun = new THREE.Mesh(
-    new THREE.SphereGeometry(1.15, 24, 18),
+    new THREE.SphereGeometry(1.15, lowSky ? 12 : 24, lowSky ? 10 : 18),
     new THREE.MeshBasicMaterial({ color: 0xfff2b0 }),
   )
   sun.position.set(18, 22, -12)

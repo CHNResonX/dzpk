@@ -7,7 +7,6 @@ import { stopSpeech, unlockSpeech, speakCalloutNow, calloutForAction } from '../
 import { isMuted, setMuted, unlockAudio } from '../audio/sfx.js'
 import ActionBar from '../components/ActionBar.vue'
 import ActionCallout from '../components/ActionCallout.vue'
-import AvatarPanel from '../components/AvatarPanel.vue'
 import CharacterPicker from '../components/CharacterPicker.vue'
 import CoachPanel from '../components/CoachPanel.vue'
 import SettingsPanel from '../components/SettingsPanel.vue'
@@ -15,7 +14,6 @@ import { PrefKey, getFlag, setFlag } from '../prefs.js'
 import { useAuthStore } from '../stores/auth'
 import { useRoomStore } from '../stores/room'
 import { PokerScene } from '../three/PokerScene'
-import { getSavedSkyMode } from '../three/sky.js'
 import { usePanelOpen } from '../ui/panelOpen.js'
 
 const route = useRoute()
@@ -36,7 +34,6 @@ const reconnectLabel = computed(
 // null = closed, { seat } = choosing before sitting, { seat: null } = changing character.
 const picking = ref(null)
 const muted = ref(isMuted())
-const skyMode = ref(getSavedSkyMode())
 const learnMode = ref(getFlag(PrefKey.learnMode, false))
 const termHints = ref(getFlag(PrefKey.termHints, false))
 const rosterOpen = ref(false)
@@ -55,14 +52,7 @@ const portraitPhone = ref(false)
 let landscapeMq = null
 let touchGameMq = null
 let portraitMq = null
-const compactHudDefault = (() => {
-  if (typeof window === 'undefined' || !window.matchMedia) return false
-  return window.matchMedia(
-    '(max-width: 720px), ((orientation: landscape) and (max-height: 600px)), ((hover: none) and (max-width: 1100px))',
-  ).matches
-})()
 const showRotateGate = computed(() => touchGame.value && portraitPhone.value)
-const { open: watchBarOpen, toggle: toggleWatchBar } = usePanelOpen('watchBar', !compactHudDefault)
 /** Desktop roster body; default collapsed so it doesn't cover the table. */
 const { open: rosterPanelOpen, toggle: toggleRosterPanel } = usePanelOpen('roster', false)
 /** In-table camera pose tuner for copying best seats to the agent. */
@@ -80,7 +70,8 @@ function setWatchSeat(seat) {
 }
 
 function canTuneCamera() {
-  return store.mySeat !== null || watchSeat.value !== null
+  // Lab tool only — hide on the live / production build.
+  return import.meta.env.DEV && (store.mySeat !== null || watchSeat.value !== null)
 }
 
 function refreshCameraTunePreview() {
@@ -174,10 +165,6 @@ function toggleMute() {
   }
 }
 
-function setSkyMode(mode) {
-  skyMode.value = scene?.setSkyMode?.(mode) ?? mode
-}
-
 function setLearnMode(on) {
   learnMode.value = Boolean(on)
   setFlag(PrefKey.learnMode, learnMode.value)
@@ -229,10 +216,6 @@ const boardSlots = computed(() => {
       red: RED_SUITS.has(suit),
     }
   })
-})
-const inviteUrl = computed(() => {
-  const base = store.shareUrls[0] ?? location.origin
-  return `${base}/table/${code.value}`
 })
 const handLive = computed(() => stage.value !== 'idle' && stage.value !== 'showdown')
 const game = computed(() => room.value?.game ?? null)
@@ -372,6 +355,22 @@ const showDeal = computed(
 const showSeatSide = computed(
   () => store.mySeat !== null || watchSeat.value !== null || showDeal.value || canRebuy.value,
 )
+const showChipPlayHud = computed(
+  () => store.mySeat !== null && (mySeatState.value?.stack ?? 0) > 0,
+)
+const shuffleLabel = ref('洗牌')
+const shuffleTitle = ref('两摞交替叠成一摞（F / H）')
+const shuffleDisabled = ref(false)
+
+function doChipShuffle() {
+  if (store.mySeat === null || !scene) return
+  scene.playChipShuffle(store.mySeat, false)
+}
+
+function doChipTidy() {
+  if (store.mySeat === null || !scene) return
+  scene.playChipTidy(store.mySeat)
+}
 
 /** Local seat role this hand: 庄家 / 小盲 / 大盲 (heads-up SB is also button). */
 const myTableRole = computed(() => {
@@ -507,6 +506,7 @@ function syncPhoneLandscape() {
 
 function syncTouchGame() {
   touchGame.value = !!touchGameMq?.matches
+  if (touchGame.value) applyMobileFullscreenShell()
   syncPhoneLandscape()
 }
 
@@ -537,17 +537,20 @@ const immersive = ref(false)
 const fullscreenNote = ref('')
 let fullscreenNoteTimer = null
 
-function supportsNativeFullscreen() {
-  if (typeof document === 'undefined') return false
-  const el = document.documentElement
-  return !!(el.requestFullscreen || el.webkitRequestFullscreen)
+function applyMobileFullscreenShell() {
+  if (!touchGame.value) return
+  immersive.value = true
+  fullscreen.value = true
 }
-
-/** Always offer the control on phones; desktop only when the API exists. */
-const canFullscreen = computed(() => touchGame.value || supportsNativeFullscreen())
 
 function syncFullscreen() {
   const native = !!(document.fullscreenElement || document.webkitFullscreenElement)
+  if (touchGame.value) {
+    // Mobile stays immersive even if native FS is unavailable / exits.
+    immersive.value = true
+    fullscreen.value = true
+    return
+  }
   if (!native) immersive.value = false
   fullscreen.value = native || immersive.value
 }
@@ -592,14 +595,13 @@ async function exitFullscreen() {
   } catch {
     // ignore
   }
+  if (touchGame.value) {
+    applyMobileFullscreenShell()
+    return
+  }
   immersive.value = false
   fullscreen.value = false
   unlockOrientation()
-}
-
-async function toggleFullscreen() {
-  if (fullscreen.value) await exitFullscreen()
-  else await enterFullscreen()
 }
 
 /** Rotate-gate CTA: try landscape lock + fullscreen in one tap. */
@@ -625,13 +627,25 @@ onMounted(async () => {
   lockLandscape()
 
   scene = new PokerScene(stageEl.value, {
-    onSeatClick: (seat) => (picking.value = { seat }),
+    onSeatClick: (seat) => {
+      // Already seated: move to the empty chair (keep character). Stand is only to leave.
+      if (store.mySeat !== null) {
+        store.sit(seat)
+        return
+      }
+      picking.value = { seat }
+    },
     onWatchSeat: (seat) => {
       watchSeat.value = seat
     },
     onDealerClick: () => openExchange(),
     onChipPlay: ({ action, reverse, rows, layoutSalt }) =>
       store.chipPlay(action, { reverse, rows, layoutSalt }),
+    onShuffleUi: ({ label, title, disabled }) => {
+      shuffleLabel.value = label
+      shuffleTitle.value = title
+      shuffleDisabled.value = disabled
+    },
   })
   pushToScene()
   window.addEventListener('keydown', onExchangeKeyDown)
@@ -679,12 +693,13 @@ onBeforeUnmount(() => {
 })
 
 async function copyInvite() {
+  const text = code.value
   try {
-    await navigator.clipboard.writeText(inviteUrl.value)
+    await navigator.clipboard.writeText(text)
     copied.value = true
     setTimeout(() => (copied.value = false), 1500)
   } catch {
-    window.prompt('复制这个链接发给朋友', inviteUrl.value)
+    window.prompt('复制牌桌编号', text)
   }
 }
 
@@ -726,30 +741,42 @@ function dealManual() {
       <p class="rotate-icon" aria-hidden="true">↻</p>
       <strong>请横屏游玩</strong>
       <p>牌桌为横屏设计，把手机转过来即可继续。</p>
-      <button type="button" class="primary" @click="enterLandscapePlay">横屏并全屏</button>
+      <button type="button" class="primary" @click="enterLandscapePlay">横屏游玩</button>
       <button type="button" class="ghost" @click="lockLandscape">已横屏 / 再试一次</button>
     </div>
 
     <p v-if="fullscreenNote" class="toast fullscreen-toast" role="status">{{ fullscreenNote }}</p>
 
     <header class="hud hud-top">
-      <div class="room-chip">
-        <span class="room-label">牌桌编号</span>
-        <strong class="room-code">{{ code }}</strong>
-        <button type="button" class="ghost" @click="copyInvite">
-          <span class="full">{{ copied ? '已复制' : '复制邀请链接' }}</span>
-          <span class="short">{{ copied ? '已复制' : '复制' }}</span>
-        </button>
-      </div>
+      <button v-if="room" type="button" class="ghost roster-toggle" @click="rosterOpen = !rosterOpen">
+        <span class="full">名单 {{ seated.length }}/9</span>
+        <span class="short">名单</span>
+      </button>
       <div class="top-actions">
-        <button v-if="room" type="button" class="ghost roster-toggle" @click="rosterOpen = !rosterOpen">
-          <span class="full">名单 {{ seated.length }}/9</span>
-          <span class="short">名单</span>
+        <button
+          v-if="room"
+          type="button"
+          class="icon-btn"
+          aria-label="设置"
+          title="设置"
+          @click="settingsOpen = true"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+            />
+            <path
+              d="M19.4 13a7.7 7.7 0 0 0 .1-2l2-1.2-2-3.4-2.3.6a7.5 7.5 0 0 0-1.7-1L15 3.5h-4l-.5 2.5a7.5 7.5 0 0 0-1.7 1L6.5 6.4l-2 3.4 2 1.2a7.7 7.7 0 0 0 0 2l-2 1.2 2 3.4 2.3-.6a7.5 7.5 0 0 0 1.7 1l.5 2.5h4l.5-2.5a7.5 7.5 0 0 0 1.7-1l2.3.6 2-3.4-2-1.2Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+            />
+          </svg>
         </button>
-        <button v-if="canFullscreen" type="button" class="ghost" @click="toggleFullscreen">
-          {{ fullscreen ? '退出全屏' : '全屏' }}
-        </button>
-        <button v-if="room" type="button" class="ghost" @click="settingsOpen = true">设置</button>
         <button type="button" class="icon-btn" aria-label="离开房间" title="离开房间" @click="askLeave">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -793,6 +820,17 @@ function dealManual() {
       <p v-if="streetPauseHint" class="street-pause" aria-live="polite">{{ streetPauseHint }}</p>
     </header>
 
+    <div class="hud room-chip room-chip-br">
+      <span class="room-label">
+        <span class="full">牌桌编号</span>
+        <span class="short">牌桌:</span>
+      </span>
+      <strong class="room-code">{{ code }}</strong>
+      <button type="button" class="ghost room-copy" @click="copyInvite">
+        {{ copied ? '已复制' : '复制' }}
+      </button>
+    </div>
+
     <button
       v-if="rosterOpen"
       type="button"
@@ -808,8 +846,8 @@ function dealManual() {
         </button>
         <button type="button" class="ghost roster-close" @click="rosterOpen = false">关闭</button>
       </div>
-      <template v-if="rosterPanelOpen || rosterOpen">
-        <ul>
+      <div v-if="rosterPanelOpen || rosterOpen" class="roster-scroll">
+        <ul class="roster-list">
           <li v-for="seat in seated" :key="seat.playerId" :class="{ offline: !seat.connected }">
             <span class="roster-seat">{{ seat.index + 1 }}</span>
             <span class="roster-body">
@@ -849,7 +887,7 @@ function dealManual() {
           class="ghost add-bot"
           @click="addRandomBot"
         >
-          + 随机加一个电脑对手
+          + 加电脑
         </button>
         <template v-if="room.records?.length">
           <p class="roster-title">最近战绩</p>
@@ -862,7 +900,7 @@ function dealManual() {
         </template>
         <template v-if="room.spectators.length">
           <p class="roster-title">旁观</p>
-          <ul>
+          <ul class="roster-list">
             <li v-for="p in room.spectators" :key="p.playerId" :class="{ offline: !p.connected }">
               <span class="roster-body">
                 <span class="roster-name">
@@ -882,7 +920,7 @@ function dealManual() {
             </li>
           </ul>
         </template>
-      </template>
+      </div>
     </aside>
 
     <CoachPanel v-if="learnMode && coach" v-bind="coach" />
@@ -894,7 +932,6 @@ function dealManual() {
       :locked="handLive"
       :config="game"
       :muted="muted"
-      :sky-mode="skyMode"
       :learn-mode="learnMode"
       :term-hints="termHints"
       @close="settingsOpen = false"
@@ -902,7 +939,6 @@ function dealManual() {
       @toggle-auto-deal="store.setAutoDeal($event)"
       @toggle-auto-ready="store.setAutoReady($event)"
       @toggle-mute="toggleMute"
-      @set-sky-mode="setSkyMode"
       @toggle-learn-mode="setLearnMode"
       @toggle-term-hints="setTermHints"
     />
@@ -996,8 +1032,10 @@ function dealManual() {
           {{ autoReady ? '按空格提前就绪' : '按空格准备；未准备齐不开下一手' }}
         </template>
         <template v-else-if="iAmReadyNext">已就绪，等其他人…</template>
-        <template v-else-if="nextHandWaiting">手动准备中，等人齐再开</template>
-        <template v-else>{{ autoReady ? '下一手倒计时' : '准备倒计时' }}</template>
+        <template v-else-if="nextHandWaiting && nextHandNeedCount">
+          手动准备中，等人齐再开
+        </template>
+        <template v-else>下一手倒计时</template>
       </p>
       <button
         v-if="canReadyNext"
@@ -1062,40 +1100,30 @@ function dealManual() {
       <pre class="camera-tune-json">{{ cameraTunePreview }}</pre>
     </aside>
 
-    <div v-if="store.mySeat === null && room" class="watch-bar" :class="{ collapsed: !watchBarOpen }">
-      <button type="button" class="watch-toggle" @click="toggleWatchBar">
-        观战视角 <span>{{ watchBarOpen ? '收起' : '展开' }}</span>
-      </button>
-      <template v-if="watchBarOpen">
-        <button type="button" class="watch-chip" :class="{ active: watchSeat === null }" @click="setWatchSeat(null)">
-          鸟瞰
-        </button>
-        <button
-          v-for="seat in seated"
-          :key="seat.index"
-          type="button"
-          class="watch-chip"
-          :class="{ active: watchSeat === seat.index }"
-          @click="setWatchSeat(seat.index)"
-        >
-          {{ seat.index + 1 }} · {{ seat.name }}
-        </button>
-      </template>
-    </div>
-
     <div v-if="showSeatSide" class="seat-side">
       <div class="seat-tools">
+        <button
+          v-if="showChipPlayHud"
+          type="button"
+          class="ghost chip-hud-btn"
+          :disabled="shuffleDisabled"
+          :title="shuffleTitle"
+          @click="doChipShuffle"
+        >
+          {{ shuffleLabel }}
+        </button>
+        <button
+          v-if="showChipPlayHud"
+          type="button"
+          class="ghost chip-hud-btn"
+          title="整理筹码（G）"
+          @click="doChipTidy"
+        >
+          整理
+        </button>
         <button v-if="store.mySeat !== null" type="button" class="ghost" @click="openExchange">兑换</button>
         <button v-if="canRebuy" type="button" class="primary" @click="store.rebuy()">补码</button>
         <button v-if="showDeal" type="button" class="primary" @click="dealManual">发牌</button>
-        <button
-          v-if="store.mySeat !== null || watchSeat !== null"
-          type="button"
-          class="ghost"
-          @click="scene?.resetView()"
-        >
-          复位
-        </button>
         <button
           v-if="canTuneCamera()"
           type="button"
@@ -1107,12 +1135,6 @@ function dealManual() {
         </button>
         <button v-if="store.mySeat !== null" type="button" @click="store.stand()">起身</button>
       </div>
-      <AvatarPanel
-        v-if="myAvatar && store.mySeat !== null"
-        :class="{ 'yield-narrow': legal }"
-        :avatar="myAvatar"
-        @change="picking = { seat: null }"
-      />
     </div>
 
     <CharacterPicker
@@ -1275,15 +1297,22 @@ function dealManual() {
   align-items: center;
   gap: 12px;
   padding: 8px 8px 8px 16px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 999px;
-  background: var(--surface);
-  backdrop-filter: blur(8px);
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.room-chip-br {
+  right: 16px;
+  bottom: 16px;
+  z-index: 2;
 }
 
 .room-label {
   color: var(--text-dim);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .room-code {
@@ -1297,6 +1326,7 @@ function dealManual() {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
 }
 
 .board-hud {
@@ -1439,14 +1469,32 @@ function dealManual() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   width: 34px;
   height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  margin: 0;
   padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  background: rgba(14, 20, 17, 0.72);
+  color: var(--text);
+  line-height: 0;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--gold);
 }
 
 .icon-btn svg {
+  display: block;
   width: 18px;
   height: 18px;
+  flex: none;
 }
 
 .board-pip {
@@ -1525,6 +1573,14 @@ function dealManual() {
 
 .roster-toggle {
   display: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1;
 }
 
 .roster-scrim {
@@ -1536,11 +1592,15 @@ function dealManual() {
 }
 
 .roster {
-  top: 84px;
-  right: 16px;
+  top: 16px;
+  left: 16px;
+  right: auto;
+  display: flex;
+  flex-direction: column;
   min-width: 220px;
-  max-height: calc(100vh - 120px);
-  overflow: auto;
+  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
+  overflow: hidden;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -1557,9 +1617,12 @@ function dealManual() {
 
 .roster-head {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 0;
+  border-bottom: 0;
 }
 
 .roster-collapse {
@@ -1568,6 +1631,7 @@ function dealManual() {
   justify-content: space-between;
   gap: 10px;
   width: 100%;
+  min-width: 0;
   padding: 0;
   border: none;
   background: none;
@@ -1582,19 +1646,37 @@ function dealManual() {
   font-weight: 400;
 }
 
+.roster-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  display: block;
+  padding: 0;
+  margin-top: 8px;
+}
+
+.roster.collapsed .roster-scroll {
+  display: none;
+}
+
 .roster-title {
   margin: 0 0 6px;
   color: var(--text-dim);
   font-size: 12px;
 }
 
+.roster-list,
 .roster ul {
   margin: 0 0 10px;
   padding: 0;
   list-style: none;
 }
 
-.roster ul:last-child {
+.roster ul:last-child,
+.roster-list:last-child {
   margin-bottom: 0;
 }
 
@@ -1603,6 +1685,9 @@ function dealManual() {
   align-items: center;
   gap: 8px;
   padding: 3px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .roster li.offline {
@@ -1616,7 +1701,9 @@ function dealManual() {
   place-items: center;
   border-radius: 50%;
   background: var(--line);
+  color: inherit;
   font-size: 11px;
+  font-weight: 400;
   flex: none;
 }
 
@@ -1632,6 +1719,8 @@ function dealManual() {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .roster-stats {
@@ -1641,8 +1730,14 @@ function dealManual() {
 }
 
 .roster-tag {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
   color: var(--gold);
   font-size: 12px;
+  line-height: inherit;
 }
 
 .roster-tag.dim {
@@ -1675,81 +1770,22 @@ function dealManual() {
   font-size: 12px;
 }
 
-
 .records {
   max-width: 180px;
 }
 
 .records li {
   display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-dim);
   font-size: 11px;
   line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.watch-bar {
-  position: absolute;
-  z-index: 2;
-  left: 50%;
-  bottom: 20px;
-  transform: translateX(-50%);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  max-width: min(720px, calc(100vw - 32px));
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  backdrop-filter: blur(8px);
-}
-
-.watch-bar.collapsed {
-  padding: 6px 10px;
-}
-
-.watch-toggle {
-  margin: 0 2px 0 4px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--gold);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.watch-toggle span {
-  margin-left: 6px;
-  color: var(--text-dim);
-  font-weight: 400;
-}
-
-.watch-chip {
-  border: 1px solid transparent;
-  border-radius: 999px;
-  padding: 5px 10px;
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text);
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.watch-chip:hover {
-  border-color: rgba(214, 178, 94, 0.35);
-}
-
-.watch-chip.active {
-  border-color: var(--gold);
-  color: var(--gold);
-  background: rgba(214, 178, 94, 0.12);
 }
 
 .camera-tune {
@@ -1997,11 +2033,13 @@ function dealManual() {
   color: var(--gold);
 }
 
-.seat-side :deep(.avatar-panel) {
-  position: static;
+/* Desktop keeps CSS2D chip buttons; HUD copies only on mobile. */
+.chip-hud-btn {
+  display: none;
 }
 
-@media (max-width: 720px) {
+/* Portrait / narrow phone — tokens from style.css; PC unchanged. */
+@media (max-width: 760px) {
   .table-page {
     padding:
       env(safe-area-inset-top, 0)
@@ -2022,35 +2060,49 @@ function dealManual() {
     top: max(8px, env(safe-area-inset-top, 0px));
     left: 8px;
     right: 8px;
-    gap: 8px;
+    gap: var(--touch-gap, 8px);
   }
 
   .room-chip {
-    gap: 8px;
-    padding: 6px 6px 6px 10px;
+    gap: 6px;
+    padding: 2px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  .room-chip-br {
+    right: max(4px, env(safe-area-inset-right, 0px));
+    bottom: max(4px, env(safe-area-inset-bottom, 0px));
   }
 
   .room-label {
-    display: none;
+    color: #fff;
+    font-size: 12px;
   }
 
   .room-code {
-    font-size: 16px;
-    letter-spacing: 0.12em;
+    font-size: var(--font-body, 16px);
+    letter-spacing: 0.1em;
   }
 
-  .room-chip .ghost {
-    padding: 4px 10px;
+  .room-copy {
+    min-height: 26px;
+    padding: 3px 8px;
+    border-radius: 4px;
     font-size: 12px;
   }
 
   .top-actions {
-    gap: 4px;
+    gap: var(--touch-gap, 8px);
   }
 
   .top-actions .ghost {
-    padding: 6px 10px;
-    font-size: 12px;
+    min-height: var(--touch-min, 44px);
+    padding: var(--btn-pad-y-ghost, 10px) var(--btn-pad-x-ghost, 14px);
+    border-radius: var(--radius-btn, 12px);
+    font-size: var(--font-label, 14px);
   }
 
   .desk-only-btn {
@@ -2059,24 +2111,40 @@ function dealManual() {
 
   .roster-toggle {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 26px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 1;
   }
 
+  /* Decorative card faces — exception to font-min; slightly larger on phone. */
   .board-pip {
-    width: 22px;
-    height: 30px;
+    width: 30px;
+    height: 40px;
   }
 
   .board-pip b {
-    font-size: 10px;
+    font-size: 12px;
   }
 
   .board-pip i {
-    font-size: 9px;
+    font-size: 11px;
   }
 
   .icon-btn {
-    width: 30px;
-    height: 30px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    border-radius: 9px;
+  }
+
+  .icon-btn svg {
+    width: 17px;
+    height: 17px;
   }
 
   .roster-scrim {
@@ -2090,24 +2158,22 @@ function dealManual() {
   }
 
   .roster {
-    top: auto;
-    right: 0;
+    top: 0;
+    right: auto;
     bottom: 0;
-    left: auto;
+    left: 0;
     z-index: 6;
     width: min(300px, 86vw);
     min-width: 0;
+    max-width: none;
     max-height: none;
     height: 100%;
-    padding:
-      max(16px, env(safe-area-inset-top, 0px))
-      max(14px, env(safe-area-inset-right, 0px))
-      max(16px, env(safe-area-inset-bottom, 0px))
-      14px;
-    border-radius: 16px 0 0 16px;
-    transform: translateX(105%);
+    padding: 0;
+    border-radius: 0 14px 14px 0;
+    transform: translateX(-105%);
     transition: transform 0.2s ease-out;
     pointer-events: none;
+    font-size: 13px;
   }
 
   .roster.open {
@@ -2115,48 +2181,63 @@ function dealManual() {
     pointer-events: auto;
   }
 
-  .roster-close {
-    display: inline-flex;
-    padding: 4px 10px;
-    font-size: 12px;
+  .roster-head {
+    padding:
+      max(12px, env(safe-area-inset-top, 0px))
+      12px
+      10px
+      max(12px, env(safe-area-inset-left, 0px));
+    margin-bottom: 0;
   }
 
-  .roster-head {
-    margin-bottom: 10px;
+  .roster-scroll {
+    gap: 8px;
+    padding:
+      10px
+      12px
+      max(12px, env(safe-area-inset-bottom, 0px))
+      max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  .roster-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1;
   }
 
   /* Mobile drawer always shows the full list; collapse is desktop-only. */
   .roster.collapsed {
     min-width: 0;
     max-height: none;
-    padding:
-      max(16px, env(safe-area-inset-top, 0px))
-      max(14px, env(safe-area-inset-right, 0px))
-      max(16px, env(safe-area-inset-bottom, 0px))
-      14px;
+    padding: 0;
   }
 
   .roster-collapse {
     pointer-events: none;
+    font-size: 14px;
   }
 
   .roster-collapse .chev {
     display: none;
   }
 
-  .yield-narrow,
-  :deep(.avatar-panel) {
-    display: none !important;
+  .roster li {
+    padding: 7px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.28);
   }
 
-  .watch-bar {
-    left: 8px;
-    right: 8px;
-    bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    transform: none;
-    max-width: none;
-    border-radius: 14px;
-    justify-content: flex-start;
+  .add-bot {
+    min-height: 32px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 12px;
   }
 
   .seat-side {
@@ -2164,9 +2245,152 @@ function dealManual() {
     bottom: max(8px, env(safe-area-inset-bottom, 0px));
   }
 
+  .seat-tools {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .seat-tools button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 26px;
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    font-size: 12px;
+    line-height: 1;
+    width: 100%;
+  }
+
+  .seat-tools button:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .seat-tools button.primary,
+  .seat-tools button.primary:hover:not(:disabled) {
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .seat-tools button.primary:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .chip-hud-btn {
+    display: inline-flex;
+  }
+
   .hud-bottom {
     bottom: max(8px, env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 16px);
+  }
+
+  .me-status {
+    gap: 5px 8px;
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: none;
+    color: #fff;
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .me-stack {
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .me-stack-label {
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+  }
+
+  .me-stack-label::before {
+    width: 7px;
+    height: 7px;
+    margin-right: 4px;
+    border-width: 1px;
+  }
+
+  .me-stack strong {
+    color: var(--gold);
+    font-size: 13px;
+    font-weight: 700;
+    text-shadow: none;
+  }
+
+  .me-role {
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: transparent;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 1;
+  }
+
+  .me-blinds,
+  .me-pot {
+    align-items: center;
+    gap: 4px;
+    color: var(--gold);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .me-blinds em,
+  .me-pot em {
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .board-pot {
+    padding: 1px 7px;
+    font-size: 11px;
+  }
+
+  .stage-chip,
+  .street-pause {
+    font-size: var(--font-min, 14px);
+    padding: 4px 10px;
+  }
+
+  .roster-title,
+  .roster-stats,
+  .records li {
+    font-size: 11px;
+  }
+
+  .roster-tag {
+    font-size: 10px;
+  }
+
+  .roster-seat {
+    width: 22px;
+    height: 22px;
+    background: rgba(212, 175, 55, 0.18);
+    color: var(--gold);
+    font-weight: 700;
+  }
+
+  .add-bot {
+    min-height: 32px;
+    border-radius: 8px;
   }
 
   .toast {
@@ -2175,6 +2399,16 @@ function dealManual() {
     right: 16px;
     transform: none;
     text-align: center;
+    font-size: var(--font-min, 14px);
+  }
+
+  .exchange-note,
+  .exchange-hint,
+  .exchange-warn,
+  .exchange-count,
+  .exchange-stats dt,
+  .leave-confirm-hint {
+    font-size: var(--font-min, 14px) !important;
   }
 }
 
@@ -2203,53 +2437,87 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .room-label {
-  display: none;
+  color: #fff;
+  font-size: 12px;
 }
 
 .table-page.phone-landscape .room-chip {
   gap: 6px;
-  padding: 4px 4px 4px 10px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.table-page.phone-landscape .room-chip-br {
+  right: max(2px, env(safe-area-inset-right, 0px));
+  bottom: max(2px, env(safe-area-inset-bottom, 0px));
 }
 
 .table-page.phone-landscape .room-code {
-  font-size: 14px;
-  letter-spacing: 0.1em;
+  font-size: var(--font-min, 14px);
+  letter-spacing: 0.08em;
 }
 
-.table-page.phone-landscape .room-chip .ghost,
+.table-page.phone-landscape .room-copy {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
 .table-page.phone-landscape .top-actions .ghost {
-  padding: 4px 8px;
-  font-size: 11px;
+  min-height: var(--touch-min, 44px);
+  padding: 8px 12px;
+  border-radius: var(--radius-btn, 12px);
+  font-size: var(--font-label, 14px);
 }
 
 .table-page.phone-landscape .top-actions {
-  gap: 4px;
+  gap: var(--touch-gap, 8px);
 }
 
 .table-page.phone-landscape .board-strip {
   gap: 3px;
 }
 
+/* Decorative card faces — exception to font-min; match mobile board readability. */
 .table-page.phone-landscape .board-pip {
-  width: 20px;
-  height: 28px;
+  width: 28px;
+  height: 38px;
 }
 
 .table-page.phone-landscape .board-pip b {
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .table-page.phone-landscape .board-pip i {
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .table-page.phone-landscape .icon-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 8px;
+}
+
+.table-page.phone-landscape .icon-btn svg {
+  width: 16px;
+  height: 16px;
 }
 
 .table-page.phone-landscape .roster-toggle {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1;
 }
 
 .table-page.phone-landscape .roster-scrim {
@@ -2264,23 +2532,21 @@ function dealManual() {
 
 .table-page.phone-landscape .roster {
   top: 0;
-  right: 0;
+  right: auto;
   bottom: 0;
-  left: auto;
+  left: 0;
   z-index: 6;
-  width: min(280px, 48vw);
+  width: min(260px, 44vw);
   min-width: 0;
+  max-width: none;
   max-height: none;
   height: 100%;
-  padding:
-    max(12px, env(safe-area-inset-top, 0px))
-    max(12px, env(safe-area-inset-right, 0px))
-    max(12px, env(safe-area-inset-bottom, 0px))
-    12px;
-  border-radius: 14px 0 0 14px;
-  transform: translateX(105%);
+  padding: 0;
+  border-radius: 0 12px 12px 0;
+  transform: translateX(-105%);
   transition: transform 0.2s ease-out;
   pointer-events: none;
+  font-size: 12px;
 }
 
 .table-page.phone-landscape .roster.open {
@@ -2288,18 +2554,65 @@ function dealManual() {
   pointer-events: auto;
 }
 
+.table-page.phone-landscape .roster-head {
+  padding:
+    max(8px, env(safe-area-inset-top, 0px))
+    10px
+    8px
+    max(10px, env(safe-area-inset-left, 0px));
+}
+
+.table-page.phone-landscape .roster-scroll {
+  gap: 8px;
+  padding:
+    8px
+    10px
+    max(8px, env(safe-area-inset-bottom, 0px))
+    max(10px, env(safe-area-inset-left, 0px));
+}
+
 .table-page.phone-landscape .roster-close {
   display: inline-flex;
-  padding: 4px 8px;
-  font-size: 11px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
 }
 
 .table-page.phone-landscape .roster-collapse {
   pointer-events: none;
+  font-size: 13px;
 }
 
 .table-page.phone-landscape .roster-collapse .chev {
   display: none;
+}
+
+.table-page.phone-landscape .roster li {
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.table-page.phone-landscape .roster-seat {
+  width: 20px;
+  height: 20px;
+  background: rgba(212, 175, 55, 0.18);
+  color: var(--gold);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.table-page.phone-landscape .roster-name {
+  font-size: 12px;
+}
+
+.table-page.phone-landscape .add-bot {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
 }
 
 .table-page.phone-landscape .desk-only-btn {
@@ -2311,10 +2624,39 @@ function dealManual() {
   bottom: max(6px, env(safe-area-inset-bottom, 0px));
 }
 
+.table-page.phone-landscape .seat-tools {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 4px;
+}
+
 .table-page.phone-landscape .seat-tools button {
-  min-height: 34px;
-  padding: 4px 8px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
   font-size: 12px;
+  width: 100%;
+}
+
+.table-page.phone-landscape .seat-tools button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.table-page.phone-landscape .seat-tools button.primary,
+.table-page.phone-landscape .seat-tools button.primary:hover:not(:disabled) {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.table-page.phone-landscape .seat-tools button.primary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.table-page.phone-landscape .chip-hud-btn {
+  display: inline-flex;
 }
 
 .table-page.phone-landscape .hud-bottom {
@@ -2323,23 +2665,95 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .me-status {
-  max-width: min(460px, calc(100vw - 20px));
-  padding: 6px 12px;
+  max-width: min(520px, calc(100vw - 20px));
+  gap: 5px 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+  color: #fff;
   font-size: 12px;
-  gap: 6px 10px;
+  line-height: 1;
+}
+
+.table-page.phone-landscape .me-stack {
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.table-page.phone-landscape .me-stack-label {
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.table-page.phone-landscape .me-stack-label::before {
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-width: 1px;
 }
 
 .table-page.phone-landscape .me-stack strong {
-  font-size: 17px;
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 700;
+  text-shadow: none;
 }
 
-.table-page.phone-landscape .watch-bar {
-  left: auto;
-  right: max(8px, env(safe-area-inset-right, 0px));
-  bottom: max(6px, env(safe-area-inset-bottom, 0px));
-  transform: none;
-  max-width: min(280px, 42vw);
-  border-radius: 12px;
+.table-page.phone-landscape .me-role {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1;
+}
+
+.table-page.phone-landscape .me-blinds,
+.table-page.phone-landscape .me-pot {
+  align-items: center;
+  gap: 4px;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.table-page.phone-landscape .me-blinds em,
+.table-page.phone-landscape .me-pot em {
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.table-page.phone-landscape .board-pot {
+  padding: 1px 7px;
+  font-size: 10px;
+}
+
+.table-page.phone-landscape .stage-chip,
+.table-page.phone-landscape .street-pause {
+  font-size: var(--font-min, 14px);
+  padding: 4px 10px;
+}
+
+.table-page.phone-landscape .roster-title,
+.table-page.phone-landscape .roster-stats,
+.table-page.phone-landscape .records li {
+  font-size: 11px;
+}
+
+.table-page.phone-landscape .roster-tag {
+  font-size: 10px;
 }
 
 .table-page.phone-landscape .toast {
@@ -2347,13 +2761,13 @@ function dealManual() {
   left: 50%;
   right: auto;
   transform: translateX(-50%);
+  font-size: var(--font-min, 14px);
 }
 
-
 .table-page.phone-landscape :deep(.coach) {
-  top: max(44px, calc(env(safe-area-inset-top, 0px) + 40px));
+  top: max(48px, calc(env(safe-area-inset-top, 0px) + 44px));
   left: max(8px, env(safe-area-inset-left, 0px));
-  max-width: min(260px, 40vw);
+  max-width: min(280px, 42vw);
 }
 
 .exchange-layer {
@@ -2401,7 +2815,7 @@ function dealManual() {
 .exchange-hint,
 .exchange-warn {
   margin: 0 0 12px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.45;
   opacity: 0.85;
 }
@@ -2425,7 +2839,7 @@ function dealManual() {
 }
 
 .exchange-stats dt {
-  font-size: 11px;
+  font-size: 14px;
   opacity: 0.65;
 }
 
@@ -2442,7 +2856,7 @@ function dealManual() {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .exchange-count input {
@@ -2469,7 +2883,7 @@ function dealManual() {
   margin-top: 12px;
   margin-bottom: 0;
   opacity: 0.55;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .toast {
@@ -2516,7 +2930,7 @@ function dealManual() {
 
 .leave-confirm-hint {
   color: var(--text-dim);
-  font-size: 13px !important;
+  font-size: 14px !important;
   line-height: 1.5;
 }
 

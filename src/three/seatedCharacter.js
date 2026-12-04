@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 import { isPresetId, PRESET_AVATARS, playerModelUrl } from '../../shared/avatars.js'
 import { DEALER_MODELS, DEALER_SCALE } from './dealer.js'
+import { applyLowPowerModelRoot, enableSceneShadows } from './graphicsQuality.js'
 import { loadReactionClips } from './polyforkClips.js'
 import {
   applySitPose,
@@ -32,11 +33,15 @@ function loadModel(url) {
   let pending = cache.get(url)
   if (!pending) {
     pending = loader.loadAsync(url).then((gltf) => {
-      gltf.scene.traverse((object) => {
-        if (!object.isMesh) return
-        object.castShadow = true
-        object.receiveShadow = true
-      })
+      if (enableSceneShadows()) {
+        gltf.scene.traverse((object) => {
+          if (!object.isMesh) return
+          object.castShadow = true
+          object.receiveShadow = true
+        })
+      } else {
+        applyLowPowerModelRoot(gltf.scene)
+      }
       return { scene: gltf.scene, animations: gltf.animations ?? [] }
     })
     cache.set(url, pending)

@@ -6,6 +6,7 @@ import {
   formatChipValue,
   normalizePlaqueValue,
 } from '../../shared/chips.js'
+import { chipAnisotropy, enableSceneShadows } from './graphicsQuality.js'
 
 export { MIN_CHIP_VALUE, DEFAULT_PLAQUE_VALUE as PLAQUE_VALUE, formatChipValue, normalizePlaqueValue }
 
@@ -365,7 +366,7 @@ function makeChip(colorIndex, value = MIN_CHIP_VALUE) {
   const index = colorIndex % COLORS.length
   const chip = new THREE.Group()
   const body = new THREE.Mesh(bodyGeometry, bodyMaterials[index])
-  body.castShadow = true
+  body.castShadow = enableSceneShadows()
 
   const face = createFaceMaterial(index, value)
   const topWell = new THREE.Mesh(wellGeometry, face)
@@ -393,15 +394,16 @@ function makeChip(colorIndex, value = MIN_CHIP_VALUE) {
 }
 
 function makePlaque(value = DEFAULT_PLAQUE_VALUE) {
+  const shadows = enableSceneShadows()
   const plaque = new THREE.Group()
   const body = new THREE.Mesh(plaqueBodyGeometry, plaqueBodyMaterial)
-  body.castShadow = true
-  body.receiveShadow = true
+  body.castShadow = shadows
+  body.receiveShadow = shadows
   body.renderOrder = 1
 
   const rim = new THREE.Mesh(plaqueRimGeometry, plaqueRimMaterial)
   rim.position.y = 0
-  rim.castShadow = true
+  rim.castShadow = shadows
 
   const face = createFaceMaterial(PLAQUE_COLOR, value, { plaque: true })
   const topFace = new THREE.Mesh(plaqueFaceGeometry, face)

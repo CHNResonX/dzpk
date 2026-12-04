@@ -1,6 +1,10 @@
 import * as THREE from 'three'
 import { RED_SUITS } from '../../shared/cards.js'
-import { isLowPowerGpu } from './graphicsQuality.js'
+import {
+  bendMeshSegments as qualityBendSegments,
+  enableSceneShadows,
+  isLowPowerGpu,
+} from './graphicsQuality.js'
 import { drawSuit } from './suitShapes.js'
 
 /** Poker-size proportions 6.2 : 8.8. */
@@ -26,12 +30,10 @@ let edgeMaterial = null
 let anisotropy = 1
 /**
  * Whole-card grid (width × height divisions).
- * Desktop keeps a dense mesh; phones use a coarser grid — 咪牌 anim deforms
- * both faces every frame, so 72×100 (~7k verts ×2) was crushing mobile CPU.
+ * Desktop stays dense; phones use a mid grid — coarse 20×28 read as mosaic.
  */
 function bendMeshSegments() {
-  if (isLowPowerGpu()) return { w: 20, h: 28 }
-  return { w: 40, h: 56 }
+  return qualityBendSegments()
 }
 /**
  * Temporary: paint A/B/C/D on the card back so we can pick pivot + lift corner.
@@ -934,7 +936,7 @@ function createCardEdge() {
   geo.rotateX(-Math.PI / 2)
   geo.translate(0, -CARD_THICKNESS / 2, 0)
   const edge = new THREE.Mesh(geo, getEdgeMaterial().clone())
-  edge.castShadow = true
+  edge.castShadow = enableSceneShadows()
   edge.renderOrder = 0
   return edge
 }
@@ -1023,8 +1025,9 @@ export function createCard() {
   back.material.polygonOffsetFactor = -1
   back.material.polygonOffsetUnits = -1
 
-  front.castShadow = true
-  back.castShadow = true
+  const shadows = enableSceneShadows()
+  front.castShadow = shadows
+  back.castShadow = shadows
   flip.add(edge, front, back, winOutline)
   holder.add(flip)
   holder.userData = {

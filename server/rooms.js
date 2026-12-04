@@ -639,8 +639,10 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         broadcast(room)
         return
       }
-      // Manual ready: keep waiting until every seated human presses ready.
-      if (showdownWait && !isAutoReady(room)) {
+      // Manual ready only matters when a seated human must press ready.
+      // All-AI tables (spectators only) always auto-deal — ignore audience ready.
+      const needHumans = showdownWait && !isAutoReady(room) && humansWaitingNext(room).length > 0
+      if (needHumans) {
         room.nextHandWaiting = true
         if (trySkipShowdownWait(room)) {
           broadcast(room)
@@ -667,13 +669,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (room.hand.stage !== 'showdown') return false
     if (!room.nextHandAt && !room.nextHandWaiting) return false
     const needed = humansWaitingNext(room)
+    // No seated humans (all AI / spectators only): never skip on audience ready —
+    // the showdown timer deals on its own.
+    if (!needed.length) return false
     const ready = room.nextHandReady ?? new Set()
-    if (needed.length) {
-      if (!needed.every((id) => ready.has(id))) return false
-    } else if (room.nextHandAt) {
-      // Bot-only tables: let the countdown finish instead of skipping instantly.
-      return false
-    }
+    if (!needed.every((id) => ready.has(id))) return false
     try {
       dealNow(room)
       scheduleTurn(room)
@@ -684,11 +684,13 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
   }
 
-  /** Human pressed Space / ready during showdown. */
+  /** Human pressed Space / ready during showdown. Spectators are ignored. */
   function readyNextHand(room, player) {
     if (room.hand.stage !== 'showdown') return
     if (!room.nextHandAt && !room.nextHandWaiting) return
     if (player.bot || player.seat == null) return
+    // All-AI table: seated human check already covers this; still no-op if not needed.
+    if (!humansWaitingNext(room).includes(player.id)) return
     if (!room.nextHandReady) room.nextHandReady = new Set()
     room.nextHandReady.add(player.id)
     trySkipShowdownWait(room)

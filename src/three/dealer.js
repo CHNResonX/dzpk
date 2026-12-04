@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { applyLowPowerModelRoot, enableSceneShadows } from './graphicsQuality.js'
 import { getActiveSitPose } from './sitPose.js'
 import { DEALER_FIGURE } from './tableLayout.js'
 
@@ -50,8 +51,9 @@ function loadModel(url) {
   let pending = cache.get(url)
   if (!pending) {
     pending = loader.loadAsync(url).then((gltf) => {
-      gltf.scene.traverse((object) => {
-        if (object.isMesh) {
+      if (enableSceneShadows()) {
+        gltf.scene.traverse((object) => {
+          if (!object.isMesh) return
           object.castShadow = true
           object.receiveShadow = true
           if (object.material) {
@@ -60,8 +62,10 @@ function loadModel(url) {
               if (material.roughness != null) material.roughness = Math.min(material.roughness ?? 0.6, 0.65)
             }
           }
-        }
-      })
+        })
+      } else {
+        applyLowPowerModelRoot(gltf.scene)
+      }
       return { scene: gltf.scene, animations: gltf.animations ?? [] }
     })
     cache.set(url, pending)

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { applyLowPowerModelRoot, enableSceneShadows } from './graphicsQuality.js'
 
 /**
  * Status tint on the whole armchair leather:
@@ -21,14 +22,18 @@ let templatePromise = null
 function loadArmchairTemplate() {
   if (!templatePromise) {
     templatePromise = loader.loadAsync(ARMCHAIR_URL).then((gltf) => {
-      gltf.scene.traverse((object) => {
-        if (!object.isMesh) return
-        object.castShadow = true
-        object.receiveShadow = true
-        if (object.material?.roughness != null) {
-          object.material.roughness = Math.min(object.material.roughness ?? 0.6, 0.7)
-        }
-      })
+      if (enableSceneShadows()) {
+        gltf.scene.traverse((object) => {
+          if (!object.isMesh) return
+          object.castShadow = true
+          object.receiveShadow = true
+          if (object.material?.roughness != null) {
+            object.material.roughness = Math.min(object.material.roughness ?? 0.6, 0.7)
+          }
+        })
+      } else {
+        applyLowPowerModelRoot(gltf.scene)
+      }
       return gltf.scene
     })
   }

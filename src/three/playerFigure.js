@@ -76,6 +76,12 @@ export class PlayerFigure {
     }
   }
 
+  /** Instant first-person hide/show without touching character identity. */
+  setHidden(hidden) {
+    this.hidden = Boolean(hidden)
+    if (this.figure) this.figure.visible = !this.hidden
+  }
+
   /**
    * @param {'agree' | 'nod' | 'shake' | 'fold' | 'armsFolded'} kind
    * @param {number} [duration]

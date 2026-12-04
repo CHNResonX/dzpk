@@ -7,8 +7,6 @@ const props = defineProps({
   canEdit: { type: Boolean, default: false },
   locked: { type: Boolean, default: false },
   muted: { type: Boolean, default: false },
-  /** 'day' | 'night' — client-local sky. */
-  skyMode: { type: String, default: 'night' },
   /** Client-local: show left practice coach panel. */
   learnMode: { type: Boolean, default: false },
   /** Client-local: show FOLD/CHECK terminology callout flashes. */
@@ -22,7 +20,6 @@ const emit = defineEmits([
   'toggle-auto-deal',
   'toggle-auto-ready',
   'toggle-mute',
-  'set-sky-mode',
   'toggle-learn-mode',
   'toggle-term-hints',
 ])
@@ -61,9 +58,10 @@ const dirty = computed(
     draft.actionSeconds !== props.config.actionSeconds ||
     draft.timeBankSeconds !== (props.config.timeBankSeconds ?? 60),
 )
+const tableLocked = computed(() => !props.canEdit || props.locked)
 
 function save() {
-  if (!props.canEdit || props.locked || !dirty.value) return
+  if (tableLocked.value || !dirty.value) return
   emit('save', {
     smallBlind: Number(draft.smallBlind),
     bigBlind: Number(draft.bigBlind),
@@ -78,154 +76,183 @@ function save() {
 <template>
   <div v-if="open" class="settings-root">
     <button type="button" class="scrim" aria-label="关闭设置" @click="emit('close')" />
-    <aside class="panel" role="dialog" aria-label="房间设置">
+    <aside class="panel" role="dialog" aria-modal="true" aria-label="房间设置">
       <header class="head">
-        <h2>房间设置</h2>
-        <button type="button" class="ghost" @click="emit('close')">关闭</button>
+        <div class="head-text">
+          <h2>房间设置</h2>
+          <p v-if="locked" class="head-note">这手牌打完才能改盲注和买入</p>
+          <p v-else-if="!canEdit" class="head-note">只有房主可以改牌桌参数</p>
+        </div>
+        <button type="button" class="ghost close" @click="emit('close')">关闭</button>
       </header>
 
-      <p v-if="locked" class="note">这手牌打完才能改盲注和买入</p>
-      <p v-else-if="!canEdit" class="note">只有房主可以改设置</p>
-
-      <label class="field">
-        <span>小盲 {{ formatChipValue(draft.smallBlind) }}</span>
-        <input v-model.number="draft.smallBlind" type="number" min="1000" max="50000" step="1000" :disabled="!canEdit || locked" />
-      </label>
-      <label class="field">
-        <span>大盲 {{ formatChipValue(draft.bigBlind) }}</span>
-        <input v-model.number="draft.bigBlind" type="number" min="2000" max="100000" step="1000" :disabled="!canEdit || locked" />
-      </label>
-      <label class="field">
-        <span>买入 {{ formatChipValue(draft.buyIn) }}</span>
-        <input v-model.number="draft.buyIn" type="number" min="40000" max="5000000" step="1000" :disabled="!canEdit || locked" />
-      </label>
-      <label class="field">
-        <span>方形牌片面额</span>
-        <select v-model.number="draft.plaqueValue" :disabled="!canEdit || locked">
-          <option v-for="opt in PLAQUE_VALUE_OPTIONS" :key="opt.value" :value="opt.value">
-            {{ opt.label }}（与荷官兑换）
-          </option>
-        </select>
-      </label>
-      <p class="note">
-        圆形：1K 白 / 5K 粉 / 10K 蓝 / 50K 绿 / 100K 黑；默认买入 100K。方形默认 100K（短按 B 可兑 1 张），可在上方改面额。
-      </p>
-      <label class="field">
-        <span>行动时钟（秒）</span>
-        <input
-          v-model.number="draft.actionSeconds"
-          type="number"
-          min="15"
-          max="120"
-          :disabled="!canEdit || locked"
-        />
-      </label>
-      <label class="field">
-        <span>沙漏 / 时间银行（秒）</span>
-        <input
-          v-model.number="draft.timeBankSeconds"
-          type="number"
-          min="0"
-          max="300"
-          :disabled="!canEdit || locked"
-        />
-      </label>
-      <p class="note">
-        每次行动先走行动时钟；用完后自动进入沙漏时间银行。银行跨手牌保留，入座时补满。
-      </p>
-
-      <button type="button" class="primary save" :disabled="!canEdit || locked || !dirty" @click="save">
-        保存盲注 / 买入
-      </button>
-
-      <div class="auto">
-        <div>
-          <p class="auto-title">声音</p>
-          <p class="auto-hint">{{ muted ? '已静音，牌桌音效和语音都关掉' : '音效和语音开着' }}</p>
-        </div>
-        <button type="button" class="ghost" @click="emit('toggle-mute')">
-          {{ muted ? '开声' : '静音' }}
-        </button>
-      </div>
-
-      <div class="auto">
-        <div>
-          <p class="auto-title">天空</p>
-          <p class="auto-hint">
-            {{ skyMode === 'day' ? '白天：晴空、云和太阳' : '夜晚：月亮和星星' }}（仅本机）
+      <div class="body">
+        <section class="block">
+          <h3 class="block-title">牌桌参数</h3>
+          <div class="fields">
+            <label class="field">
+              <span>小盲 {{ formatChipValue(draft.smallBlind) }}</span>
+              <input
+                v-model.number="draft.smallBlind"
+                type="number"
+                min="1000"
+                max="50000"
+                step="1000"
+                :disabled="tableLocked"
+              />
+            </label>
+            <label class="field">
+              <span>大盲 {{ formatChipValue(draft.bigBlind) }}</span>
+              <input
+                v-model.number="draft.bigBlind"
+                type="number"
+                min="2000"
+                max="100000"
+                step="1000"
+                :disabled="tableLocked"
+              />
+            </label>
+            <label class="field">
+              <span>买入 {{ formatChipValue(draft.buyIn) }}</span>
+              <input
+                v-model.number="draft.buyIn"
+                type="number"
+                min="40000"
+                max="5000000"
+                step="1000"
+                :disabled="tableLocked"
+              />
+            </label>
+            <label class="field">
+              <span>方形牌片面额</span>
+              <select v-model.number="draft.plaqueValue" :disabled="tableLocked">
+                <option v-for="opt in PLAQUE_VALUE_OPTIONS" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </option>
+              </select>
+            </label>
+            <label class="field">
+              <span>行动时钟（秒）</span>
+              <input
+                v-model.number="draft.actionSeconds"
+                type="number"
+                min="15"
+                max="120"
+                :disabled="tableLocked"
+              />
+            </label>
+            <label class="field">
+              <span>时间银行（秒）</span>
+              <input
+                v-model.number="draft.timeBankSeconds"
+                type="number"
+                min="0"
+                max="300"
+                :disabled="tableLocked"
+              />
+            </label>
+          </div>
+          <p class="note">
+            圆形筹码：1K 白 / 5K 粉 / 10K 蓝 / 50K 绿 / 100K 黑。时钟用完自动进时间银行，银行跨手保留。
           </p>
-        </div>
-        <button
-          type="button"
-          class="ghost"
-          @click="emit('set-sky-mode', skyMode === 'day' ? 'night' : 'day')"
-        >
-          {{ skyMode === 'day' ? '切夜晚' : '切白天' }}
-        </button>
-      </div>
+          <button
+            type="button"
+            class="primary save"
+            :disabled="tableLocked || !dirty"
+            @click="save"
+          >
+            保存参数
+          </button>
+        </section>
 
-      <div class="auto">
-        <div>
-          <p class="auto-title">自动发牌</p>
-          <p class="auto-hint">{{ autoDeal ? '结算后会自动发下一手' : '已暂停，点开始或重新打开自动发牌' }}</p>
-        </div>
-        <button
-          type="button"
-          class="ghost"
-          :disabled="!canEdit"
-          @click="emit('toggle-auto-deal', !autoDeal)"
-        >
-          {{ autoDeal ? '暂停' : '开启' }}
-        </button>
-      </div>
+        <section class="block">
+          <h3 class="block-title">房间节奏</h3>
+          <div class="rows">
+            <div class="row">
+              <div class="row-text">
+                <p class="row-title">自动发牌</p>
+                <p class="row-hint">{{ autoDeal ? '结算后自动发下一手' : '已暂停，需手动开始' }}</p>
+              </div>
+              <button
+                type="button"
+                class="toggle"
+                :class="{ on: autoDeal }"
+                :disabled="!canEdit"
+                :aria-pressed="autoDeal"
+                @click="emit('toggle-auto-deal', !autoDeal)"
+              >
+                {{ autoDeal ? '开' : '关' }}
+              </button>
+            </div>
+            <div class="row">
+              <div class="row-text">
+                <p class="row-title">准备方式</p>
+                <p class="row-hint">
+                  {{ autoReady ? '自动准备：约 5 秒后开下一手' : '手动准备：在座真人点齐才开' }}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="ghost mode"
+                :disabled="!canEdit"
+                @click="emit('toggle-auto-ready', !autoReady)"
+              >
+                {{ autoReady ? '自动' : '手动' }}
+              </button>
+            </div>
+          </div>
+        </section>
 
-      <div class="auto">
-        <div>
-          <p class="auto-title">准备方式</p>
-          <p class="auto-hint">
-            {{
-              autoReady
-                ? '自动准备：结算后约 5 秒开下一手（可提前全员就绪跳过）'
-                : '手动准备：全员点准备后才开下一手，未准备的人会卡住开局'
-            }}
-          </p>
-        </div>
-        <button
-          type="button"
-          class="ghost"
-          :disabled="!canEdit"
-          @click="emit('toggle-auto-ready', !autoReady)"
-        >
-          {{ autoReady ? '改手动' : '改自动' }}
-        </button>
-      </div>
-
-      <div class="auto">
-        <div>
-          <p class="auto-title">学习模式</p>
-          <p class="auto-hint">
-            {{ learnMode ? '左侧显示练习提示（胜率、听牌、底池赔率）' : '练习提示已隐藏（仅本机）' }}
-          </p>
-        </div>
-        <button type="button" class="ghost" @click="emit('toggle-learn-mode', !learnMode)">
-          {{ learnMode ? '关闭' : '开启' }}
-        </button>
-      </div>
-
-      <div class="auto">
-        <div>
-          <p class="auto-title">专业术语提示</p>
-          <p class="auto-hint">
-            {{
-              termHints
-                ? '行动时弹出 FOLD / CHECK 等英文对照说明'
-                : '术语对照面板已关闭（仅本机）'
-            }}
-          </p>
-        </div>
-        <button type="button" class="ghost" @click="emit('toggle-term-hints', !termHints)">
-          {{ termHints ? '关闭' : '开启' }}
-        </button>
+        <section class="block">
+          <h3 class="block-title">本机偏好</h3>
+          <div class="rows">
+            <div class="row">
+              <div class="row-text">
+                <p class="row-title">声音</p>
+                <p class="row-hint">{{ muted ? '已静音' : '音效与语音开启' }}</p>
+              </div>
+              <button
+                type="button"
+                class="toggle"
+                :class="{ on: !muted }"
+                :aria-pressed="!muted"
+                @click="emit('toggle-mute')"
+              >
+                {{ muted ? '关' : '开' }}
+              </button>
+            </div>
+            <div class="row">
+              <div class="row-text">
+                <p class="row-title">学习模式</p>
+                <p class="row-hint">{{ learnMode ? '显示练习提示' : '练习提示已隐藏' }}</p>
+              </div>
+              <button
+                type="button"
+                class="toggle"
+                :class="{ on: learnMode }"
+                :aria-pressed="learnMode"
+                @click="emit('toggle-learn-mode', !learnMode)"
+              >
+                {{ learnMode ? '开' : '关' }}
+              </button>
+            </div>
+            <div class="row">
+              <div class="row-text">
+                <p class="row-title">术语提示</p>
+                <p class="row-hint">{{ termHints ? '行动时弹出英文对照' : '术语对照已关闭' }}</p>
+              </div>
+              <button
+                type="button"
+                class="toggle"
+                :class="{ on: termHints }"
+                :aria-pressed="termHints"
+                @click="emit('toggle-term-hints', !termHints)"
+              >
+                {{ termHints ? '开' : '关' }}
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
     </aside>
   </div>
@@ -249,16 +276,12 @@ function save() {
   position: absolute;
   top: 72px;
   right: 16px;
-  width: min(320px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 24px));
   max-height: calc(100vh - 88px);
   max-height: calc(100dvh - 88px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  display: grid;
-  gap: 12px;
-  padding: 16px;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--surface);
@@ -267,9 +290,17 @@ function save() {
 
 .head {
   display: flex;
-  align-items: center;
+  flex: none;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.head-text {
+  min-width: 0;
+  flex: 1;
 }
 
 h2 {
@@ -278,27 +309,72 @@ h2 {
   color: var(--gold);
 }
 
-.note {
+.head-note {
+  margin: 4px 0 0;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.close {
+  flex: none;
+  margin-top: -2px;
+}
+
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  display: grid;
+  gap: 14px;
+  padding: 14px 16px 16px;
+}
+
+.block {
+  display: grid;
+  gap: 10px;
+}
+
+.block-title {
   margin: 0;
   color: var(--text-dim);
   font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
 }
 
 .field {
   display: grid;
   gap: 6px;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 13px;
+}
+
+.field:nth-child(3),
+.field:nth-child(4) {
+  grid-column: 1 / -1;
 }
 
 .field input,
 .field select {
-  padding: 10px 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--bg);
   color: var(--text);
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .field input:disabled,
@@ -306,38 +382,195 @@ h2 {
   opacity: 0.55;
 }
 
+.note {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .save {
   width: 100%;
 }
 
-.auto {
+.rows {
+  display: grid;
+  gap: 8px;
+}
+
+.row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.18);
 }
 
-.auto-title {
+.row-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.row-title {
   margin: 0;
   font-size: 14px;
+  line-height: 1.25;
 }
 
-.auto-hint {
-  margin: 4px 0 0;
+.row-hint {
+  margin: 3px 0 0;
   color: var(--text-dim);
   font-size: 12px;
+  line-height: 1.35;
 }
 
-@media (max-width: 720px) {
+.toggle,
+.mode {
+  flex: none;
+  min-width: 52px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.toggle {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-dim);
+}
+
+.toggle.on {
+  border-color: rgba(212, 175, 55, 0.55);
+  background: rgba(212, 175, 55, 0.18);
+  color: var(--gold);
+}
+
+.toggle:disabled,
+.mode:disabled {
+  opacity: 0.45;
+}
+
+@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   .panel {
-    top: max(56px, calc(env(safe-area-inset-top, 0px) + 48px));
-    right: 8px;
-    left: 8px;
-    bottom: max(12px, env(safe-area-inset-bottom, 0px));
-    width: auto;
+    top: max(8px, env(safe-area-inset-top, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    left: auto;
+    width: min(360px, calc(100vw - 16px));
     max-height: none;
+    height: auto;
+    border-radius: var(--radius-panel, 14px);
+  }
+
+  .head {
+    padding: 10px 12px;
+  }
+
+  h2 {
+    font-size: 15px;
+  }
+
+  .head-note,
+  .note,
+  .row-hint,
+  .block-title {
+    font-size: 12px;
+  }
+
+  .close {
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: var(--radius-btn, 12px);
+    font-size: 14px;
+  }
+
+  .body {
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .fields {
+    gap: 8px;
+  }
+
+  .field {
+    font-size: 12px;
+  }
+
+  .field input,
+  .field select {
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-size: 16px;
+  }
+
+  .row {
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+  }
+
+  .row-title {
+    font-size: 14px;
+  }
+
+  .save {
+    min-height: var(--touch-cta, 48px);
+    border-radius: var(--radius-btn, 12px);
+    font-size: var(--font-button, 16px);
+  }
+
+  .toggle,
+  .mode {
+    min-width: 48px;
+    min-height: 36px;
+    font-size: 13px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .panel {
+    top: max(6px, env(safe-area-inset-top, 0px));
+    right: max(6px, env(safe-area-inset-right, 0px));
+    bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    width: min(420px, calc(100vw - 12px));
+  }
+
+  .body {
+    gap: 10px;
+    padding: 10px 12px 12px;
+  }
+
+  .block {
+    gap: 8px;
+  }
+
+  .fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .field:nth-child(3),
+  .field:nth-child(4) {
+    grid-column: auto;
+  }
+
+  .rows {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .save {
+    min-height: 40px;
+    font-size: 14px;
+  }
+
+  .toggle,
+  .mode {
+    min-height: 32px;
   }
 }
 </style>

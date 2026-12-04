@@ -90,14 +90,14 @@ function show(callout, name, mine) {
   margin: 0;
   max-width: 22em;
   color: #f0f2f5;
-  font-size: 11px;
+  font-size: 14px;
   line-height: 1.3;
 }
 
 .who {
   margin: 0;
   color: var(--text-dim);
-  font-size: 10px;
+  font-size: 14px;
 }
 
 .callout[data-tone='fold'] .word {
@@ -134,24 +134,26 @@ function show(callout, name, mine) {
   transform: translate(-50%, -12px) scale(1.02);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   .callout {
     top: max(56px, calc(env(safe-area-inset-top, 0px) + 48px));
     left: 50%;
     right: auto;
     width: auto;
-    min-width: min(150px, calc(100vw - 32px));
-    max-width: min(220px, calc(100vw - 32px));
+    min-width: min(160px, calc(100vw - 32px));
+    max-width: min(280px, calc(100vw - 32px));
     transform: translateX(-50%);
-    padding: 5px 10px 6px;
+    padding: 6px 12px 8px;
+    border-radius: var(--radius-panel, 14px);
   }
 
   .word {
-    font-size: clamp(15px, 4.2vw, 18px);
+    font-size: clamp(16px, 4.2vw, 18px);
   }
 
-  .zh {
-    font-size: 10px;
+  .zh,
+  .who {
+    font-size: var(--font-min, 14px);
   }
 
   .callout-enter-from,

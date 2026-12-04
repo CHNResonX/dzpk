@@ -4,9 +4,17 @@
   --line: rgba(255, 255, 255, 0.12);
   --text: #f2f4ef;
   --text-dim: #a3ada3;
+  --text-placeholder: rgba(163, 173, 163, 0.55);
   --gold: #e2bf72;
   --felt: #1f7a50;
   --danger: #c23a3a;
+  /* Shared button chrome (PC + mobile). See docs/移动端适配.md */
+  --radius-btn: 12px;
+  --radius-chip: 12px;
+  --btn-pad-y: 12px;
+  --btn-pad-x: 16px;
+  --btn-pad-y-ghost: 10px;
+  --btn-pad-x-ghost: 14px;
 
   color: var(--text);
   background: var(--bg);
@@ -35,14 +43,36 @@ body {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
 }
 
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-placeholder);
+  opacity: 1;
+}
+
+input::-webkit-input-placeholder,
+textarea::-webkit-input-placeholder {
+  color: var(--text-placeholder);
+}
+
+input::-moz-placeholder,
+textarea::-moz-placeholder {
+  color: var(--text-placeholder);
+  opacity: 1;
+}
+
 button {
-  padding: 10px 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: var(--btn-pad-y) var(--btn-pad-x);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-btn);
   background: rgba(255, 255, 255, 0.06);
   color: var(--text);
   cursor: pointer;
@@ -68,7 +98,8 @@ button.primary:hover:not(:disabled) {
 }
 
 button.ghost {
-  padding: 6px 14px;
+  padding: var(--btn-pad-y-ghost) var(--btn-pad-x-ghost);
+  border-radius: var(--radius-chip);
   font-size: 14px;
 }
 
@@ -285,6 +316,13 @@ button.ghost {
   color: rgba(243, 223, 166, 0.7);
 }
 
+/* Mobile: hide in-world CSS2D chip buttons — HUD left rail takes over. */
+@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
+  .chip-play {
+    display: none !important;
+  }
+}
+
 .bet-pill,
 .pot-pill {
   padding: 2px 9px 2px 6px;
@@ -336,18 +374,16 @@ button.ghost {
   margin: 0;
   padding: 12px 28px 14px;
   border-radius: 16px;
-  border: 1px solid rgba(226, 191, 114, 0.42);
-  background:
-    linear-gradient(180deg, rgba(36, 28, 14, 0.88), rgba(10, 12, 10, 0.82));
-  box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 236, 190, 0.14);
-  color: #f6edd4;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.55);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  color: var(--text);
   pointer-events: none;
   transform: translate(-50%, -50%) translateY(8px) scale(0.96);
   opacity: 0;
   white-space: nowrap;
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   transition:
     opacity 0.28s ease,
     transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
@@ -366,20 +402,21 @@ button.ghost {
 }
 
 .showdown-banner-name {
-  color: rgba(244, 231, 195, 0.72);
+  color: var(--text-dim);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.14em;
+  line-height: 1.2;
   text-transform: none;
 }
 
 .showdown-banner-hand {
-  color: #ffe7a8;
+  color: var(--gold);
   font-size: 22px;
   font-weight: 700;
   letter-spacing: 0.08em;
   line-height: 1.15;
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
+  text-shadow: none;
 }
 
 .showdown-banner-hand[hidden] {
@@ -399,39 +436,149 @@ button.ghost {
   opacity: 0.9;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
+  /* Seat nameplates — mobile only; PC base stays full size. */
   .seat-label {
-    gap: 5px;
-    min-width: 92px;
-    padding: 4px 6px 5px 4px;
-    border-radius: 10px;
+    gap: 4px;
+    min-width: 0;
+    max-width: 148px;
+    padding: 3px 6px 3px 4px;
+    border-radius: 7px;
     font-size: 11px;
+    line-height: 1.2;
   }
 
   .seat-no {
-    width: 18px;
-    height: 18px;
-    border-radius: 6px;
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
     font-size: 10px;
+  }
+
+  .seat-body {
+    gap: 0;
+  }
+
+  .seat-name-row {
+    gap: 3px;
+  }
+
+  .seat-name {
+    max-width: 7em;
   }
 
   .seat-stack {
     font-size: 11px;
   }
 
+  .seat-label.is-mine .seat-stack {
+    font-size: 12px;
+  }
+
+  .seat-stack::before {
+    width: 6px;
+    height: 6px;
+    margin-right: 3px;
+    border-width: 1px;
+  }
+
   .seat-action {
-    max-width: 56px;
-    padding: 1px 5px;
+    max-width: 52px;
+    padding: 1px 4px;
+    border-radius: 4px;
     font-size: 10px;
   }
 
+  .seat-tag {
+    font-size: 10px;
+  }
+
+  /* Bet / pot amounts stay small so they don't steal focus from cards. */
   .bet-pill,
   .pot-pill {
-    font-size: 11px;
-    padding: 2px 7px 2px 5px;
+    font-size: 10px;
+    padding: 1px 6px 1px 4px;
+  }
+
+  .bet-pill::before,
+  .pot-pill::before {
+    width: 7px;
+    height: 7px;
+    margin-right: 3px;
+    border-width: 1.5px;
   }
 
   .pot-pill {
-    font-size: 12px;
+    font-size: 11px;
+    padding: 2px 8px 2px 5px;
+  }
+
+  .showdown-banner {
+    gap: 2px;
+    padding: 7px 14px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(0, 0, 0, 0.55);
+    box-shadow: none;
+  }
+
+  .showdown-banner-name {
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+
+  .showdown-banner-hand {
+    font-size: 14px;
+    letter-spacing: 0.03em;
+    line-height: 1.1;
+  }
+}
+
+/**
+ * Mobile UI tokens — see docs/移动端适配.md.
+ * Landscape-first (dev viewport 956×440): short height, not max-width alone.
+ * PC tall desktops do not match — defaults stay untouched.
+ */
+@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
+  :root {
+    --touch-min: 44px;
+    --touch-cta: 48px;
+    --touch-gap: 8px;
+    --font-min: 14px;
+    --font-caption: 14px;
+    --font-label: 14px;
+    --font-body: 16px;
+    --font-button: 16px;
+    --font-title: 26px;
+    --font-title-max: 30px;
+    --font-modal-title: 20px;
+    --page-pad-x: 16px;
+    --radius-input: 12px;
+    --radius-panel: 14px;
+    --input-pad-y: 10px;
+    --input-pad-x: 12px;
+    --panel-pad: 14px;
+  }
+
+  /* Mobile: same chrome as PC, plus min touch heights / body font. */
+  button {
+    min-height: var(--touch-min);
+    font-size: var(--font-button);
+  }
+
+  button.primary {
+    min-height: var(--touch-cta);
+  }
+
+  button.ghost {
+    min-height: var(--touch-min);
+    font-size: var(--font-label);
+  }
+
+  input:not([type='checkbox']):not([type='radio']) {
+    min-height: var(--touch-min);
+    padding: var(--input-pad-y) var(--input-pad-x);
+    border-radius: var(--radius-input);
+    font-size: var(--font-body);
   }
 }

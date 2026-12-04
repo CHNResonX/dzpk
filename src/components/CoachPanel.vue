@@ -159,7 +159,7 @@ const pct = (x) => `${Math.round(x * 100)}%`
   border-radius: 14px;
   background: var(--surface);
   backdrop-filter: blur(8px);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .coach.collapsed {
@@ -175,7 +175,7 @@ const pct = (x) => `${Math.round(x * 100)}%`
   border: none;
   background: none;
   color: var(--gold);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -208,14 +208,14 @@ strong {
 
 .dim {
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .outs {
   margin: 4px 0 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.5;
 }
 
@@ -224,7 +224,7 @@ strong {
   margin-top: 4px;
   padding: 1px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .verdict.good {
@@ -242,14 +242,15 @@ strong {
   color: #ff9a8a;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   .coach {
     top: max(64px, calc(env(safe-area-inset-top, 0px) + 52px));
     left: 8px;
     bottom: auto;
     width: auto;
     max-width: calc(100vw - 16px);
-    padding: 8px 10px;
+    padding: var(--panel-pad, 14px);
+    border-radius: var(--radius-panel, 14px);
   }
 
   .coach:not(.collapsed) {
@@ -259,42 +260,44 @@ strong {
   }
 
   .head {
-    font-size: 12px;
+    font-size: var(--font-min, 14px);
   }
 
   dl {
-    font-size: 12px;
+    font-size: var(--font-min, 14px);
+  }
+
+  .dim,
+  .outs {
+    font-size: var(--font-min, 14px);
   }
 }
 
-@media (orientation: landscape) and (max-height: 600px) {
+@media (orientation: landscape) and (max-height: 520px) {
   .coach {
-    top: max(44px, calc(env(safe-area-inset-top, 0px) + 40px));
+    top: max(48px, calc(env(safe-area-inset-top, 0px) + 44px));
     left: max(8px, env(safe-area-inset-left, 0px));
     width: auto;
-    max-width: min(240px, 38vw);
-    padding: 6px 8px;
+    max-width: min(280px, 42vw);
+    padding: 10px 12px;
   }
 
   .coach:not(.collapsed) {
-    width: min(240px, 38vw);
-    max-height: min(58vh, 240px);
+    width: min(280px, 42vw);
+    max-height: min(58vh, 260px);
     overflow: auto;
   }
 
-  .head {
-    font-size: 11px;
+  .head,
+  dl,
+  .dim,
+  .outs {
+    font-size: var(--font-min, 14px);
   }
 
   dl {
     margin-top: 6px;
     gap: 4px 8px;
-    font-size: 11px;
-  }
-
-  .dim,
-  .outs {
-    font-size: 10px;
   }
 }
 </style>

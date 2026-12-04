@@ -118,39 +118,37 @@ const thumb = () => (props.avatar?.characterId ? playerThumbUrl(props.avatar.cha
   border: none;
   background: none;
   color: var(--gold);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 400;
   cursor: pointer;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .avatar-panel {
     display: none;
   }
 }
 
-@media (orientation: landscape) and (max-height: 600px) {
+@media (orientation: landscape) and (max-height: 520px) {
   .avatar-panel {
     left: max(8px, env(safe-area-inset-left, 0px));
     bottom: max(6px, env(safe-area-inset-bottom, 0px));
-    padding: 6px 8px;
-    border-radius: 12px;
+    padding: 8px 10px;
+    border-radius: var(--radius-panel, 14px);
   }
 
   .avatar-panel:not(.collapsed) {
     max-width: min(280px, 44vw);
   }
 
-  .head {
-    font-size: 11px;
+  .head,
+  .who,
+  .link {
+    font-size: var(--font-min, 14px);
   }
 
   .portrait {
     width: 56px;
-  }
-
-  .who {
-    font-size: 12px;
   }
 }
 </style>

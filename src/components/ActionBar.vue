@@ -291,13 +291,46 @@ button.focused {
   background: #26905f;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
+  .action-bar {
+    max-width: min(560px, calc(100vw - 16px));
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .row {
+    gap: 4px;
+  }
+
+  .row > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 26px;
+    min-width: 0;
+    padding: 3px 8px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .raise-side {
+    gap: 4px;
+  }
+
   .raise-slider {
     width: 72px;
+    height: 20px;
   }
 
   .amount {
-    width: 52px;
+    width: 50px;
+    height: 26px;
+    min-height: 26px;
+    border-radius: 8px;
+    font-size: 12px;
   }
 }
 </style>

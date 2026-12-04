@@ -35,6 +35,10 @@ const acceptedTerms = ref(true)
 const termsModalOpen = ref(false)
 const disclaimerModalOpen = ref(false)
 const accountOpen = ref(false)
+/** Phone / landscape-short UI only — PC keeps the inline auth panel. */
+const isPhoneUi = ref(false)
+const authModalOpen = ref(false)
+let phoneUiMq = null
 const editDisplayName = ref('')
 const currentPassword = ref('')
 const newPassword = ref('')
@@ -55,8 +59,6 @@ const labLinks = [
 ]
 
 const validCode = computed(() => /^\d{6}$/.test(code.value))
-const lanUrl = computed(() => store.shareUrls[0] ?? '')
-const shareUrls = computed(() => store.shareUrls.filter(Boolean))
 /** Logged-in players always use account nickname; guests type a temp name for bot rooms. */
 const tableName = computed(() =>
   auth.isLoggedIn ? String(auth.user?.displayName || '').trim() : String(name.value || '').trim(),
@@ -117,7 +119,29 @@ async function resumeActiveRoomIfNeeded() {
   return resumeInFlight
 }
 
+function syncPhoneUi() {
+  isPhoneUi.value = Boolean(phoneUiMq?.matches)
+  if (!isPhoneUi.value) authModalOpen.value = false
+}
+
+function openAuthModal(tab = 'login') {
+  authTab.value = tab
+  error.value = ''
+  authModalOpen.value = true
+}
+
+function closeAuthModal() {
+  authModalOpen.value = false
+}
+
 onMounted(async () => {
+  phoneUiMq = window.matchMedia(
+    '(max-width: 760px), ((orientation: landscape) and (max-height: 520px))',
+  )
+  syncPhoneUi()
+  phoneUiMq.addEventListener?.('change', syncPhoneUi)
+  phoneUiMq.addListener?.(syncPhoneUi)
+
   await auth.refreshMe()
   if (auth.user?.displayName) name.value = auth.user.displayName
   trackVisit({ path: '/', token: auth.token }).catch(() => {})
@@ -160,6 +184,9 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  phoneUiMq?.removeEventListener?.('change', syncPhoneUi)
+  phoneUiMq?.removeListener?.(syncPhoneUi)
+  phoneUiMq = null
   scene?.dispose()
   scene = null
   clearInterval(codeTimer)
@@ -187,7 +214,8 @@ async function run(action) {
 const createHuman = () => {
   if (!auth.canCreateHumanRoom) {
     error.value = '创建真人牌局需要邀请码注册并登录'
-    authTab.value = 'register'
+    if (isPhoneUi.value) openAuthModal('register')
+    else authTab.value = 'register'
     return
   }
   return run(() => store.createRoom(tableName.value, { mode: 'human' }))
@@ -238,6 +266,7 @@ async function submitAuth() {
     }
     if (auth.user?.displayName) name.value = auth.user.displayName
     await auth.refreshMe()
+    closeAuthModal()
     if (await resumeActiveRoomIfNeeded()) return
   } catch (e) {
     error.value = e.message
@@ -351,10 +380,16 @@ async function savePassword() {
           游客可进人机房练手；持邀请码注册后，才能创建/加入真人牌局。
         </p>
         <p v-if="auth.isLoggedIn" class="account-line">
-          已登录 <strong>{{ auth.user.displayName }}</strong>
-          <button type="button" class="ghost" @click="openAccountSettings">账号设置</button>
-          <button type="button" class="ghost" @click="auth.logout()">退出</button>
-          <router-link v-if="auth.isAdmin" class="admin-link" :to="{ name: 'admin' }">后台</router-link>
+          <span class="account-who">已登录 <strong>{{ auth.user.displayName }}</strong></span>
+          <span class="account-actions">
+            <button type="button" class="ghost account-action" @click="openAccountSettings">
+              账号设置
+            </button>
+            <button type="button" class="ghost account-action" @click="auth.logout()">退出</button>
+            <router-link v-if="auth.isAdmin" class="admin-link account-action" :to="{ name: 'admin' }">
+              后台
+            </router-link>
+          </span>
         </p>
         <p v-if="auth.kickNotice" class="error kick-notice">{{ auth.kickNotice }}</p>
       </section>
@@ -407,102 +442,138 @@ async function savePassword() {
           <p v-if="error && auth.isLoggedIn" class="error">{{ error }}</p>
         </form>
 
-        <section v-if="!auth.isLoggedIn" class="panel auth-panel">
-          <div class="auth-tabs">
-            <button type="button" :class="{ active: authTab === 'login' }" @click="authTab = 'login'">
-              登录
-            </button>
-            <button
-              type="button"
-              :class="{ active: authTab === 'register' }"
-              @click="authTab = 'register'"
+        <!-- Phone only: open auth as a modal. PC keeps the inline panel below. -->
+        <button
+          v-if="!auth.isLoggedIn && isPhoneUi"
+          type="button"
+          class="ghost auth-open-btn"
+          @click="openAuthModal('login')"
+        >
+          登录 / 注册
+        </button>
+
+        <Teleport to="body" :disabled="!isPhoneUi">
+          <div
+            v-if="!auth.isLoggedIn && (!isPhoneUi || authModalOpen)"
+            :class="isPhoneUi ? 'account-root' : 'auth-inline-host'"
+            @click.self="isPhoneUi && closeAuthModal()"
+          >
+            <section
+              class="panel auth-panel"
+              :class="{ 'account-modal auth-modal': isPhoneUi }"
+              :role="isPhoneUi ? 'dialog' : undefined"
+              :aria-modal="isPhoneUi ? 'true' : undefined"
+              :aria-label="isPhoneUi ? (authTab === 'login' ? '登录' : '注册') : undefined"
             >
-              邀请码注册
-            </button>
-          </div>
-          <form class="auth-form" @submit.prevent="submitAuth">
-            <label v-if="authTab === 'login'" class="field">
-              <span>QQ 邮箱 / 账号</span>
-              <input
-                v-model.trim="username"
-                autocomplete="username"
-                placeholder="注册邮箱或管理员账号"
-              />
-            </label>
-            <template v-else>
-              <label class="field">
-                <span>QQ 邮箱</span>
-                <input
-                  v-model.trim="email"
-                  type="email"
-                  autocomplete="email"
-                  placeholder="必须 @qq.com"
-                />
-              </label>
-              <div class="code-row">
-                <label class="field grow">
-                  <span>邮箱验证码</span>
-                  <input v-model.trim="emailCode" inputmode="numeric" maxlength="6" placeholder="6 位数字" />
-                </label>
+              <header v-if="isPhoneUi" class="terms-head">
+                <h2>{{ authTab === 'login' ? '登录' : '邀请码注册' }}</h2>
                 <button
                   type="button"
-                  class="ghost code-btn"
-                  :disabled="auth.busy || codeCooldown > 0 || !email"
-                  @click="sendCode"
+                  class="terms-close"
+                  aria-label="关闭"
+                  @click="closeAuthModal"
                 >
-                  {{ codeCooldown > 0 ? `${codeCooldown}s` : '发送验证码' }}
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                    <path
+                      d="M6.4 6.4l11.2 11.2M17.6 6.4L6.4 17.6"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </button>
+              </header>
+              <div class="auth-tabs">
+                <button
+                  type="button"
+                  :class="{ active: authTab === 'login' }"
+                  @click="authTab = 'login'"
+                >
+                  登录
+                </button>
+                <button
+                  type="button"
+                  :class="{ active: authTab === 'register' }"
+                  @click="authTab = 'register'"
+                >
+                  邀请码注册
                 </button>
               </div>
-              <label class="field">
-                <span>用户名称</span>
-                <input
-                  v-model.trim="displayName"
-                  maxlength="10"
-                  placeholder="最多 5 个汉字 / 约 10 个英文，禁表情"
-                />
-              </label>
-              <label class="field">
-                <span>邀请码</span>
-                <input v-model.trim="inviteCode" placeholder="后台发放的邀请码" />
-              </label>
-            </template>
-            <label class="field">
-              <span>密码</span>
-              <input v-model="password" type="password" autocomplete="current-password" />
-            </label>
+              <form class="auth-form" @submit.prevent="submitAuth">
+                <label v-if="authTab === 'login'" class="field">
+                  <span>QQ 邮箱 / 账号</span>
+                  <input
+                    v-model.trim="username"
+                    autocomplete="username"
+                    placeholder="注册邮箱或管理员账号"
+                  />
+                </label>
+                <template v-else>
+                  <label class="field">
+                    <span>QQ 邮箱</span>
+                    <input
+                      v-model.trim="email"
+                      type="email"
+                      autocomplete="email"
+                      placeholder="必须 @qq.com"
+                    />
+                  </label>
+                  <div class="code-row">
+                    <label class="field grow">
+                      <span>邮箱验证码</span>
+                      <input
+                        v-model.trim="emailCode"
+                        inputmode="numeric"
+                        maxlength="6"
+                        placeholder="6 位数字"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      class="ghost code-btn"
+                      :disabled="auth.busy || codeCooldown > 0 || !email"
+                      @click="sendCode"
+                    >
+                      {{ codeCooldown > 0 ? `${codeCooldown}s` : '发送验证码' }}
+                    </button>
+                  </div>
+                  <label class="field">
+                    <span>用户名称</span>
+                    <input
+                      v-model.trim="displayName"
+                      maxlength="10"
+                      placeholder="最多 5 个汉字 / 约 10 个英文，禁表情"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>邀请码</span>
+                    <input v-model.trim="inviteCode" placeholder="后台发放的邀请码" />
+                  </label>
+                </template>
+                <label class="field">
+                  <span>密码</span>
+                  <input v-model="password" type="password" autocomplete="current-password" />
+                </label>
 
-            <label class="terms-check">
-              <input v-model="acceptedTerms" type="checkbox" />
-              <span>
-                我已经阅读
-                <button
-                  type="button"
-                  class="terms-link"
-                  @click.prevent.stop="termsModalOpen = true"
-                >
-                  使用须知
+                <label class="terms-check">
+                  <input v-model="acceptedTerms" type="checkbox" />
+                  <span>
+                    我已经阅读
+                    <span class="terms-link" @click.stop="termsModalOpen = true">使用须知</span>
+                    并同意上述所说
+                  </span>
+                </label>
+
+                <button class="primary" type="submit" :disabled="!canSubmitAuth">
+                  {{ authTab === 'login' ? '登录' : '注册并登录' }}
                 </button>
-                并同意上述所说
-              </span>
-            </label>
-
-            <button class="primary" type="submit" :disabled="!canSubmitAuth">
-              {{ authTab === 'login' ? '登录' : '注册并登录' }}
-            </button>
-            <p v-if="error" class="error">{{ error }}</p>
-          </form>
-        </section>
+                <p v-if="error" class="error">{{ error }}</p>
+              </form>
+            </section>
+          </div>
+        </Teleport>
       </div>
-
-      <p v-if="auth.isLoggedIn && shareUrls.length" class="lan">
-        朋友打开
-        <template v-for="(url, index) in shareUrls" :key="url">
-          <code>{{ url }}</code>
-          <span v-if="index < shareUrls.length - 1"> 或 </span>
-        </template>
-        ，输入编号即可加入
-        <span class="lan-tip">（打不开域名时优先用 IP 链接）</span>
-      </p>
     </div>
 
     <button type="button" class="disclaimer-trigger" @click="disclaimerModalOpen = true">
@@ -557,19 +628,24 @@ async function savePassword() {
     <Teleport to="body">
       <div
         v-if="termsModalOpen"
-        class="account-root"
+        class="account-root terms-root"
         @click.self="termsModalOpen = false"
       >
-        <section class="account-modal panel terms-modal" role="dialog" aria-modal="true" aria-label="使用须知">
+        <section
+          class="account-modal panel terms-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="terms-title"
+        >
           <header class="terms-head">
-            <h2>使用须知</h2>
+            <h2 id="terms-title">使用须知</h2>
             <button
               type="button"
               class="terms-close"
               aria-label="关闭"
               @click="termsModalOpen = false"
             >
-              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                 <path
                   d="M6.4 6.4l11.2 11.2M17.6 6.4L6.4 17.6"
                   fill="none"
@@ -580,14 +656,16 @@ async function savePassword() {
               </svg>
             </button>
           </header>
-          <ul class="terms-list">
+          <ol class="terms-list">
             <li>本站仅供亲友娱乐与规则练习，不涉及真实货币下注或兑换。</li>
             <li>禁止利用本站从事任何赌博、诈骗或违法活动。</li>
             <li>账号仅限本人使用；昵称、发言请文明，管理员可停用违规账号。</li>
             <li>邀请码注册为私人邀请制，请勿公开传播邀请码。</li>
             <li>服务可能随时调整或中断，不对游戏结果与数据完整性作保证。</li>
-          </ul>
-          <button type="button" class="primary" @click="termsModalOpen = false">知道了</button>
+          </ol>
+          <button type="button" class="primary terms-ok" @click="termsModalOpen = false">
+            知道了
+          </button>
         </section>
       </div>
     </Teleport>
@@ -753,8 +831,8 @@ async function savePassword() {
 .labs-toggle {
   justify-self: start;
   min-height: 36px;
-  padding: 8px 12px;
-  border-radius: 999px;
+  padding: var(--btn-pad-y-ghost, 10px) var(--btn-pad-x-ghost, 14px);
+  border-radius: var(--radius-btn, 12px);
   border: 1px solid rgba(255, 255, 255, 0.2);
   background: rgba(14, 20, 17, 0.72);
   color: var(--gold);
@@ -841,12 +919,27 @@ h1 {
   color: var(--text-dim);
 }
 
+.account-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
 .kick-notice {
   margin: 10px 0 0;
 }
 
 .admin-link {
   color: var(--gold);
+  text-decoration: none;
 }
 
 .side {
@@ -867,6 +960,17 @@ h1 {
   backdrop-filter: blur(22px) saturate(1.2);
   -webkit-backdrop-filter: blur(22px) saturate(1.2);
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
+  /* Clip frosted backdrop to radius — otherwise square blur leaks into gaps. */
+  overflow: hidden;
+}
+
+/* Modals must scroll; beats .panel overflow:hidden (same element). */
+.panel.account-modal,
+.panel.auth-modal {
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .field {
@@ -906,7 +1010,7 @@ input:focus {
 .hint {
   margin: -4px 0 0;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .nick-line {
@@ -934,7 +1038,12 @@ input:focus {
   inset: 0;
   z-index: 40;
   display: grid;
-  place-items: center;
+  justify-items: center;
+  align-items: center;
+  align-content: safe center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding:
     max(16px, env(safe-area-inset-top, 0px))
     max(14px, env(safe-area-inset-right, 0px))
@@ -948,7 +1057,6 @@ input:focus {
 .account-modal {
   width: min(420px, 100%);
   max-height: min(88dvh, 720px);
-  overflow: auto;
   margin: 0;
 }
 
@@ -1001,7 +1109,7 @@ input:focus {
   gap: 10px;
   margin: 6px 0;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .divider::before,
@@ -1018,6 +1126,26 @@ input:focus {
   font-size: 14px;
 }
 
+/* PC: Teleport wrapper must not break the side column grid. */
+.auth-inline-host {
+  display: contents;
+}
+
+.auth-open-btn {
+  width: auto;
+  align-self: start;
+  min-height: var(--touch-min, 44px);
+  padding: var(--btn-pad-y-ghost, 10px) var(--btn-pad-x-ghost, 14px);
+  border-color: rgba(226, 191, 114, 0.45);
+  color: var(--gold);
+  font-size: var(--font-label, 14px);
+}
+
+.auth-modal {
+  width: min(420px, 100%);
+  max-height: min(88dvh, 640px);
+}
+
 .auth-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1025,7 +1153,7 @@ input:focus {
 }
 
 .auth-tabs button {
-  border-radius: 10px;
+  border-radius: var(--radius-btn, 12px);
 }
 
 .auth-tabs button.active {
@@ -1057,47 +1185,63 @@ input:focus {
 
 .terms-check {
   display: flex;
-  gap: 8px;
-  align-items: flex-start;
+  gap: 6px;
+  align-items: center;
   color: var(--text);
-  font-size: 13px;
-  line-height: 1.4;
+  font-size: 14px;
+  line-height: 1.35;
 }
 
 .terms-check input {
-  width: auto;
-  margin-top: 2px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
   flex: none;
+  align-self: center;
 }
 
 .terms-link {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  position: relative;
+  display: inline-block;
   color: var(--gold);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
   cursor: pointer;
+}
+
+.terms-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.06em;
+  height: 1px;
+  background: currentColor;
+  pointer-events: none;
 }
 
 .terms-modal {
   display: grid;
-  gap: 16px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  width: min(380px, 100%);
 }
 
 .terms-head {
   position: relative;
   display: grid;
   place-items: center;
-  min-height: 36px;
+  min-height: 24px;
+  padding-right: 28px;
 }
 
 .terms-head h2 {
   margin: 0;
-  font-size: 22px;
+  font-size: 18px;
+  font-weight: 600;
   text-align: center;
+  letter-spacing: 0.04em;
 }
 
 .terms-close {
@@ -1107,14 +1251,14 @@ input:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
   transform: translateY(-50%);
   cursor: pointer;
 }
@@ -1125,33 +1269,30 @@ input:focus {
 }
 
 .terms-close:hover {
-  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  background: transparent;
 }
 
 .terms-list {
   margin: 0;
-  padding-left: 1.1em;
+  padding: 0 0 0 1.15em;
   color: var(--text-dim);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .terms-list li + li {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
-.lan {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--text-dim);
+.terms-ok {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
   font-size: 14px;
-}
-
-.lan-tip {
-  display: inline-block;
-  margin-left: 4px;
-  opacity: 0.8;
-  font-size: 12px;
+  font-weight: 500;
 }
 
 .disclaimer-trigger {
@@ -1165,7 +1306,7 @@ input:focus {
   background: transparent;
   color: var(--text-dim);
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
   text-decoration: underline;
   text-underline-offset: 2px;
   transform: translateX(-50%);
@@ -1178,41 +1319,497 @@ input:focus {
 
 .disclaimer-body {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   color: var(--text-dim);
-  font-size: 13px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 1.45;
 }
 
 .disclaimer-body p {
   margin: 0;
 }
 
-@media (max-width: 760px) {
+/*
+ * Phone only — PC tall desktops unchanged.
+ * Dev viewport: 956×440 landscape. See docs/移动端适配.md.
+ */
+@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
+  .eyebrow {
+    font-size: var(--font-caption, 14px);
+  }
+
+  h1 {
+    font-size: clamp(22px, 4.5vw, var(--font-title-max, 30px));
+    line-height: 1.12;
+  }
+
+  .lead {
+    margin-top: 10px;
+    font-size: var(--font-body, 16px);
+    line-height: 1.4;
+  }
+
+  .account-line {
+    gap: var(--touch-gap, 8px);
+    margin-top: 12px;
+    font-size: var(--font-label, 14px);
+  }
+
+  .account-actions {
+    gap: var(--touch-gap, 8px);
+  }
+
+  .account-line .account-action,
+  .account-line .ghost.account-action,
+  .account-line a.account-action {
+    min-width: var(--touch-min, 44px);
+    min-height: var(--touch-min, 44px);
+    padding: var(--btn-pad-y-ghost, 10px) var(--btn-pad-x-ghost, 14px);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-btn, 12px);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+    font-size: var(--font-label, 14px);
+    line-height: 1.2;
+    text-decoration: none;
+  }
+
+  .account-line a.account-action {
+    color: var(--gold);
+  }
+
+  .side {
+    gap: 10px;
+  }
+
+  .panel {
+    gap: 10px;
+    padding: var(--panel-pad, 14px);
+    border-radius: var(--radius-panel, 14px);
+  }
+
+  .field {
+    gap: 6px;
+    font-size: var(--font-label, 14px);
+  }
+
+  .code-input {
+    font-size: 18px;
+    letter-spacing: 0.22em;
+  }
+
+  .panel > button,
+  .auth-form > button.primary {
+    min-height: var(--touch-cta, 48px);
+    padding: var(--btn-pad-y, 12px) var(--btn-pad-x, 16px);
+    border-radius: var(--radius-btn, 12px);
+    font-size: var(--font-button, 16px);
+  }
+
+  .hint {
+    font-size: var(--font-caption, 14px);
+    line-height: 1.35;
+  }
+
+  .nick-line {
+    gap: var(--touch-gap, 8px);
+    font-size: var(--font-label, 14px);
+  }
+
+  .nick-edit {
+    min-height: var(--touch-min, 44px);
+    padding: var(--btn-pad-y-ghost, 10px) var(--btn-pad-x-ghost, 14px);
+    border-radius: var(--radius-chip, 12px);
+    font-size: var(--font-label, 14px);
+  }
+
+  .auth-tabs {
+    gap: var(--touch-gap, 8px);
+  }
+
+  .auth-tabs button {
+    min-height: var(--touch-min, 44px);
+    padding: var(--btn-pad-y-ghost, 10px) 12px;
+    border-radius: var(--radius-btn, 12px);
+    font-size: var(--font-button, 16px);
+  }
+
+  .auth-form {
+    gap: 10px;
+    margin-top: 6px;
+  }
+
+  .code-row {
+    gap: var(--touch-gap, 8px);
+    align-items: end;
+  }
+
+  .code-btn,
+  .account-modal .code-btn,
+  .auth-modal .code-btn {
+    min-height: 40px;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: var(--radius-btn, 12px);
+    font-size: var(--font-label, 14px);
+  }
+
+  .terms-check {
+    min-height: 0;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--font-min, 14px);
+    line-height: 1.35;
+  }
+
+  .terms-check input {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    align-self: center;
+  }
+
+  .divider {
+    font-size: var(--font-caption, 14px);
+  }
+
+  .error,
+  .ok {
+    font-size: var(--font-label, 14px);
+  }
+
+  .disclaimer-trigger {
+    min-height: var(--touch-min, 44px);
+    padding: 8px 14px;
+    font-size: var(--font-caption, 14px);
+  }
+
+  .terms-head h2,
+  .account-head h2 {
+    font-size: var(--font-modal-title, 20px);
+  }
+
+  .terms-close {
+    width: 32px;
+    height: 32px;
+  }
+
+  .terms-list,
+  .disclaimer-body {
+    font-size: var(--font-min, 14px);
+    line-height: 1.45;
+  }
+
+  .account-modal .primary,
+  .account-modal button:not(.ghost):not(.terms-close):not(.terms-ok),
+  .terms-modal .primary:not(.terms-ok) {
+    min-height: var(--touch-cta, 48px);
+    padding: var(--btn-pad-y, 12px) var(--btn-pad-x, 16px);
+    border-radius: var(--radius-btn, 12px);
+    font-size: var(--font-button, 16px);
+  }
+
+  .account-modal .ghost,
+  .terms-modal .ghost {
+    min-height: var(--touch-min, 44px);
+    padding: var(--btn-pad-y-ghost, 10px) var(--btn-pad-x-ghost, 14px);
+    border-radius: var(--radius-chip, 12px);
+    font-size: var(--font-label, 14px);
+  }
+
+  .panel.account-modal,
+  .panel.auth-modal {
+    gap: 10px;
+    padding: var(--panel-pad, 14px);
+  }
+
+  .panel.account-modal.terms-modal {
+    gap: 8px;
+    padding: 10px 12px;
+    max-height: min(78dvh, 520px);
+  }
+
+  .terms-modal .terms-head {
+    min-height: 24px;
+    padding-right: 32px;
+  }
+
+  .terms-modal .terms-head h2 {
+    font-size: 16px;
+  }
+
+  .terms-modal .terms-list {
+    padding-left: 1.1em;
+    font-size: var(--font-min, 14px);
+    line-height: 1.45;
+  }
+
+  .terms-modal .terms-list li + li {
+    margin-top: 5px;
+  }
+
+  .terms-modal button.terms-ok,
+  .account-modal button.terms-ok {
+    min-height: 36px;
+    height: auto;
+    padding: 6px 12px;
+    font-size: var(--font-min, 14px);
+    border-radius: 10px;
+  }
+
+  .auth-modal .auth-form {
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  .account-root {
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+  }
+
+  .labs-dock {
+    top: max(10px, env(safe-area-inset-top, 0px));
+    left: max(10px, env(safe-area-inset-left, 0px));
+    gap: var(--touch-gap, 8px);
+  }
+
+  .labs-dock .labs-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: var(--touch-min, 44px);
+    min-height: var(--touch-min, 44px);
+    padding: var(--btn-pad-y-ghost, 10px) var(--btn-pad-x-ghost, 14px);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: var(--radius-btn, 12px);
+    background: rgba(14, 20, 17, 0.82);
+    color: var(--gold);
+    font-size: var(--font-label, 14px);
+    line-height: 1.2;
+  }
+
+  .labs-dock .labs-link {
+    min-height: var(--touch-min, 44px);
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    padding: var(--btn-pad-y-ghost, 10px) 12px;
+    border-radius: var(--radius-btn, 12px);
+    font-size: var(--font-label, 14px);
+  }
+
+  .labs-dock .labs-panel {
+    padding: var(--panel-pad, 14px);
+    border-radius: var(--radius-panel, 14px);
+    max-height: min(50vh, 280px);
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* Landscape phone (956×440): keep two columns, compress vertical chrome. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .lobby-content {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+    align-content: center;
+    align-items: center;
+    gap: 16px 28px;
+    max-width: 920px;
+    height: 100dvh;
+    min-height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+    padding:
+      max(12px, env(safe-area-inset-top, 0px))
+      max(var(--page-pad-x, 16px), env(safe-area-inset-right, 0px))
+      max(40px, calc(env(safe-area-inset-bottom, 0px) + 28px))
+      max(var(--page-pad-x, 16px), env(safe-area-inset-left, 0px));
+  }
+
+  /* Left title stays vertically centered. */
+  .intro {
+    position: static;
+    align-self: center;
+    width: fit-content;
+    max-width: 100%;
+  }
+
+  .lead {
+    max-width: 34em;
+  }
+
+  /*
+   * Right column: hug content only — no full-height strip.
+   * Avoid overflow:auto here; it can composite a dark layer in the empty
+   * space above/below the cards. Panel clips its own backdrop-filter.
+   */
+  .side {
+    align-self: center;
+    align-content: start;
+    width: 100%;
+    height: fit-content;
+    max-height: calc(100dvh - 52px);
+    overflow-x: visible;
+    overflow-y: auto;
+    background: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .panel {
+    max-height: none;
+    overflow: hidden;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  }
+
+  /* Keep modal scrollable even when .panel sets overflow:hidden. */
+  .panel.account-modal,
+  .panel.auth-modal {
+    overflow-x: hidden;
+    overflow-y: auto;
+    max-height: calc(100dvh - 20px);
+    gap: 8px;
+    padding: 12px 14px;
+  }
+
+  .account-root {
+    justify-items: center;
+    align-items: center;
+    align-content: safe center;
+    min-height: 100dvh;
+    padding:
+      max(8px, env(safe-area-inset-top, 0px))
+      max(10px, env(safe-area-inset-right, 0px))
+      max(8px, env(safe-area-inset-bottom, 0px))
+      max(10px, env(safe-area-inset-left, 0px));
+  }
+
+  .auth-modal .terms-head {
+    min-height: 32px;
+  }
+
+  .auth-modal .terms-head h2 {
+    font-size: 18px;
+  }
+
+  .auth-modal .auth-tabs {
+    gap: 6px;
+  }
+
+  .auth-modal .auth-tabs button {
+    min-height: 40px;
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+
+  .auth-modal .auth-form {
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .auth-modal .field {
+    gap: 4px;
+  }
+
+  .auth-modal .terms-check {
+    min-height: 0;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--font-min, 14px);
+    line-height: 1.35;
+  }
+
+  .auth-modal .terms-check input {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    align-self: center;
+  }
+
+  .panel.account-modal.terms-modal {
+    padding: 8px 10px;
+    gap: 6px;
+    max-height: calc(100dvh - 16px);
+    width: min(400px, calc(100vw - 20px));
+  }
+
+  .terms-root {
+    align-items: center;
+    align-content: safe center;
+    padding:
+      max(6px, env(safe-area-inset-top, 0px))
+      max(8px, env(safe-area-inset-right, 0px))
+      max(6px, env(safe-area-inset-bottom, 0px))
+      max(8px, env(safe-area-inset-left, 0px));
+  }
+
+  .terms-modal .terms-head h2 {
+    font-size: 15px;
+  }
+
+  .terms-modal .terms-list {
+    font-size: var(--font-min, 14px);
+    line-height: 1.4;
+  }
+
+  .terms-modal .terms-list li + li {
+    margin-top: 4px;
+  }
+
+  .terms-modal button.terms-ok,
+  .account-modal button.terms-ok {
+    min-height: 34px;
+    padding: 5px 12px;
+    font-size: var(--font-min, 14px);
+  }
+
+  .auth-modal .primary {
+    min-height: 44px;
+  }
+
+  .labs-dock {
+    max-width: min(200px, 28vw);
+  }
+}
+
+/* Portrait phone: single column stack. */
+@media (max-width: 760px) and (orientation: portrait) {
   .lobby-content {
     grid-template-columns: 1fr;
     align-content: start;
     align-items: stretch;
-    gap: 20px;
+    gap: 18px;
+    height: auto;
+    max-height: none;
+    overflow: visible;
     padding:
-      max(64px, calc(env(safe-area-inset-top, 0px) + 56px))
-      max(16px, env(safe-area-inset-right, 0px))
-      max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px))
-      max(16px, env(safe-area-inset-left, 0px));
+      max(56px, calc(env(safe-area-inset-top, 0px) + 48px))
+      max(var(--page-pad-x, 16px), env(safe-area-inset-right, 0px))
+      max(72px, calc(env(safe-area-inset-bottom, 0px) + 56px))
+      max(var(--page-pad-x, 16px), env(safe-area-inset-left, 0px));
   }
 
   .intro {
+    position: static;
     align-self: start;
+  }
+
+  .side {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .lead {
+    max-width: none;
+  }
+
+  h1 {
+    font-size: clamp(24px, 8vw, 32px);
   }
 
   .labs-dock {
     max-width: min(220px, calc(100vw - 88px));
-  }
-
-  .labs-panel {
-    max-height: min(50vh, 320px);
-    overflow: auto;
-    -webkit-overflow-scrolling: touch;
   }
 }
 </style>
