@@ -638,7 +638,6 @@ onMounted(async () => {
     onWatchSeat: (seat) => {
       watchSeat.value = seat
     },
-    onDealerClick: () => openExchange(),
     onChipPlay: ({ action, reverse, rows, layoutSalt }) =>
       store.chipPlay(action, { reverse, rows, layoutSalt }),
     onShuffleUi: ({ label, title, disabled }) => {
@@ -1008,7 +1007,7 @@ function dealManual() {
             拆 {{ exchangeCount }} 张方形
           </button>
         </div>
-        <p class="exchange-hint">短按 B：有零钱则全部换大，否则全部拆小 · 长按 B / 点荷官：打开本面板</p>
+        <p class="exchange-hint">短按 B：有零钱则全部换大，否则全部拆小 · 长按 B 或点「兑换」：打开本面板</p>
       </div>
     </div>
 

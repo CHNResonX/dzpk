@@ -629,7 +629,7 @@ export class PokerScene {
     // World pose from seat-layout lab (saved-seat-layout.json → DEALER_STAND).
     this.dealer.position.copy(dealerLayout.stand)
     scene.add(this.dealer)
-    // Invisible hit volume so players can click the seated dealer to exchange plaques.
+    // Invisible hit volume — absorbs clicks on the dealer so they don't fall through to seats.
     const dealerHit = new THREE.Mesh(
       new THREE.BoxGeometry(0.7, 1.15, 0.65),
       new THREE.MeshBasicMaterial({ visible: false }),
@@ -3368,10 +3368,8 @@ export class PokerScene {
       return
     }
     if (!down || dragged) return
-    if (this.pickDealer(event)) {
-      this.onDealerClick?.()
-      return
-    }
+    // Clicking the dealer does nothing (exchange is via HUD / B key only).
+    if (this.pickDealer(event)) return
     const seat = this.pickSeat(event)
     if (seat === null) return
     if (this.seatViews[seat].status === 'empty') {
