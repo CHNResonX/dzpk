@@ -3,6 +3,7 @@ import { validateDisplayName, validateQqEmail } from '../../shared/names.js'
 import { query, withTransaction } from '../db/pool.js'
 import { hashPassword, hashToken, newInviteCode, newSessionToken, verifyPassword } from './crypto.js'
 import { mailConfigured, sendQqVerificationEmail } from './mail.js'
+import { getRegisterEmailMasterCode } from './settings.js'
 
 const SESSION_DAYS = () => Math.max(1, Number(process.env.SESSION_DAYS || 15))
 const CODE_TTL_MS = 5 * 60 * 1000
@@ -152,13 +153,23 @@ function sixDigitCode() {
 export async function requestRegisterEmailCode(emailRaw, meta = {}) {
   const emailCheck = validateQqEmail(emailRaw)
   if (!emailCheck.ok) throw Object.assign(new Error(emailCheck.error), { status: 400 })
-  if (!mailConfigured()) {
-    throw Object.assign(new Error('邮件服务未配置，请联系管理员'), { status: 503 })
-  }
 
   const email = emailCheck.email
   const existing = await findUserByEmail(email)
   if (existing) throw Object.assign(new Error('该 QQ 邮箱已注册'), { status: 409 })
+
+  // No SMTP: still allow the register form when a master code is configured.
+  if (!mailConfigured()) {
+    if (!(await getRegisterEmailMasterCode())) {
+      throw Object.assign(new Error('邮件服务未配置，请联系管理员'), { status: 503 })
+    }
+    return {
+      ok: true,
+      email,
+      expiresInSec: Math.floor(CODE_TTL_MS / 1000),
+      mailSkipped: true,
+    }
+  }
 
   const { rows: recent } = await query(
     `SELECT created_at FROM email_verifications
@@ -190,6 +201,9 @@ async function consumeRegisterEmailCode(client, email, codeRaw) {
   if (!/^\d{6}$/.test(code)) {
     throw Object.assign(new Error('请输入 6 位邮箱验证码'), { status: 400 })
   }
+  const master = await getRegisterEmailMasterCode()
+  if (master && code === master) return
+
   const { rows } = await client.query(
     `SELECT * FROM email_verifications
      WHERE email = $1 AND purpose = 'register' AND consumed_at IS NULL

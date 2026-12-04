@@ -5,7 +5,8 @@ import { useAuthStore } from './auth.js'
 
 /** Persisted identity — localStorage so refresh / reopen can reclaim the same seat. */
 const PLAYER_ID_KEY = 'dzpk.playerId'
-const RECONNECT_DELAY_MS = 1500
+const RECONNECT_DELAY_MS = 1200
+const RECONNECT_MAX_MS = 10000
 const ERROR_VISIBLE_MS = 3000
 const REPLACED_CLOSE_CODE = 4000
 const ROOM_CLOSED_CODE = 4001
@@ -75,6 +76,8 @@ export const useRoomStore = defineStore('room', () => {
   const clockOffset = ref(0)
   /** True while entering/rejoining until the next room state lands. */
   const syncing = ref(false)
+  /** How many reconnect tries since the last good link. */
+  const reconnectAttempt = ref(0)
   /** Ephemeral seat flourishes `{ seat, action, reverse, playerId, _t }`. */
   const chipPlayEvent = shallowRef(null)
 
@@ -85,9 +88,11 @@ export const useRoomStore = defineStore('room', () => {
   let pendingJoin = null
   let reconnectTimer = null
   let errorTimer = null
+  let reconnectingNow = false
   const stayInRoom = ref(false)
   let presenceTimer = null
   let wantPresence = false
+  let netListenersBound = false
 
   const mySeat = computed(() => {
     const seat = room.value?.seats.find((s) => s.playerId && s.playerId === playerId.value)
@@ -101,8 +106,21 @@ export const useRoomStore = defineStore('room', () => {
   })
   /** Real reconnect / enter wait — follows socket + room sync, not a fixed timer. */
   const reconnecting = computed(
-    () => syncing.value || (stayInRoom.value && connection.value !== 'open'),
+    () =>
+      syncing.value ||
+      connection.value === 'reconnecting' ||
+      (stayInRoom.value && connection.value !== 'open'),
   )
+  const linkHint = computed(() => {
+    if (connection.value === 'reconnecting' || (stayInRoom.value && connection.value === 'closed')) {
+      const n = reconnectAttempt.value
+      return n > 1 ? `连接已断开，正在重连（第 ${n} 次）…` : '连接已断开，正在重连…'
+    }
+    if (connection.value === 'connecting' || syncing.value) {
+      return room.value ? '正在重连牌桌…' : '正在进入牌桌…'
+    }
+    return ''
+  })
 
   function showError(message) {
     lastError.value = message
@@ -122,6 +140,7 @@ export const useRoomStore = defineStore('room', () => {
         roomCode.value = message.code
         playerId.value = message.playerId
         writeRoomPlayerId(message.code, message.playerId)
+        reconnectAttempt.value = 0
         pendingJoin?.resolve(message.code)
         pendingJoin = null
         if (wantPresence) announcePresence()
@@ -154,6 +173,10 @@ export const useRoomStore = defineStore('room', () => {
         clockOffset.value = message.state.serverNow - Date.now()
         room.value = message.state
         syncing.value = false
+        reconnectAttempt.value = 0
+        if (connection.value !== 'open' && socket?.readyState === WebSocket.OPEN) {
+          connection.value = 'open'
+        }
         break
       case 'chipPlay':
         chipPlayEvent.value = {
@@ -191,11 +214,31 @@ export const useRoomStore = defineStore('room', () => {
     roomCode.value = ''
   }
 
+  function bindNetListeners() {
+    if (netListenersBound || typeof window === 'undefined') return
+    netListenersBound = true
+    window.addEventListener('online', () => {
+      if (stayInRoom.value || wantPresence) scheduleReconnect(true)
+    })
+    window.addEventListener('offline', () => {
+      if (!stayInRoom.value) return
+      connection.value = 'reconnecting'
+      syncing.value = true
+    })
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return
+      if (!stayInRoom.value) return
+      if (socket?.readyState === WebSocket.OPEN) return
+      scheduleReconnect(true)
+    })
+  }
+
   function connect() {
+    bindNetListeners()
     if (socket?.readyState === WebSocket.OPEN) return Promise.resolve()
     if (opening) return opening
 
-    connection.value = 'connecting'
+    connection.value = stayInRoom.value ? 'reconnecting' : 'connecting'
     const ws = new WebSocket(socketUrl())
     socket = ws
     opening = new Promise((resolve, reject) => {
@@ -209,7 +252,6 @@ export const useRoomStore = defineStore('room', () => {
       ws.addEventListener('close', (event) => {
         if (socket !== ws) return
         socket = null
-        connection.value = 'closed'
         if (opening) {
           opening = null
           reject(new Error('连不上牌桌服务'))
@@ -221,20 +263,32 @@ export const useRoomStore = defineStore('room', () => {
           replaced.value = true
           stayInRoom.value = false
           syncing.value = false
+          connection.value = 'closed'
           return
         }
         if (event.code === ROOM_CLOSED_CODE) {
           if (!roomClosedReason.value) markRoomClosed('管理员已强制关闭此牌桌')
+          connection.value = 'closed'
           return
         }
         if (event.code === MOVED_ROOM_CODE) {
           // Already joined another table on a newer socket; do not clear that session.
           stayInRoom.value = false
           syncing.value = false
+          connection.value = 'closed'
           return
         }
-        if (stayInRoom.value) syncing.value = true
+        if (stayInRoom.value) {
+          connection.value = 'reconnecting'
+          syncing.value = true
+        } else {
+          connection.value = 'closed'
+        }
         if (stayInRoom.value || wantPresence) scheduleReconnect()
+      })
+      ws.addEventListener('error', () => {
+        // close handler drives reconnect; keep a visible reconnecting state.
+        if (stayInRoom.value) connection.value = 'reconnecting'
       })
     })
     return opening
@@ -287,17 +341,53 @@ export const useRoomStore = defineStore('room', () => {
     }
   }
 
-  function scheduleReconnect() {
+  function scheduleReconnect(immediate = false) {
     clearTimeout(reconnectTimer)
-    if (stayInRoom.value) syncing.value = true
-    reconnectTimer = setTimeout(async () => {
-      try {
-        await connect()
-        if (wantPresence) announcePresence()
-        if (!stayInRoom.value) return
-        syncing.value = true
-        const code = roomCode.value
-        const id = readRoomPlayerId(code) || playerId.value
+    if (!stayInRoom.value && !wantPresence) return
+    if (stayInRoom.value) {
+      syncing.value = true
+      if (connection.value === 'closed' || connection.value === 'idle') {
+        connection.value = 'reconnecting'
+      }
+    }
+    const delay = immediate
+      ? 0
+      : Math.min(RECONNECT_MAX_MS, Math.round(RECONNECT_DELAY_MS * 1.55 ** reconnectAttempt.value))
+    reconnectTimer = setTimeout(() => {
+      void tryReconnect()
+    }, delay)
+  }
+
+  async function tryReconnect() {
+    if (reconnectingNow) return
+    if (!stayInRoom.value && !wantPresence) return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      connection.value = stayInRoom.value ? 'reconnecting' : connection.value
+      scheduleReconnect()
+      return
+    }
+    reconnectingNow = true
+    if (stayInRoom.value) {
+      reconnectAttempt.value += 1
+      syncing.value = true
+      connection.value = 'reconnecting'
+    }
+    try {
+      await connect()
+      if (wantPresence) announcePresence()
+      if (!stayInRoom.value) {
+        reconnectAttempt.value = 0
+        return
+      }
+      const code = roomCode.value
+      if (!/^\d{6}$/.test(String(code || ''))) {
+        scheduleReconnect()
+        return
+      }
+      const id = readRoomPlayerId(code) || playerId.value
+      syncing.value = true
+      await new Promise((resolve, reject) => {
+        pendingJoin = { resolve, reject }
         send({
           type: 'join',
           code,
@@ -305,15 +395,30 @@ export const useRoomStore = defineStore('room', () => {
           playerId: id,
           token: authToken(),
         })
-      } catch {
-        // The close handler schedules the next attempt.
-      }
-    }, RECONNECT_DELAY_MS)
+      })
+      reconnectAttempt.value = 0
+      connection.value = 'open'
+      // syncing clears when the next room state arrives.
+    } catch {
+      if (stayInRoom.value || wantPresence) scheduleReconnect()
+    } finally {
+      reconnectingNow = false
+    }
+  }
+
+  /** Manual retry from the table UI. */
+  function reconnectNow() {
+    if (!stayInRoom.value && !wantPresence) return
+    reconnectAttempt.value = Math.max(0, reconnectAttempt.value - 1)
+    scheduleReconnect(true)
   }
 
   function send(message) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
-    else showError('还没连上牌桌服务')
+    else {
+      showError('连接已断开，正在重连…')
+      if (stayInRoom.value) scheduleReconnect(true)
+    }
   }
 
   async function enter(message) {
@@ -331,6 +436,8 @@ export const useRoomStore = defineStore('room', () => {
         send({ ...message, playerId: joinId, token: authToken() })
       })
       stayInRoom.value = true
+      reconnectAttempt.value = 0
+      connection.value = 'open'
       if (code) setString(PrefKey.lastRoomCode, code)
       return code
     } catch (error) {
@@ -384,6 +491,8 @@ export const useRoomStore = defineStore('room', () => {
     clockOffset,
     syncing,
     reconnecting,
+    reconnectAttempt,
+    linkHint,
     chipPlayEvent,
     mySeat,
     isHost,
@@ -393,6 +502,7 @@ export const useRoomStore = defineStore('room', () => {
     createBotRoom,
     joinRoom,
     leaveRoom,
+    reconnectNow,
     startPresence,
     stopPresence,
     announcePresence,

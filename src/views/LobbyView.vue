@@ -311,7 +311,7 @@ async function savePassword() {
     <div class="lobby-frost" aria-hidden="true" />
 
     <div
-      v-if="resumeLoading || store.reconnecting"
+      v-if="resumeLoading"
       class="reconnect-overlay"
       role="status"
       aria-live="polite"

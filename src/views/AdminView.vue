@@ -28,6 +28,10 @@ const newPassword2 = ref('')
 const pwdBusy = ref(false)
 const closingCode = ref('')
 const refreshing = ref(false)
+const settingsBusy = ref(false)
+const masterCodeDraft = ref('')
+const masterCodeSource = ref('none')
+const masterCodeUpdatedAt = ref(null)
 
 const modalStack = ref([]) // [{ type: 'room'|'user', ... }, ...]
 
@@ -72,6 +76,7 @@ const tabs = [
   { id: 'invites', label: '邀请码' },
   { id: 'users', label: '用户' },
   { id: 'rooms', label: '牌桌' },
+  { id: 'settings', label: '设置' },
   { id: 'account', label: '改密码' },
 ]
 
@@ -422,6 +427,45 @@ async function submitPasswordChange() {
   }
 }
 
+function applySettings(settings) {
+  masterCodeDraft.value = settings?.registerEmailMasterCode || ''
+  masterCodeSource.value = settings?.registerEmailMasterCodeSource || 'none'
+  masterCodeUpdatedAt.value = settings?.updatedAt || null
+}
+
+async function loadSettings({ quiet = false } = {}) {
+  if (!auth.isAdmin) return
+  try {
+    const data = await auth.adminFetch('/api/admin/settings')
+    applySettings(data.settings)
+  } catch (e) {
+    if (!quiet) error.value = e.message
+  }
+}
+
+async function saveSettings() {
+  note.value = ''
+  error.value = ''
+  const next = String(masterCodeDraft.value || '').trim()
+  if (next && !/^\d{6}$/.test(next)) {
+    error.value = '万能验证码需为 6 位数字，或留空关闭'
+    return
+  }
+  settingsBusy.value = true
+  try {
+    const data = await auth.adminFetch('/api/admin/settings', {
+      method: 'PATCH',
+      body: { registerEmailMasterCode: next },
+    })
+    applySettings(data.settings)
+    note.value = next ? `万能验证码已更新为 ${next}` : '已关闭万能验证码'
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    settingsBusy.value = false
+  }
+}
+
 async function createInvite() {
   note.value = ''
   try {
@@ -636,6 +680,7 @@ watch(tab, () => {
   if (tab.value === 'users' || tab.value === 'invites' || tab.value === 'overview' || tab.value === 'rooms') {
     loadMeta({ quiet: true })
   }
+  if (tab.value === 'settings') loadSettings({ quiet: true })
 })
 
 onMounted(async () => {
@@ -719,6 +764,39 @@ onBeforeUnmount(() => {
           {{ item.label }}
         </button>
       </nav>
+
+      <section v-if="tab === 'settings'" class="panel narrow">
+        <div class="section-head">
+          <h2>站点设置</h2>
+          <p class="muted">注册相关开关，改完立即生效</p>
+        </div>
+        <form class="form-grid" @submit.prevent="saveSettings">
+          <label>
+            注册万能验证码
+            <input
+              v-model.trim="masterCodeDraft"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="6 位数字，留空关闭"
+              autocomplete="off"
+            />
+          </label>
+          <p class="muted">
+            填这个码可跳过邮箱验证码（仍需邀请码）。来源：
+            {{
+              masterCodeSource === 'database'
+                ? '数据库'
+                : masterCodeSource === 'env'
+                  ? '环境变量'
+                  : '未启用'
+            }}
+            <template v-if="masterCodeUpdatedAt">
+              · 更新于 {{ new Date(masterCodeUpdatedAt).toLocaleString() }}
+            </template>
+          </p>
+          <button class="primary" type="submit" :disabled="settingsBusy">保存设置</button>
+        </form>
+      </section>
 
       <section v-if="tab === 'account'" class="panel narrow">
         <div class="section-head">

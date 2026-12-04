@@ -172,21 +172,21 @@ const SHOWDOWN_STOP_MS = 3200
  * Every other player uses the same offsets.
  */
 const SHOWDOWN_FACE = {
-  eyeOutset: -0.855,
-  lookInset: 0.026,
+  eyeOutset: -1.22,
+  lookInset: 0.08,
   eyeAlong: -0.028,
-  lookAlong: -0.162,
-  eyeY: 1.17,
-  lookY: 0.65,
+  lookAlong: -0.12,
+  eyeY: 1.28,
+  lookY: 0.72,
 }
 /** Own showdown view: same seated framing, stepped in toward the hole cards. */
 const SHOWDOWN_OWN = {
-  eyeOutset: 0.48,
-  lookInset: 0.24,
+  eyeOutset: 0.72,
+  lookInset: 0.22,
   eyeAlong: 0,
   lookAlong: 0,
-  eyeY: 1.28,
-  lookY: 0.82,
+  eyeY: 1.34,
+  lookY: 0.84,
 }
 /** World gap between showdown hand-group centres along the table. */
 const SHOWDOWN_GROUP_GAP = CARD_SIZE.width * SHOWDOWN_SCALE * 2.35
@@ -2488,8 +2488,7 @@ export class PokerScene {
 
   /**
    * Showdown lens sits inside the table and looks out at the player.
-   * Put hole cards nearer the lens, board nearer the apron, so the board
-   * does not cover the pair.
+   * Hole cards nearer the lens, board nearer the apron.
    */
   showdownBoardSpot(seat, k, count) {
     const layout = getSeatLayout(seat, CARD_Y)
@@ -2543,7 +2542,9 @@ export class PokerScene {
       }
     }
     this.showdownPendingFade = made ? { seat, five: made.cards, keys: made.keyCards } : null
-    this.highlightShowdownSeat(seat, made, false)
+    // Dim unused cards right away; keep the made five readable while the lens flies.
+    this.highlightShowdownSeat(seat, made, true)
+    this.showdownFadeReady = Boolean(made)
     this.layoutShowdownHoles()
     if (!this.boardCards.length) return
     this.detachBoardCards()
@@ -2555,7 +2556,7 @@ export class PokerScene {
     })
   }
 
-  /** Every shown pair, including mine, sits nearer the lens than the board. */
+  /** Lay every shown pair on its own apron for the showdown read. */
   layoutShowdownHoles() {
     if (this.showdownHolesLaid) return
     const seats = this.collectShowdownStops(this.showdownState)
@@ -3293,7 +3294,7 @@ export class PokerScene {
         this.camera.lookAt(this.controls.target)
         // Deal shots must not become the seated look base — that stuck people on the board angle.
         if (this.showdownHold) {
-          // Stay facing this player. Fading unused cards waits until the move lands.
+          // Stay facing this player. Unused cards are already dimmed on present.
           const position = this.cameraGoal.position.clone()
           const target = this.cameraGoal.target.clone()
           this.seatPose = { position, target }

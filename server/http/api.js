@@ -1,3 +1,4 @@
+import { getAdminSettings, updateAdminSettings } from '../auth/settings.js'
 import {
   authFromToken,
   changeDisplayName,
@@ -429,6 +430,23 @@ export async function handleApiRequest(req, res, ctx = {}) {
       if (ctx.hub?.forceCloseRoom) ctx.hub.forceCloseRoom(code)
       const room = await closeRoomByCode(code, { closedBy: auth.user.id, reason: 'admin' })
       sendJson(res, 200, { room, ok: true })
+      return true
+    }
+
+    if (method === 'GET' && path === '/api/admin/settings') {
+      await requireAdmin(req)
+      sendJson(res, 200, { settings: await getAdminSettings() })
+      return true
+    }
+
+    if (method === 'PATCH' && path === '/api/admin/settings') {
+      const auth = await requireAdmin(req)
+      const body = await readBody(req)
+      const settings = await updateAdminSettings(
+        { registerEmailMasterCode: body.registerEmailMasterCode },
+        auth.user.id,
+      )
+      sendJson(res, 200, { settings })
       return true
     }
 

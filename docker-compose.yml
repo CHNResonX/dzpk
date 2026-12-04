@@ -47,6 +47,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      REGISTER_EMAIL_MASTER_CODE: ${REGISTER_EMAIL_MASTER_CODE:-}
     volumes:
       - ./data:/app/data
     mem_limit: 512m

@@ -28,10 +28,10 @@ const copied = ref(false)
 const leaveConfirmOpen = ref(false)
 const showReconnectOverlay = computed(() => {
   if (joinError.value || store.replaced || store.roomClosedReason || auth.kickNotice) return false
-  return store.reconnecting || store.connection === 'connecting'
+  return Boolean(store.linkHint) || store.reconnecting || store.connection === 'connecting'
 })
-const reconnectLabel = computed(() =>
-  store.room ? '正在重连牌桌…' : '正在进入牌桌…',
+const reconnectLabel = computed(
+  () => store.linkHint || (store.room ? '正在重连牌桌…' : '正在进入牌桌…'),
 )
 // null = closed, { seat } = choosing before sitting, { seat: null } = changing character.
 const picking = ref(null)
@@ -1104,8 +1104,13 @@ function dealManual() {
 
     <p v-if="store.lastError" class="toast">{{ store.lastError }}</p>
 
-    <div v-if="showReconnectOverlay" class="reconnect-overlay" role="status" aria-live="polite">
-      <div class="reconnect-card">
+    <div
+      v-if="showReconnectOverlay"
+      class="reconnect-overlay"
+      role="status"
+      aria-live="assertive"
+    >
+      <div class="reconnect-loading">
         <div class="reconnect-spinner" aria-hidden="true" />
         <p>{{ reconnectLabel }}</p>
       </div>
@@ -1386,30 +1391,27 @@ function dealManual() {
   z-index: 35;
   display: grid;
   place-items: center;
-  background: rgba(4, 8, 6, 0.55);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(4, 8, 6, 0.42);
+  pointer-events: auto;
 }
 
-.reconnect-card {
+.reconnect-loading {
   display: grid;
   justify-items: center;
   gap: 14px;
-  padding: 22px 28px;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(12, 18, 14, 0.92);
-  color: var(--text);
-  font-size: 15px;
+  color: rgba(255, 236, 196, 0.95);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55);
 }
 
-.reconnect-card p {
+.reconnect-loading p {
   margin: 0;
+  font-size: 14px;
+  letter-spacing: 0.02em;
 }
 
 .reconnect-spinner {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: 999px;
   border: 3px solid rgba(255, 231, 160, 0.22);
   border-top-color: var(--gold);
