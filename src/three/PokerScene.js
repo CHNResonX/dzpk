@@ -414,13 +414,12 @@ function createButtonDisc() {
 }
 
 export class PokerScene {
-  constructor(container, { onSeatClick, onWatchSeat, onDealerClick, onChipPlay, onShuffleUi } = {}) {
+  constructor(container, { onSeatClick, onWatchSeat, onChipPlay, onShuffleUi } = {}) {
     // Table always uses bundled seat-slot JSON — ignore in-memory lab edits.
     resetSlotAssign()
     this.container = container
     this.onSeatClick = onSeatClick
     this.onWatchSeat = onWatchSeat
-    this.onDealerClick = onDealerClick
     this.onChipPlay = onChipPlay
     this.onShuffleUi = onShuffleUi
     this.time = 0
