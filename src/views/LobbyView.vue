@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { startLobbyPrefetch } from '../lobbyPrefetch.js'
+import { trackVisit } from '../metrics.js'
 import { PrefKey, getFlag, getString, setFlag, setString } from '../prefs.js'
 import { useAuthStore } from '../stores/auth'
 import { useRoomStore } from '../stores/room'
@@ -16,6 +18,7 @@ const router = useRouter()
 const name = ref(store.playerName || auth.user?.displayName || getString(PrefKey.name, ''))
 const code = ref(String(route.query.code ?? getString(PrefKey.lastRoomCode, '')))
 const busy = ref(false)
+const resumeLoading = ref(false)
 const error = ref('')
 const stageEl = ref(null)
 const showLabs = import.meta.env.DEV
@@ -30,6 +33,7 @@ const emailCode = ref('')
 const codeCooldown = ref(0)
 const acceptedTerms = ref(true)
 const termsModalOpen = ref(false)
+const disclaimerModalOpen = ref(false)
 const accountOpen = ref(false)
 const editDisplayName = ref('')
 const currentPassword = ref('')
@@ -50,6 +54,7 @@ const labLinks = [
 
 const validCode = computed(() => /^\d{6}$/.test(code.value))
 const lanUrl = computed(() => store.shareUrls[0] ?? '')
+const shareUrls = computed(() => store.shareUrls.filter(Boolean))
 /** Logged-in players always use account nickname; guests type a temp name for bot rooms. */
 const tableName = computed(() =>
   auth.isLoggedIn ? String(auth.user?.displayName || '').trim() : String(name.value || '').trim(),
@@ -88,6 +93,7 @@ async function resumeActiveRoomIfNeeded() {
     const nm = tableName.value
     if (!nm) return false
     busy.value = true
+    resumeLoading.value = true
     error.value = ''
     try {
       await store.joinRoom(code, nm)
@@ -99,6 +105,7 @@ async function resumeActiveRoomIfNeeded() {
       return false
     } finally {
       busy.value = false
+      resumeLoading.value = false
     }
   })().finally(() => {
     resumeInFlight = null
@@ -109,12 +116,14 @@ async function resumeActiveRoomIfNeeded() {
 onMounted(async () => {
   await auth.refreshMe()
   if (auth.user?.displayName) name.value = auth.user.displayName
+  trackVisit({ path: '/', token: auth.token }).catch(() => {})
 
   if (await resumeActiveRoomIfNeeded()) return
 
   store.connect().catch((e) => {
     error.value = e.message
   })
+  startLobbyPrefetch()
 
   if (!stageEl.value) return
   scene = new PokerScene(stageEl.value, {})
@@ -297,6 +306,18 @@ async function savePassword() {
     <div ref="stageEl" class="lobby-stage" aria-hidden="true" />
     <div class="lobby-frost" aria-hidden="true" />
 
+    <div
+      v-if="resumeLoading || store.reconnecting"
+      class="reconnect-overlay"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="reconnect-card">
+        <div class="reconnect-spinner" aria-hidden="true" />
+        <p>正在回到牌桌…</p>
+      </div>
+    </div>
+
     <div v-if="showLabs" class="labs-dock">
       <button
         type="button"
@@ -469,19 +490,65 @@ async function savePassword() {
         </section>
       </div>
 
-      <p v-if="auth.isLoggedIn && lanUrl" class="lan">
-        朋友在浏览器打开 <code>{{ lanUrl }}</code>，输入编号即可加入
+      <p v-if="auth.isLoggedIn && shareUrls.length" class="lan">
+        朋友打开
+        <template v-for="(url, index) in shareUrls" :key="url">
+          <code>{{ url }}</code>
+          <span v-if="index < shareUrls.length - 1"> 或 </span>
+        </template>
+        ，输入编号即可加入
+        <span class="lan-tip">（打不开域名时优先用 IP 链接）</span>
       </p>
-
-      <footer class="disclaimer">
-        <p>
-          <strong>免责声明：</strong>
-          本网站为私人娱乐与德州扑克规则练习用途，不提供真实货币赌博、充值、提现或任何形式的有奖竞技。
-          页面中的筹码与输赢仅为虚拟演示，不具有财产价值。使用者应遵守所在地法律法规；如当地禁止相关内容，请立即停止访问。
-          站方不对因使用本站产生的任何直接或间接损失承担责任。
-        </p>
-      </footer>
     </div>
+
+    <button type="button" class="disclaimer-trigger" @click="disclaimerModalOpen = true">
+      免责声明
+    </button>
+
+    <Teleport to="body">
+      <div
+        v-if="disclaimerModalOpen"
+        class="account-root"
+        @click.self="disclaimerModalOpen = false"
+      >
+        <section
+          class="account-modal panel terms-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="免责声明"
+        >
+          <header class="terms-head">
+            <h2>免责声明</h2>
+            <button
+              type="button"
+              class="terms-close"
+              aria-label="关闭"
+              @click="disclaimerModalOpen = false"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <path
+                  d="M6.4 6.4l11.2 11.2M17.6 6.4L6.4 17.6"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </button>
+          </header>
+          <div class="disclaimer-body">
+            <p>
+              本网站为私人娱乐与德州扑克规则练习用途，不提供真实货币赌博、充值、提现或任何形式的有奖竞技。
+            </p>
+            <p>
+              页面中的筹码与输赢仅为虚拟演示，不具有财产价值。使用者应遵守所在地法律法规；如当地禁止相关内容，请立即停止访问。
+            </p>
+            <p>站方不对因使用本站产生的任何直接或间接损失承担责任。</p>
+          </div>
+          <button type="button" class="primary" @click="disclaimerModalOpen = false">知道了</button>
+        </section>
+      </div>
+    </Teleport>
 
     <Teleport to="body">
       <div
@@ -598,6 +665,48 @@ async function savePassword() {
   min-height: 100dvh;
   /* avoid overflow clip — it breaks backdrop-filter / fixed layers in Chromium */
   overflow-x: hidden;
+}
+
+.reconnect-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(4, 8, 6, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.reconnect-card {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 22px 28px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 18, 14, 0.92);
+  color: var(--text);
+  font-size: 15px;
+}
+
+.reconnect-card p {
+  margin: 0;
+}
+
+.reconnect-spinner {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 3px solid rgba(255, 231, 160, 0.22);
+  border-top-color: var(--gold);
+  animation: reconnect-spin 0.8s linear infinite;
+}
+
+@keyframes reconnect-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .lobby-stage {
@@ -1034,25 +1143,45 @@ input:focus {
   font-size: 14px;
 }
 
-.disclaimer {
-  grid-column: 1 / -1;
-  margin-top: 8px;
-  padding: 14px 16px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(8, 12, 10, 0.45);
+.lan-tip {
+  display: inline-block;
+  margin-left: 4px;
+  opacity: 0.8;
+  font-size: 12px;
 }
 
-.disclaimer p {
+.disclaimer-trigger {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  z-index: 3;
   margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
   color: var(--text-dim);
+  font: inherit;
   font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.disclaimer-trigger:hover {
+  color: var(--gold);
+}
+
+.disclaimer-body {
+  display: grid;
+  gap: 10px;
+  color: var(--text-dim);
+  font-size: 13px;
   line-height: 1.65;
 }
 
-.disclaimer strong {
-  color: rgba(255, 255, 255, 0.78);
-  font-weight: 600;
+.disclaimer-body p {
+  margin: 0;
 }
 
 @media (max-width: 760px) {

@@ -766,6 +766,18 @@ onBeforeUnmount(() => {
               当前在线 · 库内开放 {{ stats.rooms.open_rooms }} · 人机 {{ stats.rooms.bot_rooms }}
             </p>
           </article>
+          <article v-if="stats.traffic" class="stat-card">
+            <h3>今日访问</h3>
+            <p class="stat">{{ stats.traffic.today.visits_today }}</p>
+            <p class="muted">近 7 日 {{ stats.traffic.week.visits_7d }} 次（上海时区）</p>
+          </article>
+          <article v-if="stats.traffic" class="stat-card">
+            <h3>今日日活</h3>
+            <p class="stat">{{ stats.traffic.today.dau_today }}</p>
+            <p class="muted">
+              独立访客 · 登录用户 {{ stats.traffic.today.logged_in_dau_today }}
+            </p>
+          </article>
         </div>
         <p v-else class="muted panel">总览需要数据库；牌桌页仍可查看当前在线桌。</p>
         <p class="hint-line">牌桌与用户在线状态实时推送；邀请码可点「同步账号数据」，或切换页签时自动拉取。</p>

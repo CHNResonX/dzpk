@@ -185,5 +185,12 @@ export async function roomStats() {
        )::int AS invites_usable
      FROM invite_codes`,
   )
-  return { rooms: rows[0], users: users.rows[0], invites: invites.rows[0] }
+  let traffic = null
+  try {
+    const { siteTrafficStats } = await import('./metricsRepo.js')
+    traffic = await siteTrafficStats()
+  } catch (error) {
+    console.error('[dzpk] site traffic stats', error)
+  }
+  return { rooms: rows[0], users: users.rows[0], invites: invites.rows[0], traffic }
 }

@@ -71,6 +71,8 @@ export function createChair() {
 
   const materials = []
   const hitMeshes = []
+  let status = 'empty'
+  let hovered = false
 
   // Invisible proxy so seats stay clickable before the GLB finishes loading.
   const proxy = new THREE.Mesh(
@@ -81,12 +83,34 @@ export function createChair() {
   group.add(proxy)
   hitMeshes.push(proxy)
 
+  function applyLeatherTint() {
+    const tint = new THREE.Color(LEATHER_COLORS[status] ?? LEATHER_COLORS.empty)
+    const glow =
+      status === 'mine'
+        ? 0x3a2a0c
+        : hovered && status === 'empty'
+          ? 0x4a181c
+          : 0
+    for (const material of materials) {
+      if (material.color) material.color.copy(tint)
+      if (material.emissive) material.emissive.setHex(glow)
+      if (material.roughness != null) {
+        material.roughness = status === 'mine' ? 0.48 : 0.62
+      }
+      if (material.metalness != null) {
+        material.metalness = status === 'mine' ? 0.18 : 0.04
+      }
+    }
+  }
+
   loadArmchairTemplate()
     .then((template) => {
       const model = cloneChairModel(template)
       model.name = 'player-armchair'
       group.add(model)
       materials.push(...gatherMaterials(model))
+      // Re-apply after async load — PokerScene often setStatus before materials exist.
+      applyLeatherTint()
       // Keep the invisible proxy as the stable raycast target (PokerScene
       // snapshots hitMeshes at build time; GLB meshes arrive later).
     })
@@ -97,24 +121,10 @@ export function createChair() {
   return {
     group,
     hitMeshes,
-    setStatus(status, hovered) {
-      const tint = new THREE.Color(LEATHER_COLORS[status] ?? LEATHER_COLORS.empty)
-      const glow =
-        status === 'mine'
-          ? 0x3a2a0c
-          : hovered && status === 'empty'
-            ? 0x4a181c
-            : 0
-      for (const material of materials) {
-        if (material.color) material.color.copy(tint)
-        if (material.emissive) material.emissive.setHex(glow)
-        if (material.roughness != null) {
-          material.roughness = status === 'mine' ? 0.48 : 0.62
-        }
-        if (material.metalness != null) {
-          material.metalness = status === 'mine' ? 0.18 : 0.04
-        }
-      }
+    setStatus(nextStatus, nextHovered = false) {
+      status = nextStatus ?? 'empty'
+      hovered = Boolean(nextHovered)
+      applyLeatherTint()
     },
   }
 }

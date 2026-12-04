@@ -72,6 +72,11 @@ export function rawToClip(raw, name, bones, { upperBodyOnly = true } = {}) {
   return new THREE.AnimationClip(name, -1, tracks)
 }
 
+/** Fetch reaction JSON into rawCache (no skeleton bind yet). */
+export function prefetchReactionClipFiles() {
+  return Promise.all(Object.values(REACTION_CLIPS).map((meta) => loadRaw(meta.file).catch(() => null)))
+}
+
 /**
  * Prefetch + bind reaction clips for a seated character skeleton.
  * @param {Record<string, THREE.Bone>} bones

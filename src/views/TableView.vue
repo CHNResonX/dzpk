@@ -25,6 +25,13 @@ const store = useRoomStore()
 const stageEl = ref(null)
 const joinError = ref('')
 const copied = ref(false)
+const showReconnectOverlay = computed(() => {
+  if (joinError.value || store.replaced || store.roomClosedReason || auth.kickNotice) return false
+  return store.reconnecting || store.connection === 'connecting'
+})
+const reconnectLabel = computed(() =>
+  store.room ? '正在重连牌桌…' : '正在进入牌桌…',
+)
 // null = closed, { seat } = choosing before sitting, { seat: null } = changing character.
 const picking = ref(null)
 const muted = ref(isMuted())
@@ -776,7 +783,6 @@ function dealManual() {
         </button>
       </div>
       <div class="top-actions">
-        <span v-if="store.connection !== 'open'" class="badge">重连</span>
         <button v-if="room" type="button" class="ghost roster-toggle" @click="rosterOpen = !rosterOpen">
           <span class="full">名单 {{ seated.length }}/9</span>
           <span class="short">名单</span>
@@ -1177,6 +1183,13 @@ function dealManual() {
 
     <p v-if="store.lastError" class="toast">{{ store.lastError }}</p>
 
+    <div v-if="showReconnectOverlay" class="reconnect-overlay" role="status" aria-live="polite">
+      <div class="reconnect-card">
+        <div class="reconnect-spinner" aria-hidden="true" />
+        <p>{{ reconnectLabel }}</p>
+      </div>
+    </div>
+
     <div
       v-if="joinError || store.replaced || store.roomClosedReason || auth.kickNotice"
       class="blocker"
@@ -1408,12 +1421,46 @@ function dealManual() {
   box-shadow: none;
 }
 
-.badge {
-  padding: 6px 12px;
+.reconnect-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: grid;
+  place-items: center;
+  background: rgba(4, 8, 6, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.reconnect-card {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 22px 28px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 18, 14, 0.92);
+  color: var(--text);
+  font-size: 15px;
+}
+
+.reconnect-card p {
+  margin: 0;
+}
+
+.reconnect-spinner {
+  width: 36px;
+  height: 36px;
   border-radius: 999px;
-  background: var(--danger);
-  color: #fff;
-  font-size: 13px;
+  border: 3px solid rgba(255, 231, 160, 0.22);
+  border-top-color: var(--gold);
+  animation: reconnect-spin 0.8s linear infinite;
+}
+
+@keyframes reconnect-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .roster-toggle {

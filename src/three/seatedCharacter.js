@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
-import { PRESET_AVATARS, playerModelUrl } from '../../shared/avatars.js'
+import { isPresetId, PRESET_AVATARS, playerModelUrl } from '../../shared/avatars.js'
 import { DEALER_MODELS, DEALER_SCALE } from './dealer.js'
 import { loadReactionClips } from './polyforkClips.js'
 import {
@@ -42,6 +42,13 @@ function loadModel(url) {
     cache.set(url, pending)
   }
   return pending
+}
+
+/** Warm the shared GLB cache (lobby idle prefetch). */
+export function prefetchCharacterGlb(characterId) {
+  const id = String(characterId || '')
+  if (!isPresetId(id)) return Promise.resolve(null)
+  return loadModel(playerModelUrl(id)).catch(() => null)
 }
 
 function collectBones(root) {

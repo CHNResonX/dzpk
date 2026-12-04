@@ -72,6 +72,8 @@ export const useRoomStore = defineStore('room', () => {
   const replaced = ref(false)
   const roomClosedReason = ref('')
   const clockOffset = ref(0)
+  /** True while entering/rejoining until the next room state lands. */
+  const syncing = ref(false)
   /** Ephemeral seat flourishes `{ seat, action, reverse, playerId, _t }`. */
   const chipPlayEvent = shallowRef(null)
 
@@ -82,7 +84,7 @@ export const useRoomStore = defineStore('room', () => {
   let pendingJoin = null
   let reconnectTimer = null
   let errorTimer = null
-  let stayInRoom = false
+  const stayInRoom = ref(false)
   let presenceTimer = null
   let wantPresence = false
 
@@ -96,6 +98,10 @@ export const useRoomStore = defineStore('room', () => {
     const seat = room.value.seats.find((s) => s.playerId === playerId.value)
     return seat ?? room.value.spectators.find((p) => p.playerId === playerId.value) ?? null
   })
+  /** Real reconnect / enter wait — follows socket + room sync, not a fixed timer. */
+  const reconnecting = computed(
+    () => syncing.value || (stayInRoom.value && connection.value !== 'open'),
+  )
 
   function showError(message) {
     lastError.value = message
@@ -135,7 +141,8 @@ export const useRoomStore = defineStore('room', () => {
         }
         break
       case 'sessionReplaced':
-        stayInRoom = false
+        stayInRoom.value = false
+        syncing.value = false
         try {
           useAuthStore().forceLogout(message.reason || '账号在其他地方登录了')
         } catch {
@@ -145,6 +152,7 @@ export const useRoomStore = defineStore('room', () => {
       case 'state':
         clockOffset.value = message.state.serverNow - Date.now()
         room.value = message.state
+        syncing.value = false
         break
       case 'chipPlay':
         chipPlayEvent.value = {
@@ -172,7 +180,8 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   function markRoomClosed(reason) {
-    stayInRoom = false
+    stayInRoom.value = false
+    syncing.value = false
     clearTimeout(reconnectTimer)
     roomClosedReason.value = String(reason || '这张牌桌已被关闭')
     room.value = null
@@ -207,14 +216,16 @@ export const useRoomStore = defineStore('room', () => {
 
         if (event.code === REPLACED_CLOSE_CODE) {
           replaced.value = true
-          stayInRoom = false
+          stayInRoom.value = false
+          syncing.value = false
           return
         }
         if (event.code === ROOM_CLOSED_CODE) {
           if (!roomClosedReason.value) markRoomClosed('管理员已强制关闭此牌桌')
           return
         }
-        if (stayInRoom || wantPresence) scheduleReconnect()
+        if (stayInRoom.value) syncing.value = true
+        if (stayInRoom.value || wantPresence) scheduleReconnect()
       })
     })
     return opening
@@ -269,11 +280,13 @@ export const useRoomStore = defineStore('room', () => {
 
   function scheduleReconnect() {
     clearTimeout(reconnectTimer)
+    if (stayInRoom.value) syncing.value = true
     reconnectTimer = setTimeout(async () => {
       try {
         await connect()
         if (wantPresence) announcePresence()
-        if (!stayInRoom) return
+        if (!stayInRoom.value) return
+        syncing.value = true
         const code = roomCode.value
         const id = readRoomPlayerId(code) || playerId.value
         send({
@@ -299,16 +312,22 @@ export const useRoomStore = defineStore('room', () => {
     setString(PrefKey.name, message.name)
     replaced.value = false
     roomClosedReason.value = ''
-    await connect()
-    const joinId =
-      message.type === 'join' ? readRoomPlayerId(message.code) || playerId.value : playerId.value
-    const code = await new Promise((resolve, reject) => {
-      pendingJoin = { resolve, reject }
-      send({ ...message, playerId: joinId, token: authToken() })
-    })
-    stayInRoom = true
-    if (code) setString(PrefKey.lastRoomCode, code)
-    return code
+    syncing.value = true
+    try {
+      await connect()
+      const joinId =
+        message.type === 'join' ? readRoomPlayerId(message.code) || playerId.value : playerId.value
+      const code = await new Promise((resolve, reject) => {
+        pendingJoin = { resolve, reject }
+        send({ ...message, playerId: joinId, token: authToken() })
+      })
+      stayInRoom.value = true
+      if (code) setString(PrefKey.lastRoomCode, code)
+      return code
+    } catch (error) {
+      syncing.value = false
+      throw error
+    }
   }
 
   function createRoom(name, { mode = 'human' } = {}) {
@@ -324,7 +343,8 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   function leaveRoom() {
-    stayInRoom = false
+    stayInRoom.value = false
+    syncing.value = false
     clearTimeout(reconnectTimer)
     if (roomCode.value && socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'leave' }))
@@ -350,6 +370,8 @@ export const useRoomStore = defineStore('room', () => {
     replaced,
     roomClosedReason,
     clockOffset,
+    syncing,
+    reconnecting,
     chipPlayEvent,
     mySeat,
     isHost,

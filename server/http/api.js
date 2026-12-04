@@ -17,6 +17,7 @@ import {
   revokeSessionByToken,
   setUserStatus,
 } from '../auth/users.js'
+import { recordVisit } from '../db/metricsRepo.js'
 import {
   closeRoomByCode,
   getRoomByCode,
@@ -152,6 +153,26 @@ export async function handleApiRequest(req, res, ctx = {}) {
         token: session.token,
         expiresAt: session.expiresAt,
       })
+      return true
+    }
+
+    if (method === 'POST' && path === '/api/metrics/visit') {
+      const body = (await readBody(req)) || {}
+      const auth = await authFromToken(bearerToken(req)).catch(() => null)
+      const m = meta(req)
+      try {
+        await recordVisit({
+          visitorId: body.visitorId,
+          userId: auth?.user?.id || null,
+          path: body.path || '/',
+          ip: m.ip,
+          userAgent: m.userAgent,
+        })
+        sendJson(res, 200, { ok: true })
+      } catch (error) {
+        console.error('[dzpk] record visit', error)
+        sendJson(res, 200, { ok: false })
+      }
       return true
     }
 
