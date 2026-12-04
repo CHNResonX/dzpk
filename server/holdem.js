@@ -16,6 +16,8 @@ export const DEFAULT_CONFIG = {
   /** Personal time bank / hourglass (seconds); starts after the shot clock. */
   timeBankSeconds: 60,
   autoDeal: true,
+  /** After showdown: true = deal when the wait ends; false = every human must ready. */
+  autoReady: true,
 }
 
 const NEXT_STREET = { preflop: 'flop', flop: 'turn', turn: 'river' }

@@ -27,6 +27,12 @@ function getTransporter() {
     port,
     secure,
     auth: { user, pass },
+    pool: true,
+    maxConnections: 1,
+    maxMessages: 20,
+    connectionTimeout: 12_000,
+    greetingTimeout: 12_000,
+    socketTimeout: 20_000,
   })
   return transporter
 }
@@ -41,5 +47,12 @@ export async function sendQqVerificationEmail(to, code) {
     subject: `注册验证码 ${code}`,
     text: `你的注册验证码是：${code}\n\n5 分钟内有效。如非本人操作请忽略。\n\n— CHN 德州扑克`,
     html: `<p>你的注册验证码是：</p><p style="font-size:28px;letter-spacing:0.2em;font-weight:700">${code}</p><p>5 分钟内有效。如非本人操作请忽略。</p><p>— CHN 德州扑克</p>`,
+  })
+}
+
+/** Queue SMTP send so the HTTP request does not wait on QQ mail latency. */
+export function sendQqVerificationEmailSoon(to, code) {
+  void sendQqVerificationEmail(to, code).catch((error) => {
+    console.error('[dzpk] email send failed', to, error?.message || error)
   })
 }

@@ -528,6 +528,7 @@ export const useRoomStore = defineStore('room', () => {
     kick: (playerId) => send({ type: 'kick', playerId }),
     setConfig: (config) => send({ type: 'setConfig', config }),
     setAutoDeal: (on) => send({ type: 'setAutoDeal', on }),
+    setAutoReady: (on) => send({ type: 'setAutoReady', on }),
     readyNextHand: () => send({ type: 'readyNextHand' }),
   }
 })

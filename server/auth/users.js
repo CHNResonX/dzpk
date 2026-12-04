@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { validateDisplayName, validateQqEmail } from '../../shared/names.js'
 import { query, withTransaction } from '../db/pool.js'
 import { hashPassword, hashToken, newInviteCode, newSessionToken, verifyPassword } from './crypto.js'
-import { mailConfigured, sendQqVerificationEmail } from './mail.js'
+import { mailConfigured, sendQqVerificationEmailSoon } from './mail.js'
 import { getRegisterEmailMasterCode } from './settings.js'
 
 const SESSION_DAYS = () => Math.max(1, Number(process.env.SESSION_DAYS || 15))
@@ -192,7 +192,8 @@ export async function requestRegisterEmailCode(emailRaw, meta = {}) {
      VALUES ($1, 'register', $2, now() + ($3::text || ' milliseconds')::interval, $4)`,
     [email, codeHash, String(CODE_TTL_MS), meta.ip || null],
   )
-  await sendQqVerificationEmail(email, code)
+  // QQ SMTP often takes several seconds; respond first, deliver in the background.
+  sendQqVerificationEmailSoon(email, code)
   return { ok: true, email, expiresInSec: Math.floor(CODE_TTL_MS / 1000) }
 }
 

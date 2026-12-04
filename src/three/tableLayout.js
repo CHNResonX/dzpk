@@ -34,10 +34,10 @@ export const SEAT_RADII = {
 
 /** Default first-person camera (tuned from seat 5 / index 4). */
 export const SEAT_CAMERA = {
-  eyeOutset: 0.75,
-  eyeY: 1.4,
-  lookInset: 0.38,
-  lookY: 1,
+  eyeOutset: 0.72,
+  eyeY: 1.12,
+  lookInset: 0.3,
+  lookY: 0.78,
 }
 
 export const BOARD = {

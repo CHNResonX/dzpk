@@ -288,17 +288,25 @@ const coach = computed(() => {
 })
 const botStyles = computed(() => game.value?.botStyles ?? [])
 const nextHandAt = computed(() => game.value?.nextHandAt ?? null)
+const nextHandWaiting = computed(() => Boolean(game.value?.nextHandWaiting))
 const nextHandNeed = computed(() => game.value?.nextHandNeed ?? [])
 const nextHandReadyIds = computed(() => game.value?.nextHandReady ?? [])
+const autoReady = computed(() => game.value?.autoReady !== false)
 const showNextHandWait = computed(
-  () => stage.value === 'showdown' && !!nextHandAt.value && !!game.value?.autoDeal,
+  () =>
+    stage.value === 'showdown' &&
+    !!game.value?.autoDeal &&
+    (!!nextHandAt.value || nextHandWaiting.value),
 )
+/** Center countdown appears 1s after the showdown tour finishes. */
+const NEXT_HAND_UI_DELAY_MS = 1000
+const showNextHandCountdown = ref(false)
 const iAmReadyNext = computed(() =>
   Boolean(store.playerId && nextHandReadyIds.value.includes(store.playerId)),
 )
 const canReadyNext = computed(
   () =>
-    showNextHandWait.value &&
+    showNextHandCountdown.value &&
     store.mySeat !== null &&
     nextHandNeed.value.includes(store.playerId) &&
     !iAmReadyNext.value,
@@ -311,15 +319,23 @@ const nextHandSecondsLeft = ref(0)
 
 let nextHandTickTimer = null
 function syncNextHandCountdown() {
-  if (!showNextHandWait.value || !nextHandAt.value) {
+  if (!showNextHandWait.value) {
     nextHandSecondsLeft.value = 0
+    showNextHandCountdown.value = false
     return
   }
-  const ms = nextHandAt.value - (Date.now() + (store.clockOffset || 0))
-  nextHandSecondsLeft.value = Math.max(0, Math.ceil(ms / 1000))
+  const endedAt = scene?.showdownTourEndedAt || 0
+  showNextHandCountdown.value =
+    endedAt > 0 && performance.now() >= endedAt + NEXT_HAND_UI_DELAY_MS
+  if (nextHandAt.value) {
+    const ms = nextHandAt.value - (Date.now() + (store.clockOffset || 0))
+    nextHandSecondsLeft.value = Math.max(0, Math.ceil(ms / 1000))
+  } else {
+    nextHandSecondsLeft.value = 0
+  }
 }
 watch(
-  [showNextHandWait, nextHandAt],
+  [showNextHandWait, nextHandAt, nextHandWaiting],
   ([show]) => {
     clearInterval(nextHandTickTimer)
     nextHandTickTimer = null
@@ -770,7 +786,9 @@ function dealManual() {
             </template>
           </span>
         </div>
-        <p v-if="boardPotLabel" class="board-pot">{{ boardPotLabel }}</p>
+        <div v-if="boardPotLabel" class="board-hud-below">
+          <p class="board-pot">{{ boardPotLabel }}</p>
+        </div>
       </div>
       <p v-if="streetPauseHint" class="street-pause" aria-live="polite">{{ streetPauseHint }}</p>
     </header>
@@ -882,6 +900,7 @@ function dealManual() {
       @close="settingsOpen = false"
       @save="store.setConfig($event)"
       @toggle-auto-deal="store.setAutoDeal($event)"
+      @toggle-auto-ready="store.setAutoReady($event)"
       @toggle-mute="toggleMute"
       @set-sky-mode="setSkyMode"
       @toggle-learn-mode="setLearnMode"
@@ -964,26 +983,30 @@ function dealManual() {
       :my-seat="store.mySeat"
     />
 
-    <div v-if="showNextHandWait" class="result-wait">
-        <div class="result-wait-row">
-          <span class="result-wait-count">{{ nextHandSecondsLeft }}s</span>
-          <span v-if="nextHandNeedCount" class="result-wait-ready">
-            就绪 {{ nextHandReadyCount }}/{{ nextHandNeedCount }}
-          </span>
-        </div>
-        <p class="result-wait-hint">
-          <template v-if="canReadyNext">按空格跳过等待</template>
-          <template v-else-if="iAmReadyNext">已就绪，等其他人…</template>
-          <template v-else>下一手倒计时</template>
-        </p>
-        <button
-          v-if="canReadyNext"
-          type="button"
-          class="result-wait-btn"
-          @click="readyNextHand"
-        >
-          空格 · 跳过
-        </button>
+    <div v-if="showNextHandCountdown" class="result-wait">
+      <div class="result-wait-row">
+        <span v-if="nextHandAt" class="result-wait-count">{{ nextHandSecondsLeft }}s</span>
+        <span v-else class="result-wait-count is-wait">等待准备</span>
+        <span v-if="nextHandNeedCount" class="result-wait-ready">
+          就绪 {{ nextHandReadyCount }}/{{ nextHandNeedCount }}
+        </span>
+      </div>
+      <p class="result-wait-hint">
+        <template v-if="canReadyNext">
+          {{ autoReady ? '按空格提前就绪' : '按空格准备；未准备齐不开下一手' }}
+        </template>
+        <template v-else-if="iAmReadyNext">已就绪，等其他人…</template>
+        <template v-else-if="nextHandWaiting">手动准备中，等人齐再开</template>
+        <template v-else>{{ autoReady ? '下一手倒计时' : '准备倒计时' }}</template>
+      </p>
+      <button
+        v-if="canReadyNext"
+        type="button"
+        class="result-wait-btn"
+        @click="readyNextHand"
+      >
+        {{ autoReady ? '空格 · 就绪' : '空格 · 准备' }}
+      </button>
     </div>
 
     <footer v-if="mySeatState && game" class="hud hud-bottom">
@@ -1281,10 +1304,9 @@ function dealManual() {
   left: 50%;
   top: 50%;
   z-index: 2;
+  /* Size only to the strip so pot/countdown below do not lift the five pips. */
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 4px;
   pointer-events: none;
   transform: translate(-50%, -50%);
 }
@@ -1293,6 +1315,17 @@ function dealManual() {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.board-hud-below {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transform: translateX(-50%);
 }
 
 .board-pot {
@@ -1306,6 +1339,72 @@ function dealManual() {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   white-space: nowrap;
+}
+
+.result-wait {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 8px;
+  padding: 14px 22px 16px;
+  border: 1px solid rgba(214, 178, 94, 0.45);
+  border-radius: 14px;
+  background: rgba(12, 10, 6, 0.84);
+  color: #f3dfa6;
+  text-align: center;
+  pointer-events: none;
+}
+
+.result-wait-row {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.result-wait-count {
+  font-size: 34px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffe08a;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.result-wait-count.is-wait {
+  font-size: 22px;
+  letter-spacing: 0.04em;
+}
+
+.result-wait-ready {
+  font-size: 14px;
+  color: #cbb88a;
+}
+
+.result-wait-hint {
+  margin: 0;
+  font-size: 14px;
+  color: #a89870;
+}
+
+.result-wait-btn {
+  justify-self: center;
+  margin-top: 2px;
+  padding: 7px 16px;
+  border: 1px solid rgba(214, 178, 94, 0.55);
+  border-radius: 8px;
+  background: rgba(255, 220, 120, 0.12);
+  color: #f3dfa6;
+  font-size: 14px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.result-wait-btn:hover {
+  background: rgba(255, 220, 120, 0.22);
 }
 
 .stage-chip {
@@ -1902,67 +2001,6 @@ function dealManual() {
   position: static;
 }
 
-.result-wait {
-  position: absolute;
-  z-index: 3;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  display: grid;
-  gap: 6px;
-  padding: 12px 18px 14px;
-  border: 1px solid rgba(214, 178, 94, 0.45);
-  border-radius: 12px;
-  background: rgba(12, 10, 6, 0.82);
-  color: #f3dfa6;
-  text-align: center;
-  pointer-events: none;
-}
-
-.result-wait-row {
-  display: flex;
-  justify-content: center;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.result-wait-count {
-  font-size: 28px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: #ffe08a;
-  letter-spacing: 0.02em;
-  line-height: 1;
-}
-
-.result-wait-ready {
-  font-size: 13px;
-  color: #cbb88a;
-}
-
-.result-wait-hint {
-  margin: 0;
-  font-size: 13px;
-  color: #a89870;
-}
-
-.result-wait-btn {
-  justify-self: center;
-  margin-top: 2px;
-  padding: 6px 14px;
-  border: 1px solid rgba(214, 178, 94, 0.55);
-  border-radius: 8px;
-  background: rgba(255, 220, 120, 0.12);
-  color: #f3dfa6;
-  font-size: 13px;
-  cursor: pointer;
-  pointer-events: auto;
-}
-
-.result-wait-btn:hover {
-  background: rgba(255, 220, 120, 0.22);
-}
-
 @media (max-width: 720px) {
   .table-page {
     padding:
@@ -2129,11 +2167,6 @@ function dealManual() {
   .hud-bottom {
     bottom: max(8px, env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 16px);
-  }
-
-  .result-wait {
-    font-size: 13px;
-    padding: 10px 14px;
   }
 
   .toast {
@@ -2307,11 +2340,6 @@ function dealManual() {
   transform: none;
   max-width: min(280px, 42vw);
   border-radius: 12px;
-}
-
-.table-page.phone-landscape .result-wait {
-  font-size: 12px;
-  padding: 8px 12px;
 }
 
 .table-page.phone-landscape .toast {

@@ -20,6 +20,7 @@ const emit = defineEmits([
   'close',
   'save',
   'toggle-auto-deal',
+  'toggle-auto-ready',
   'toggle-mute',
   'set-sky-mode',
   'toggle-learn-mode',
@@ -50,6 +51,7 @@ watch(
 )
 
 const autoDeal = computed(() => Boolean(props.config?.autoDeal))
+const autoReady = computed(() => props.config?.autoReady !== false)
 const dirty = computed(
   () =>
     draft.smallBlind !== props.config.smallBlind ||
@@ -174,6 +176,27 @@ function save() {
           @click="emit('toggle-auto-deal', !autoDeal)"
         >
           {{ autoDeal ? '暂停' : '开启' }}
+        </button>
+      </div>
+
+      <div class="auto">
+        <div>
+          <p class="auto-title">准备方式</p>
+          <p class="auto-hint">
+            {{
+              autoReady
+                ? '自动准备：结算后约 5 秒开下一手（可提前全员就绪跳过）'
+                : '手动准备：全员点准备后才开下一手，未准备的人会卡住开局'
+            }}
+          </p>
+        </div>
+        <button
+          type="button"
+          class="ghost"
+          :disabled="!canEdit"
+          @click="emit('toggle-auto-ready', !autoReady)"
+        >
+          {{ autoReady ? '改手动' : '改自动' }}
         </button>
       </div>
 

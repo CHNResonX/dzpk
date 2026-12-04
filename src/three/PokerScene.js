@@ -83,6 +83,7 @@ import {
   seatWorldPoint,
   seatZoneFrame,
   seatZonePoint,
+  SEAT_CAMERA,
   yawTowardCenter as layoutYawTowardCenter,
 } from './tableLayout.js'
 
@@ -100,7 +101,10 @@ const PAYOUT_DELAY = 0.55
 const STREET_BET_HOLD_MS = 0
 /** Seconds before street bets fly into the pot (within the hold window). */
 const STREET_GATHER_DELAY = 0
-const SEAT_EYE_HEIGHT = 1.4
+/** Seated follow camera height — keep in sync with SEAT_CAMERA.eyeY. */
+const SEAT_EYE_HEIGHT = SEAT_CAMERA.eyeY
+/** Bump when default seat framing changes so stale local tunes do not stick. */
+const CAMERA_TUNE_VERSION = 2
 function loadRailLayoutMap() {
   const raw = getJson(PrefKey.railLayout, {})
   return raw && typeof raw === 'object' ? raw : {}
@@ -173,20 +177,21 @@ const SHOWDOWN_STOP_MS = 3200
  */
 const SHOWDOWN_FACE = {
   eyeOutset: -1.22,
-  lookInset: 0.08,
-  eyeAlong: -0.028,
-  lookAlong: -0.12,
-  eyeY: 1.28,
-  lookY: 0.72,
+  // Aim at the showdown card cluster (pair + board), not the empty apron.
+  lookInset: 0.26,
+  eyeAlong: 0,
+  lookAlong: 0,
+  eyeY: 1.32,
+  lookY: 0.78,
 }
 /** Own showdown view: same seated framing, stepped in toward the hole cards. */
 const SHOWDOWN_OWN = {
-  eyeOutset: 0.72,
-  lookInset: 0.22,
+  eyeOutset: 0.68,
+  lookInset: 0.2,
   eyeAlong: 0,
   lookAlong: 0,
-  eyeY: 1.34,
-  lookY: 0.84,
+  eyeY: 1.3,
+  lookY: 0.8,
 }
 /** World gap between showdown hand-group centres along the table. */
 const SHOWDOWN_GROUP_GAP = CARD_SIZE.width * SHOWDOWN_SCALE * 2.35
@@ -331,11 +336,15 @@ function round3(n) {
 
 function loadCameraTunes() {
   const data = getJson(PrefKey.cameraTunes, {})
-  return data && typeof data === 'object' ? data : {}
+  if (!data || typeof data !== 'object') return {}
+  // Drop pre-v2 saves — they kept an older, higher seated angle.
+  if (data._v !== CAMERA_TUNE_VERSION) return {}
+  const { _v, ...tunes } = data
+  return tunes
 }
 
 function saveCameraTunes(tunes) {
-  setJson(PrefKey.cameraTunes, tunes)
+  setJson(PrefKey.cameraTunes, { _v: CAMERA_TUNE_VERSION, ...tunes })
 }
 
 /** Face-down packet sitting in the dealer bay. */
@@ -476,9 +485,11 @@ export class PokerScene {
     })
     container.appendChild(this.labelRenderer.domElement)
 
-    this.showdownBanner = document.createElement('p')
+    this.showdownBanner = document.createElement('div')
     this.showdownBanner.className = 'showdown-banner'
     this.showdownBanner.hidden = true
+    this.showdownBanner.innerHTML =
+      '<span class="showdown-banner-name"></span><span class="showdown-banner-hand"></span>'
     container.appendChild(this.showdownBanner)
     this.potFloat = document.createElement('div')
     this.potFloat.className = 'pot-pill pot-float'
@@ -494,6 +505,10 @@ export class PokerScene {
     this.showdownPendingFade = null
     this.showdownTourStart = 0
     this.showdownStops = []
+    this.showdownStopKey = ''
+    this.showdownTourDone = false
+    /** performance.now() when the live tour finished (0 = not yet). */
+    this.showdownTourEndedAt = 0
     this.showdownState = null
     this.showdownDirector = false
     this.boardDetached = false
@@ -2039,9 +2054,10 @@ export class PokerScene {
       return
     }
     const goal = getSeatLayout(button).button.clone()
-    if (!this.buttonDisc.visible) this.buttonDisc.position.copy(goal)
-    this.buttonDisc.visible = true
     this.buttonGoal = goal
+    if (!this.buttonDisc.visible && stage !== 'showdown') this.buttonDisc.position.copy(goal)
+    // Whole showdown: hole cards sit on the apron and clip the D disc — hide until next hand.
+    this.buttonDisc.visible = stage !== 'showdown'
   }
 
   /**
@@ -2343,13 +2359,28 @@ export class PokerScene {
     return seats
   }
 
+  hideShowdownBanner() {
+    if (!this.showdownBanner) return
+    this.showdownBanner.classList.remove('is-on')
+    this.showdownBanner.hidden = true
+  }
+
   endShowdownTour() {
-    const active = this.showdownFocus != null || this.boardDetached || this.showdownHold
-    if (!active) return
+    const active =
+      this.showdownFocus != null ||
+      this.boardDetached ||
+      this.showdownHold ||
+      this.showdownTourDone ||
+      this.showdownHolesLaid
+    this.showdownTourDone = false
+    this.showdownTourEndedAt = 0
+    if (!active) {
+      this.hideShowdownBanner()
+      return
+    }
     this.showdownFocus = null
     this.showdownHold = false
     this.showdownPose = null
-    this.showdownHolesLaid = false
     this.showdownFadeReady = false
     this.showdownPendingFade = null
     this.showdownTourStart = 0
@@ -2364,10 +2395,50 @@ export class PokerScene {
     this.lookGoal.yaw = 0
     this.lookGoal.pitch = 0
     this.lookGoal.zoom = 0
-    if (this.showdownBanner) this.showdownBanner.hidden = true
+    this.hideShowdownBanner()
+    this.clearCardHighlights()
     this.restoreShowdownHoles()
     if (this.boardDetached) this.restoreBoardHome()
     this.focusRegionKey = null
+    this.aimCamera()
+  }
+
+  /** Mark the tour finished for UI (countdown), without camera/card work if already done. */
+  markShowdownTourEnded() {
+    if (!this.showdownTourEndedAt) this.showdownTourEndedAt = performance.now()
+    this.showdownTourDone = true
+    this.hideShowdownBanner()
+  }
+
+  /**
+   * Tour finished every seat: put cards away from the read layout and
+   * fly home (own seat, or bird's-eye when not seated).
+   */
+  completeShowdownTour() {
+    if (this.showdownDirector) return
+    if (this.showdownTourDone && this.showdownTourEndedAt) {
+      this.hideShowdownBanner()
+      return
+    }
+    this.showdownTourDone = true
+    this.showdownTourEndedAt = performance.now()
+    this.showdownFocus = null
+    this.showdownHold = false
+    this.showdownPose = null
+    this.showdownFadeReady = false
+    this.showdownPendingFade = null
+    this.cameraGoal = null
+    this.hideShowdownBanner()
+    this.clearCardHighlights()
+    this.restoreShowdownHoles()
+    if (this.boardDetached) this.restoreBoardHome()
+    this.focusRegionKey = null
+    this.look.yaw = 0
+    this.look.pitch = 0
+    this.look.zoom = 0
+    this.lookGoal.yaw = 0
+    this.lookGoal.pitch = 0
+    this.lookGoal.zoom = 0
     this.aimCamera()
   }
 
@@ -2535,10 +2606,20 @@ export class PokerScene {
     const name = seatState?.name || `${seat + 1} 号`
     if (this.showdownBanner) {
       if (this.showdownDirector) {
-        this.showdownBanner.hidden = true
+        this.hideShowdownBanner()
       } else {
-        this.showdownBanner.textContent = made?.name ? `${name} · ${made.name}` : name
+        const nameEl = this.showdownBanner.querySelector('.showdown-banner-name')
+        const handEl = this.showdownBanner.querySelector('.showdown-banner-hand')
+        if (nameEl) nameEl.textContent = name
+        if (handEl) {
+          handEl.textContent = made?.name || ''
+          handEl.hidden = !made?.name
+        }
+        // Retrigger enter motion when the focus seat changes.
+        this.showdownBanner.classList.remove('is-on')
         this.showdownBanner.hidden = false
+        void this.showdownBanner.offsetWidth
+        this.showdownBanner.classList.add('is-on')
       }
     }
     this.showdownPendingFade = made ? { seat, five: made.cards, keys: made.keyCards } : null
@@ -2659,22 +2740,34 @@ export class PokerScene {
 
   tickShowdownTour() {
     const state = this.showdownState
-    if (!state || state.stage !== 'showdown' || state.game?.result?.byFold) return
+    if (!state || state.stage !== 'showdown') return
     // Director steps seats by hand and holds the lens. A timed loop was replaying the first player.
     if (this.showdownDirector) return
+    if (this.showdownTourDone) return
+    // Fold wins / no open hands: no read tour — still unlock the next-hand countdown.
+    if (state.game?.result?.byFold) {
+      this.markShowdownTourEnded()
+      return
+    }
     const stops = this.collectShowdownStops(state)
-    if (!stops.length) return
+    if (!stops.length) {
+      this.markShowdownTourEnded()
+      return
+    }
     const key = stops.join(',')
     if (!this.showdownTourStart || this.showdownStopKey !== key) {
       this.showdownTourStart = performance.now()
       this.showdownStopKey = key
       this.showdownStops = stops
+      this.showdownTourDone = false
+      this.showdownTourEndedAt = 0
       this.showdownFocus = null
     }
-    const index = Math.min(
-      stops.length - 1,
-      Math.floor((performance.now() - this.showdownTourStart) / SHOWDOWN_STOP_MS),
-    )
+    const index = Math.floor((performance.now() - this.showdownTourStart) / SHOWDOWN_STOP_MS)
+    if (index >= stops.length) {
+      this.completeShowdownTour()
+      return
+    }
     const seat = stops[index]
     if (seat === this.showdownFocus) return
     this.showdownFocus = seat
@@ -3084,8 +3177,10 @@ export class PokerScene {
     this.showdownTourStart = 0
     this.showdownStops = []
     this.showdownStopKey = ''
+    this.showdownTourDone = false
+    this.showdownTourEndedAt = 0
     this.boardDetached = false
-    if (this.showdownBanner) this.showdownBanner.hidden = true
+    this.hideShowdownBanner()
     this.holeCards.clear()
     this.muckPile = []
     this.boardCards = []
@@ -3239,7 +3334,11 @@ export class PokerScene {
     this.boardScale += (this.boardScaleGoal - this.boardScale) * Math.min(1, dt * 5)
     this.boardGroup.scale.setScalar(this.boardScale)
 
-    if (this.buttonGoal) this.buttonDisc.position.lerp(this.buttonGoal, Math.min(1, dt * 6))
+    if (this.buttonGoal && this.stage !== 'showdown') {
+      this.buttonDisc.position.lerp(this.buttonGoal, Math.min(1, dt * 6))
+    } else if (this.stage === 'showdown') {
+      this.buttonDisc.visible = false
+    }
 
     let turnLeft = 1
     if (this.turn?.seat != null && this.seatViews[this.turn.seat]) {

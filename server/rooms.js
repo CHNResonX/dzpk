@@ -39,8 +39,8 @@ import { emptyStats, noteHandResult, statsView } from '../shared/stats.js'
 const EMPTY_ROOM_TTL_MS = 10 * 60 * 1000
 /** How long bots wait before acting — UI still shows the full shot clock. */
 const BOT_THINK_MS = { min: 900, max: 2200 }
-/** Showdown linger — long enough to read highlighted winning cards + banner. */
-const NEXT_HAND_MS = { showdown: 9000, idle: 1400 }
+/** Showdown linger before next hand (manual ready may wait longer). */
+const NEXT_HAND_MS = { showdown: 5000, idle: 1400 }
 const AWAY_ACTION_MS = 8000
 const HEARTBEAT_MS = 30 * 1000
 const NAME_MAX_LENGTH = 12
@@ -494,6 +494,23 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         if (room.config.autoDeal) scheduleNextHand(room)
         else clearNextHandWait(room)
         break
+      case 'setAutoReady':
+        requireControl(room, player, '修改准备方式')
+        room.config.autoReady = Boolean(message.on)
+        // Switching to auto while stuck on manual wait: deal right away.
+        if (room.config.autoReady && room.nextHandWaiting) {
+          try {
+            if (!isHandLive(room.hand) && playersReady(room) >= 2) {
+              dealNow(room)
+              scheduleTurn(room)
+            } else {
+              room.nextHandWaiting = false
+            }
+          } catch (error) {
+            if (!isUserError(error)) console.error('[dzpk] auto ready switch', error)
+          }
+        }
+        break
       case 'act':
         act(room, player.id, message.action)
         // Only burn bank time after an on-turn action succeeds.
@@ -571,10 +588,15 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     clearTimeout(room.nextHandTimer)
     room.nextHandTimer = null
     room.nextHandAt = null
+    room.nextHandWaiting = false
     room.nextHandReady = new Set()
   }
 
-  /** Seated humans who must Space-ready to skip the showdown linger. */
+  function isAutoReady(room) {
+    return room.config?.autoReady !== false
+  }
+
+  /** Seated humans who must ready before the next hand (manual mode / early skip). */
   function humansWaitingNext(room) {
     return room.seats.filter((id) => {
       if (!id) return false
@@ -602,15 +624,29 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     const showdownWait = room.hand.stage === 'showdown'
     const delay = showdownWait ? NEXT_HAND_MS.showdown : NEXT_HAND_MS.idle
     room.nextHandAt = Date.now() + delay
+    room.nextHandWaiting = false
     if (showdownWait) room.nextHandReady = new Set()
     room.nextHandTimer = setTimeout(() => {
       room.nextHandTimer = null
       room.nextHandAt = null
-      room.nextHandReady = new Set()
       if (!room.config.autoDeal || isHandLive(room.hand) || playersReady(room) < 2) {
+        room.nextHandReady = new Set()
+        room.nextHandWaiting = false
         broadcast(room)
         return
       }
+      // Manual ready: keep waiting until every seated human presses ready.
+      if (showdownWait && !isAutoReady(room)) {
+        room.nextHandWaiting = true
+        if (trySkipShowdownWait(room)) {
+          broadcast(room)
+          return
+        }
+        broadcast(room)
+        return
+      }
+      room.nextHandReady = new Set()
+      room.nextHandWaiting = false
       try {
         dealNow(room)
         scheduleTurn(room)
@@ -622,12 +658,18 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }, delay)
   }
 
-  /** If every seated connected human is ready, skip the showdown linger. */
+  /** If every seated connected human is ready, deal the next hand. */
   function trySkipShowdownWait(room) {
-    if (room.hand.stage !== 'showdown' || !room.nextHandAt) return false
+    if (room.hand.stage !== 'showdown') return false
+    if (!room.nextHandAt && !room.nextHandWaiting) return false
     const needed = humansWaitingNext(room)
     const ready = room.nextHandReady ?? new Set()
-    if (!needed.length || !needed.every((id) => ready.has(id))) return false
+    if (needed.length) {
+      if (!needed.every((id) => ready.has(id))) return false
+    } else if (room.nextHandAt) {
+      // Bot-only tables: let the countdown finish instead of skipping instantly.
+      return false
+    }
     try {
       dealNow(room)
       scheduleTurn(room)
@@ -638,9 +680,10 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
   }
 
-  /** Human pressed Space during showdown: mark ready; if everyone is ready, deal now. */
+  /** Human pressed Space / ready during showdown. */
   function readyNextHand(room, player) {
-    if (room.hand.stage !== 'showdown' || !room.nextHandAt) return
+    if (room.hand.stage !== 'showdown') return
+    if (!room.nextHandAt && !room.nextHandWaiting) return
     if (player.bot || player.seat == null) return
     if (!room.nextHandReady) room.nextHandReady = new Set()
     room.nextHandReady.add(player.id)
@@ -657,6 +700,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (patch.actionSeconds != null) next.actionSeconds = clampInt(patch.actionSeconds, 15, 120)
     if (patch.timeBankSeconds != null) next.timeBankSeconds = clampInt(patch.timeBankSeconds, 0, 300)
     if (patch.autoDeal != null) next.autoDeal = Boolean(patch.autoDeal)
+    if (patch.autoReady != null) next.autoReady = Boolean(patch.autoReady)
     if (next.bigBlind < next.smallBlind * 2) next.bigBlind = next.smallBlind * 2
     // Plaque face must be buyable from a full buy-in tray.
     if (next.plaqueValue > next.buyIn) next.plaqueValue = normalizePlaqueValue(next.buyIn)
@@ -967,6 +1011,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       botThinkTimer: null,
       nextHandTimer: null,
       nextHandAt: null,
+      nextHandWaiting: false,
       nextHandReady: new Set(),
       turnKey: '',
       turnSeq: 0,
@@ -1401,8 +1446,10 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
               : 'bets'
           : null,
         nextHandAt: room.nextHandAt,
+        nextHandWaiting: Boolean(room.nextHandWaiting),
         nextHandReady: [...(room.nextHandReady ?? [])],
         nextHandNeed: humansWaitingNext(room),
+        autoReady: room.config?.autoReady !== false,
         sbSeat: hand.sbSeat,
         bbSeat: hand.bbSeat,
         result: linger ? null : resultView(room),
