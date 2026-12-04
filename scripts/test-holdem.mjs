@@ -5,6 +5,8 @@ import {
   GameError,
   act,
   buildPots,
+  clearStreetLinger,
+  continueAfterStreetLinger,
   emptyHand,
   forceFold,
   startHand,
@@ -35,11 +37,27 @@ function table(stacks, blinds = { smallBlind: 10, bigBlind: 20 }) {
   return room
 }
 
+/** Unit tests skip wall-clock linger / peek windows. */
+function flushTable(room) {
+  const hand = room.hand
+  if (!hand) return
+  hand.lookUntil = null
+  let guard = 0
+  while (guard++ < 40) {
+    if (!hand.streetLingerUntil && !hand.runoutContinue && !hand.pendingShowdown) break
+    if (hand.streetLingerUntil) clearStreetLinger(hand)
+    continueAfterStreetLinger(room)
+  }
+}
+
 const chips = (room) =>
   [...room.players.values()].reduce((sum, p) => sum + p.stack, 0) +
   [...room.hand.players.values()].reduce((sum, s) => sum + (room.hand.stage === 'showdown' ? 0 : s.total), 0)
 const toActId = (room) => room.seats[room.hand.toAct]
-const play = (room, type, amount) => act(room, toActId(room), { type, amount })
+const play = (room, type, amount) => {
+  flushTable(room)
+  return act(room, toActId(room), { type, amount })
+}
 
 // Three-handed: blinds, action order, betting rounds, conservation.
 {
@@ -96,7 +114,14 @@ const play = (room, type, amount) => act(room, toActId(room), { type, amount })
   const room = table({ 1: 100, 4: 300, 7: 1000 })
   const total = chips(room)
   startHand(room, seededIndex(3))
-  while (room.hand.stage !== 'showdown') play(room, 'allin')
+  let guard = 0
+  while (room.hand.stage !== 'showdown') {
+    assert.ok(++guard < 40, 'all-in runout terminates')
+    flushTable(room)
+    if (room.hand.stage === 'showdown') break
+    play(room, 'allin')
+  }
+  flushTable(room)
   assert.equal(room.hand.board.length, 5)
   const amounts = room.hand.result.pots.map((p) => p.amount)
   assert.deepEqual(amounts, [300, 400, 700])

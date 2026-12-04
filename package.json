@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "start": "node server/index.js",
     "db:migrate": "node -e \"import('./server/db/migrate.js').then(m=>m.migrate()).then(()=>process.exit(0)).catch(e=>{console.error(e);process.exit(1)})\"",
+    "test": "node scripts/test-eval.mjs && node scripts/test-holdem.mjs && node scripts/test-bots.mjs && node scripts/test-coach.mjs && node scripts/test-persist.mjs",
     "smoke": "node scripts/smoke-room.mjs"
   },
   "dependencies": {

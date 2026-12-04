@@ -261,7 +261,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       .catch((error) => console.error('[dzpk] admin notify', error))
   }
 
-  /** Kick previous device sockets when the same account logs in elsewhere. */
+  /**
+   * Kick previous device sockets when the same account logs in elsewhere.
+   * Keep the table seat so the new session can reclaim the same hand/room;
+   * only detach the old socket (do not leave/stand mid-hand).
+   */
   function kickUserConnections(userId, { reason = '账号在其他地方登录了' } = {}) {
     if (!userId) return
     const row = presenceByUser.get(userId)
@@ -281,15 +285,57 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     for (const room of rooms.values()) {
       for (const player of [...room.players.values()]) {
         if (player.userId !== userId || player.bot) continue
-        if (player.socket) {
+        const sock = player.socket
+        if (sock) {
           try {
-            send(player.socket, { type: 'sessionReplaced', reason })
+            send(sock, { type: 'sessionReplaced', reason })
           } catch {
             // ignore
           }
         }
-        leave(room, player)
+        markHumanOffline(room, player, sock)
       }
+    }
+    scheduleAdminNotify()
+  }
+
+  /**
+   * Drop a human's socket but keep their room identity.
+   * Live hand: keep the seat until the hand ends (flushOfflineHumans).
+   * Between hands: stand immediately so the seat is free; player shell stays for reclaim.
+   */
+  function markHumanOffline(room, player, socket = null) {
+    if (!player || player.bot) return
+    const sock = socket || player.socket
+    // Clear before close so the socket `close` handler does not treat this as a normal disconnect.
+    player.socket = null
+    player.connected = false
+    if (sock) {
+      try {
+        sock.close(4002, 'session replaced')
+      } catch {
+        // ignore
+      }
+    }
+    if (isHandLive(room.hand)) {
+      if (room.hand.toAct === player.seat) {
+        room.turnSeq++
+        scheduleTurn(room)
+      }
+      trySkipShowdownWait(room)
+    } else if (player.seat != null) {
+      stand(room, player)
+    }
+    broadcast(room)
+    if (!hasConnectedHuman(room)) {
+      clearTimeout(room.cleanupTimer)
+      room.cleanupTimer = setTimeout(() => {
+        rooms.delete(room.code)
+        syncRoomDb(room, 'closed')
+        closeRoomByCode(room.code).catch((error) => console.error('[dzpk] ttl close db', error))
+        store.schedule()
+        scheduleAdminNotify()
+      }, EMPTY_ROOM_TTL_MS)
     }
     scheduleAdminNotify()
   }
@@ -309,7 +355,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         return session
       }
       setPresence(socket, account)
-      send(socket, { type: 'presence', ok: true })
+      send(socket, {
+        type: 'presence',
+        ok: true,
+        activeRoom: findActiveRoomForUser(account.user.id),
+      })
       return session
     }
 
@@ -1054,7 +1104,12 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
     // Dropped humans no longer block the showdown Space-skip.
     trySkipShowdownWait(room)
+    // Between hands: free the seat immediately; shell stays until reclaim or hand-end flush.
+    if (!isHandLive(room.hand) && player.seat != null) {
+      stand(room, player)
+    }
     broadcast(room)
+    scheduleAdminNotify()
 
     if (hasConnectedHuman(room)) return
     clearTimeout(room.cleanupTimer)
@@ -1084,11 +1139,18 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     removePlayer(room, player)
   }
 
-  /** Drop players who left while all-in once the hand is no longer live. */
+  /**
+   * After a hand: drop all-in leavers, and vacate real players who stayed offline
+   * so they no longer occupy a seat into the next hand.
+   */
   function flushPendingLeaves(room) {
     if (isHandLive(room.hand)) return
     for (const player of [...room.players.values()]) {
-      if (player.pendingLeave) removePlayer(room, player)
+      if (player.bot) continue
+      if (player.pendingLeave || !player.connected) {
+        if (player.seat != null) stand(room, player)
+        removePlayer(room, player)
+      }
     }
   }
 
@@ -1585,6 +1647,25 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
    * - playing: seated in a live room (connected preferred)
    * - online: logged-in via presence / lobby / admin page
    */
+  /** Live seat (or spectator shell) still held by this account — used for auto-resume. */
+  function findActiveRoomForUser(userId) {
+    if (!userId) return null
+    for (const room of rooms.values()) {
+      for (const player of room.players.values()) {
+        if (player.bot || player.userId !== userId) continue
+        return {
+          code: room.code,
+          playerId: player.id,
+          seat: player.seat,
+          mode: room.mode === 'bots' ? 'bots' : 'human',
+          stage: room.hand?.stage || 'idle',
+          connected: Boolean(player.connected),
+        }
+      }
+    }
+    return null
+  }
+
   function listOnlineUsers() {
     const byUser = new Map()
 
@@ -1748,6 +1829,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     listOnlineUsers,
     getLiveRoomDetail,
     kickUserConnections,
+    findActiveRoomForUser,
   }
 }
 

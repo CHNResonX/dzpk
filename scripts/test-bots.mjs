@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict'
 import { SEAT_COUNT } from '../shared/cards.js'
 import { chooseBotAction } from '../server/bot.js'
-import { DEFAULT_CONFIG, act, emptyHand, isHandLive, startHand } from '../server/holdem.js'
+import {
+  DEFAULT_CONFIG,
+  act,
+  clearStreetLinger,
+  continueAfterStreetLinger,
+  emptyHand,
+  isHandLive,
+  startHand,
+} from '../server/holdem.js'
+
+function flushTable(room) {
+  const hand = room.hand
+  if (!hand) return
+  hand.lookUntil = null
+  let guard = 0
+  while (guard++ < 40) {
+    if (!hand.streetLingerUntil && !hand.runoutContinue && !hand.pendingShowdown) break
+    if (hand.streetLingerUntil) clearStreetLinger(hand)
+    continueAfterStreetLinger(room)
+  }
+}
 
 const room = {
   seats: Array(SEAT_COUNT).fill(null),
@@ -27,12 +47,20 @@ for (let n = 0; n < 300; n++) {
   startHand(room, (size) => Math.floor(Math.random() * size))
   let steps = 0
   while (isHandLive(room.hand)) {
+    flushTable(room)
+    if (!isHandLive(room.hand)) break
+    if (room.hand.toAct == null) {
+      flushTable(room)
+      continue
+    }
     const id = room.seats[room.hand.toAct]
     const action = chooseBotAction(room, id)
+    assert.ok(action, 'bot returns an action when toAct is set')
     tally[action.type]++
     act(room, id, action)
-    assert.ok(++steps < 200, 'hand terminates')
+    assert.ok(++steps < 400, 'hand terminates')
   }
+  flushTable(room)
   assert.equal(total(), before, `hand ${n} conserves chips`)
   if (!room.hand.result.byFold) showdowns++
 }

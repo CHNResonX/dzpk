@@ -124,7 +124,10 @@ export async function handleApiRequest(req, res, ctx = {}) {
     if (method === 'GET' && path === '/api/auth/me') {
       const token = bearerToken(req)
       const auth = await authFromToken(token)
-      sendJson(res, 200, { user: auth?.user || null })
+      const activeRoom = auth?.user?.id
+        ? ctx.hub?.findActiveRoomForUser?.(auth.user.id) || null
+        : null
+      sendJson(res, 200, { user: auth?.user || null, activeRoom })
       return true
     }
 
@@ -226,8 +229,18 @@ export async function handleApiRequest(req, res, ctx = {}) {
       } catch (error) {
         console.error('[dzpk] admin user detail db', error)
       }
-      const presence =
+      let presence =
         (ctx.hub?.listOnlineUsers?.() || []).find((u) => u.userId === userId) || null
+      if (!presence) {
+        try {
+          presence =
+            (await listRecentSessionPresence({ withinSeconds: 120 })).find(
+              (u) => u.userId === userId,
+            ) || null
+        } catch (error) {
+          console.error('[dzpk] admin user detail session presence', error)
+        }
+      }
       sendJson(res, 200, {
         user: {
           ...publicUser(row),

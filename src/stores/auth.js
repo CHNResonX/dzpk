@@ -26,6 +26,8 @@ export const useAuthStore = defineStore('auth', () => {
   const busy = ref(false)
   const error = ref('')
   const kickNotice = ref('')
+  /** Live table still holding this account (from /me or presence). */
+  const activeRoom = ref(null)
 
   const isLoggedIn = computed(() => Boolean(user.value?.id))
   const isAdmin = computed(() => user.value?.role === 'admin')
@@ -33,6 +35,13 @@ export const useAuthStore = defineStore('auth', () => {
 
   let sessionPingTimer = null
   const SESSION_PING_MS = 20000
+  /** Ignore sessionReplaced briefly after password change (server kicks old sockets). */
+  let suppressKickUntil = 0
+
+  function setActiveRoom(next) {
+    const code = next?.code
+    activeRoom.value = /^\d{6}$/.test(String(code || '')) ? next : null
+  }
 
   function persistToken(next) {
     token.value = next || ''
@@ -62,6 +71,7 @@ export const useAuthStore = defineStore('auth', () => {
             return
           }
           user.value = data.user
+          setActiveRoom(data.activeRoom)
         })
         .catch(() => {})
     }, SESSION_PING_MS)
@@ -81,15 +91,18 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function forceLogout(reason = '') {
+    if (Date.now() < suppressKickUntil) return
     kickNotice.value = String(reason || '')
     syncPresence(false)
     user.value = null
+    activeRoom.value = null
     persistToken('')
   }
 
   async function refreshMe() {
     if (!token.value) {
       user.value = null
+      activeRoom.value = null
       ready.value = true
       syncPresence(false)
       return null
@@ -97,8 +110,10 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const data = await api('/api/auth/me', { token: token.value })
       user.value = data.user
+      setActiveRoom(data.activeRoom)
       if (!data.user) {
         persistToken('')
+        activeRoom.value = null
         syncPresence(false)
         return null
       }
@@ -106,6 +121,7 @@ export const useAuthStore = defineStore('auth', () => {
       return data.user
     } catch {
       user.value = null
+      activeRoom.value = null
       persistToken('')
       syncPresence(false)
       return null
@@ -181,6 +197,7 @@ export const useAuthStore = defineStore('auth', () => {
       // ignore
     }
     user.value = null
+    activeRoom.value = null
     persistToken('')
   }
 
@@ -206,6 +223,8 @@ export const useAuthStore = defineStore('auth', () => {
   async function changePassword(currentPassword, newPassword) {
     busy.value = true
     error.value = ''
+    // Server kicks all sockets for this user; keep this tab logged in with the new token.
+    suppressKickUntil = Date.now() + 5000
     try {
       const data = await api('/api/auth/change-password', {
         method: 'POST',
@@ -213,11 +232,15 @@ export const useAuthStore = defineStore('auth', () => {
         body: { currentPassword, newPassword },
       })
       if (data.token) persistToken(data.token)
+      kickNotice.value = ''
+      const me = await refreshMe()
+      if (!me) throw new Error('密码已更新，请重新登录')
       return true
     } catch (e) {
       error.value = e.message
       throw e
     } finally {
+      suppressKickUntil = Date.now() + 2000
       busy.value = false
     }
   }
@@ -234,9 +257,11 @@ export const useAuthStore = defineStore('auth', () => {
     busy,
     error,
     kickNotice,
+    activeRoom,
     isLoggedIn,
     isAdmin,
     canCreateHumanRoom,
+    setActiveRoom,
     refreshMe,
     login,
     sendEmailCode,

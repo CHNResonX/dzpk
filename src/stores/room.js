@@ -126,6 +126,12 @@ export const useRoomStore = defineStore('room', () => {
           } catch {
             // ignore
           }
+        } else {
+          try {
+            useAuthStore().setActiveRoom(message.activeRoom || null)
+          } catch {
+            // ignore
+          }
         }
         break
       case 'sessionReplaced':
@@ -326,6 +332,11 @@ export const useRoomStore = defineStore('room', () => {
     room.value = null
     roomCode.value = ''
     roomClosedReason.value = ''
+    try {
+      useAuthStore().setActiveRoom(null)
+    } catch {
+      // ignore
+    }
   }
 
   return {

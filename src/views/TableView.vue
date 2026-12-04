@@ -12,6 +12,7 @@ import CharacterPicker from '../components/CharacterPicker.vue'
 import CoachPanel from '../components/CoachPanel.vue'
 import SettingsPanel from '../components/SettingsPanel.vue'
 import { PrefKey, getFlag, setFlag } from '../prefs.js'
+import { useAuthStore } from '../stores/auth'
 import { useRoomStore } from '../stores/room'
 import { PokerScene } from '../three/PokerScene'
 import { getSavedSkyMode } from '../three/sky.js'
@@ -19,6 +20,7 @@ import { usePanelOpen } from '../ui/panelOpen.js'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const store = useRoomStore()
 const stageEl = ref(null)
 const joinError = ref('')
@@ -1175,15 +1177,20 @@ function dealManual() {
 
     <p v-if="store.lastError" class="toast">{{ store.lastError }}</p>
 
-    <div v-if="joinError || store.replaced || store.roomClosedReason" class="blocker">
+    <div
+      v-if="joinError || store.replaced || store.roomClosedReason || auth.kickNotice"
+      class="blocker"
+    >
       <div class="blocker-card">
         <p>
           {{
-            store.roomClosedReason
-              ? store.roomClosedReason
-              : store.replaced
-                ? '你在另一个窗口进入了这张牌桌'
-                : `进不去这张牌桌：${joinError}`
+            auth.kickNotice
+              ? auth.kickNotice
+              : store.roomClosedReason
+                ? store.roomClosedReason
+                : store.replaced
+                  ? '你在另一个窗口进入了这张牌桌'
+                  : `进不去这张牌桌：${joinError}`
           }}
         </p>
         <button type="button" class="primary" @click="leave">回到大厅</button>

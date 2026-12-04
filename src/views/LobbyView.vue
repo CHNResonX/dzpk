@@ -28,7 +28,8 @@ const displayName = ref('')
 const email = ref('')
 const emailCode = ref('')
 const codeCooldown = ref(0)
-const acceptedTerms = ref(false)
+const acceptedTerms = ref(true)
+const termsModalOpen = ref(false)
 const accountOpen = ref(false)
 const editDisplayName = ref('')
 const currentPassword = ref('')
@@ -62,9 +63,54 @@ watch(labsOpen, (open) => {
   if (showLabs) setFlag(LAB_OPEN_KEY, open)
 })
 
+watch(
+  () => auth.activeRoom?.code,
+  async (code) => {
+    if (!code || busy.value) return
+    if (route.name !== 'lobby') return
+    await resumeActiveRoomIfNeeded()
+  },
+)
+
+/** If server (or in-memory) still holds a seat, jump back into that table. */
+let resumeInFlight = null
+async function resumeActiveRoomIfNeeded() {
+  if (resumeInFlight) return resumeInFlight
+  resumeInFlight = (async () => {
+    const memCode = String(store.roomCode || '')
+    if (/^\d{6}$/.test(memCode)) {
+      router.replace({ name: 'table', params: { code: memCode } })
+      return true
+    }
+    if (!auth.isLoggedIn) return false
+    const code = String(auth.activeRoom?.code || '')
+    if (!/^\d{6}$/.test(code)) return false
+    const nm = tableName.value
+    if (!nm) return false
+    busy.value = true
+    error.value = ''
+    try {
+      await store.joinRoom(code, nm)
+      router.replace({ name: 'table', params: { code } })
+      return true
+    } catch (e) {
+      error.value = e.message || '未能自动回到牌桌'
+      auth.setActiveRoom(null)
+      return false
+    } finally {
+      busy.value = false
+    }
+  })().finally(() => {
+    resumeInFlight = null
+  })
+  return resumeInFlight
+}
+
 onMounted(async () => {
   await auth.refreshMe()
   if (auth.user?.displayName) name.value = auth.user.displayName
+
+  if (await resumeActiveRoomIfNeeded()) return
 
   store.connect().catch((e) => {
     error.value = e.message
@@ -162,7 +208,7 @@ async function sendCode() {
 async function submitAuth() {
   error.value = ''
   if (!acceptedTerms.value) {
-    error.value = '请先阅读并勾选须知规定'
+    error.value = '请先阅读并勾选使用须知'
     return
   }
   try {
@@ -178,6 +224,8 @@ async function submitAuth() {
       })
     }
     if (auth.user?.displayName) name.value = auth.user.displayName
+    await auth.refreshMe()
+    if (await resumeActiveRoomIfNeeded()) return
   } catch (e) {
     error.value = e.message
   }
@@ -398,20 +446,20 @@ async function savePassword() {
               <input v-model="password" type="password" autocomplete="current-password" />
             </label>
 
-            <div class="terms-box">
-              <p class="terms-title">须知规定</p>
-              <ul class="terms-list">
-                <li>本站仅供亲友娱乐与规则练习，不涉及真实货币下注或兑换。</li>
-                <li>禁止利用本站从事任何赌博、诈骗或违法活动。</li>
-                <li>账号仅限本人使用；昵称、发言请文明，管理员可停用违规账号。</li>
-                <li>邀请码注册为私人邀请制，请勿公开传播邀请码。</li>
-                <li>服务可能随时调整或中断，不对游戏结果与数据完整性作保证。</li>
-              </ul>
-              <label class="terms-check">
-                <input v-model="acceptedTerms" type="checkbox" />
-                <span>我已阅读并同意上述须知规定</span>
-              </label>
-            </div>
+            <label class="terms-check">
+              <input v-model="acceptedTerms" type="checkbox" />
+              <span>
+                我已经阅读
+                <button
+                  type="button"
+                  class="terms-link"
+                  @click.prevent.stop="termsModalOpen = true"
+                >
+                  使用须知
+                </button>
+                并同意上述所说
+              </span>
+            </label>
 
             <button class="primary" type="submit" :disabled="!canSubmitAuth">
               {{ authTab === 'login' ? '登录' : '注册并登录' }}
@@ -434,6 +482,44 @@ async function savePassword() {
         </p>
       </footer>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="termsModalOpen"
+        class="account-root"
+        @click.self="termsModalOpen = false"
+      >
+        <section class="account-modal panel terms-modal" role="dialog" aria-modal="true" aria-label="使用须知">
+          <header class="terms-head">
+            <h2>使用须知</h2>
+            <button
+              type="button"
+              class="terms-close"
+              aria-label="关闭"
+              @click="termsModalOpen = false"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <path
+                  d="M6.4 6.4l11.2 11.2M17.6 6.4L6.4 17.6"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </button>
+          </header>
+          <ul class="terms-list">
+            <li>本站仅供亲友娱乐与规则练习，不涉及真实货币下注或兑换。</li>
+            <li>禁止利用本站从事任何赌博、诈骗或违法活动。</li>
+            <li>账号仅限本人使用；昵称、发言请文明，管理员可停用违规账号。</li>
+            <li>邀请码注册为私人邀请制，请勿公开传播邀请码。</li>
+            <li>服务可能随时调整或中断，不对游戏结果与数据完整性作保证。</li>
+          </ul>
+          <button type="button" class="primary" @click="termsModalOpen = false">知道了</button>
+        </section>
+      </div>
+    </Teleport>
 
     <Teleport to="body">
       <div v-if="accountOpen" class="account-root" @click.self="closeAccountSettings">
@@ -462,7 +548,7 @@ async function savePassword() {
                 autocomplete="nickname"
               />
             </label>
-            <p class="hint">修改后，新开的牌局会使用新昵称。</p>
+            <p class="hint">保存后大厅显示名会立即更新；已开局座位名可能仍显示旧称，直到下局或重连。</p>
             <button class="primary" type="submit" :disabled="accountBusy || !editDisplayName">
               {{ accountBusy ? '保存中…' : '保存昵称' }}
             </button>
@@ -856,33 +942,6 @@ input:focus {
   white-space: nowrap;
 }
 
-.terms-box {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(0, 0, 0, 0.22);
-}
-
-.terms-title {
-  margin: 0;
-  font-size: 13px;
-  color: var(--gold);
-}
-
-.terms-list {
-  margin: 0;
-  padding-left: 1.1em;
-  color: var(--text-dim);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-.terms-list li + li {
-  margin-top: 4px;
-}
-
 .terms-check {
   display: flex;
   gap: 8px;
@@ -896,6 +955,76 @@ input:focus {
   width: auto;
   margin-top: 2px;
   flex: none;
+}
+
+.terms-link {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--gold);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.terms-modal {
+  display: grid;
+  gap: 16px;
+}
+
+.terms-head {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+}
+
+.terms-head h2 {
+  margin: 0;
+  font-size: 22px;
+  text-align: center;
+}
+
+.terms-close {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.terms-close svg {
+  display: block;
+  flex: none;
+}
+
+.terms-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.terms-list {
+  margin: 0;
+  padding-left: 1.1em;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.terms-list li + li {
+  margin-top: 8px;
 }
 
 .lan {
