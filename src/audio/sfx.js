@@ -1,10 +1,10 @@
-// Table SFX: local Kenney Casino clips (mono 22 kHz WAV), synth fallback otherwise.
+// Table SFX: Kenney Casino clips. Fold uses the short card-slide flicks. Synth if a file fails.
 import { PrefKey, getFlag, setFlag } from '../prefs.js'
 
 const SAMPLE_FILES = {
   deal: ['/sfx/deal-1.wav', '/sfx/deal-2.wav', '/sfx/deal-3.wav', '/sfx/deal-4.wav'],
   flip: ['/sfx/flip-1.wav', '/sfx/flip-2.wav'],
-  fold: ['/sfx/fold-1.wav', '/sfx/fold-2.wav', '/sfx/fold-3.wav', '/sfx/fold-4.wav'],
+  fold: ['/sfx/fold-1.wav?v=slide', '/sfx/fold-2.wav?v=slide', '/sfx/fold-3.wav?v=slide', '/sfx/fold-4.wav?v=slide'],
   chips: [
     '/sfx/chips-1.wav',
     '/sfx/chips-2.wav',
@@ -19,7 +19,7 @@ const SAMPLE_FILES = {
 const SAMPLE_VOLUME = {
   deal: 0.82,
   flip: 0.75,
-  fold: 0.78,
+  fold: 0.84,
   chips: 0.72,
   check: 0.7,
 }
@@ -207,8 +207,8 @@ const SYNTH = {
     burst(ctx, at + 0.11, { frequency: 160, q: 0.7, peak: 0.55, type: 'lowpass', decay: 0.09 })
   },
   fold: (ctx, at) => {
-    burst(ctx, at, { frequency: 1200, q: 0.6, peak: 0.22, attack: 0.015, decay: 0.18 })
-    tone(ctx, at, 320, { type: 'sine', peak: 0.08, decay: 0.2, slide: 0.55 })
+    burst(ctx, at, { frequency: 3800, q: 0.8, peak: 0.2, attack: 0.002, decay: 0.05 })
+    burst(ctx, at + 0.05, { frequency: 2200, q: 0.7, peak: 0.14, attack: 0.002, decay: 0.06 })
   },
   turn: (ctx, at) => {
     tone(ctx, at, 740, { peak: 0.16, decay: 0.22 })

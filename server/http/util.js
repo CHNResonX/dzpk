@@ -53,25 +53,54 @@ export function bearerToken(req) {
   return decodeURIComponent(part.slice(cookieName.length + 1))
 }
 
-export function setSessionCookie(res, token, expiresAt) {
-  const cookieName = process.env.AUTH_COOKIE_NAME || 'dzpk_session'
-  const maxAge = Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000))
+const DAY_SEC = 24 * 60 * 60
+
+/** Persistent login cookie lifetime, capped at SESSION_DAYS (default 15). */
+export function sessionCookieMaxAge(expiresAt) {
+  const cap = Math.max(1, Number(process.env.SESSION_DAYS || 15)) * DAY_SEC
+  const until = new Date(expiresAt).getTime()
+  if (!Number.isFinite(until)) return cap
+  return Math.max(0, Math.min(cap, Math.floor((until - Date.now()) / 1000)))
+}
+
+/** Client sends this only after the player allows the login cookie. */
+export function clientAllowsLoginCookie(req) {
+  return String(req.headers['x-dzpk-cookie'] || '') === '1'
+}
+
+function cookieFlags() {
   const secure = String(process.env.PUBLIC_URL || '').startsWith('https')
+  return secure ? ['Secure'] : []
+}
+
+/**
+ * @param {import('node:http').ServerResponse} res
+ * @param {string} token
+ * @param {string | Date | number} expiresAt
+ * @param {{ persist?: boolean }} [options] persist=false keeps a session cookie (browser close clears it)
+ */
+export function setSessionCookie(res, token, expiresAt, { persist = false } = {}) {
+  const cookieName = process.env.AUTH_COOKIE_NAME || 'dzpk_session'
   const parts = [
     `${cookieName}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
-    `Max-Age=${maxAge}`,
+    ...cookieFlags(),
   ]
-  if (secure) parts.push('Secure')
+  if (persist) parts.push(`Max-Age=${sessionCookieMaxAge(expiresAt)}`)
   res.setHeader('Set-Cookie', parts.join('; '))
 }
 
 export function clearSessionCookie(res) {
   const cookieName = process.env.AUTH_COOKIE_NAME || 'dzpk_session'
-  res.setHeader(
-    'Set-Cookie',
-    `${cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
-  )
+  const parts = [
+    `${cookieName}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+    ...cookieFlags(),
+  ]
+  res.setHeader('Set-Cookie', parts.join('; '))
 }

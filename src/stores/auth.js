@@ -1,13 +1,104 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import {
+  SESSION_KEEP_MS,
+  cookieConsentAllowed,
+  readCookieConsent,
+  writeCookieConsent,
+} from '../cookieConsent.js'
 import { getString, setString } from '../prefs.js'
 
 const TOKEN_KEY = 'dzpk.authToken'
+const TOKEN_EXP_KEY = 'dzpk.authTokenExp'
+/** Set when they refuse a lasting cookie, so this browser session can still stay logged in. */
+const SESSION_OK_KEY = 'dzpk.cookieSession'
+
+function clearStoredToken() {
+  try {
+    localStorage.removeItem(TOKEN_KEY)
+    localStorage.removeItem(TOKEN_EXP_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+function loginDeadlinePassed() {
+  if (!cookieConsentAllowed()) return false
+  const expRaw = getString(TOKEN_EXP_KEY, '')
+  if (!expRaw) return false
+  const exp = Number(expRaw)
+  return !Number.isFinite(exp) || Date.now() > exp
+}
+
+function readUnexpiredToken() {
+  const value = getString(TOKEN_KEY, '')
+  if (!value) return ''
+  if (loginDeadlinePassed()) {
+    try {
+      localStorage.removeItem(TOKEN_KEY)
+    } catch {
+      // ignore
+    }
+    return ''
+  }
+  return value
+}
+
+function browserSessionOpen() {
+  try {
+    return sessionStorage.getItem(SESSION_OK_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markBrowserSession() {
+  try {
+    sessionStorage.setItem(SESSION_OK_KEY, '1')
+  } catch {
+    // ignore
+  }
+}
+
+function readSessionToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+/** Allowed: 15-day local copy. Otherwise only this browser session, so a refresh still works. */
+function readInitialToken() {
+  if (cookieConsentAllowed()) {
+    const stored = readUnexpiredToken()
+    if (stored) return stored
+    return readSessionToken()
+  }
+
+  let legacy = ''
+  try {
+    legacy = localStorage.getItem(TOKEN_KEY) || ''
+  } catch {
+    legacy = ''
+  }
+  // Older builds saved the token without asking. Keep this browser session and show the prompt.
+  if (legacy && readCookieConsent() !== 'deny') {
+    try {
+      sessionStorage.setItem(TOKEN_KEY, legacy)
+    } catch {
+      // ignore
+    }
+  }
+  clearStoredToken()
+  return readSessionToken() || (readCookieConsent() === 'deny' ? '' : legacy)
+}
 
 async function api(path, { method = 'GET', body, token } = {}) {
   const headers = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
+  if (cookieConsentAllowed()) headers['X-Dzpk-Cookie'] = '1'
   const res = await fetch(path, {
     method,
     headers,
@@ -21,7 +112,7 @@ async function api(path, { method = 'GET', body, token } = {}) {
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
-  const token = ref(getString(TOKEN_KEY, '') || '')
+  const token = ref(readInitialToken())
   const ready = ref(false)
   const busy = ref(false)
   const error = ref('')
@@ -61,15 +152,28 @@ export const useAuthStore = defineStore('auth', () => {
     }, Math.max(5000, ms))
   }
 
-  function persistToken(next) {
+  function persistToken(next, expiresAt) {
     token.value = next || ''
-    if (next) setString(TOKEN_KEY, next)
-    else {
-      try {
-        localStorage.removeItem(TOKEN_KEY)
-      } catch {
-        // ignore
+    try {
+      if (!next) {
+        clearStoredToken()
+        sessionStorage.removeItem(TOKEN_KEY)
+        sessionStorage.removeItem(SESSION_OK_KEY)
+        return
       }
+      if (cookieConsentAllowed()) {
+        const fromServer = expiresAt ? new Date(expiresAt).getTime() : NaN
+        const cap = Date.now() + SESSION_KEEP_MS
+        const exp = Math.min(cap, Number.isFinite(fromServer) ? fromServer : cap)
+        setString(TOKEN_KEY, next)
+        setString(TOKEN_EXP_KEY, String(exp))
+        sessionStorage.removeItem(TOKEN_KEY)
+        return
+      }
+      clearStoredToken()
+      sessionStorage.setItem(TOKEN_KEY, next)
+    } catch {
+      // Quota / private mode.
     }
   }
 
@@ -81,8 +185,12 @@ export const useAuthStore = defineStore('auth', () => {
   function startSessionPing() {
     clearSessionPing()
     sessionPingTimer = setInterval(() => {
-      if (!token.value) return
-      api('/api/auth/me', { token: token.value })
+      if (loginDeadlinePassed()) {
+        expireSavedLogin('登录已失效，请重新登录')
+        return
+      }
+      if (!token.value && !user.value) return
+      api('/api/auth/me', { token: token.value || undefined })
         .then((data) => {
           if (!data.user) {
             forceLogout('登录已失效，请重新登录')
@@ -117,20 +225,38 @@ export const useAuthStore = defineStore('auth', () => {
     persistToken('')
   }
 
+  async function dropRemoteSession() {
+    try {
+      await api('/api/auth/logout', { method: 'POST', token: token.value || undefined })
+    } catch {
+      // ignore
+    }
+  }
+
+  async function expireSavedLogin(reason) {
+    await dropRemoteSession()
+    forceLogout(reason)
+  }
+
   async function refreshMe() {
-    if (!token.value) {
-      user.value = null
-      activeRoom.value = null
+    if (loginDeadlinePassed()) {
+      await expireSavedLogin('登录已失效，请重新登录')
       ready.value = true
-      syncPresence(false)
       return null
     }
     try {
-      const data = await api('/api/auth/me', { token: token.value })
+      const data = await api('/api/auth/me', { token: token.value || undefined })
+      if (data.user && readCookieConsent() === 'deny' && !token.value && !browserSessionOpen()) {
+        await dropRemoteSession()
+        user.value = null
+        activeRoom.value = null
+        syncPresence(false)
+        return null
+      }
       user.value = data.user
       setActiveRoom(data.activeRoom)
       if (!data.user) {
-        persistToken('')
+        if (token.value) persistToken('')
         activeRoom.value = null
         syncPresence(false)
         return null
@@ -140,7 +266,7 @@ export const useAuthStore = defineStore('auth', () => {
     } catch {
       user.value = null
       activeRoom.value = null
-      persistToken('')
+      if (token.value) persistToken('')
       syncPresence(false)
       return null
     } finally {
@@ -157,7 +283,7 @@ export const useAuthStore = defineStore('auth', () => {
         method: 'POST',
         body: { username, password },
       })
-      persistToken(data.token)
+      persistToken(data.token, data.expiresAt)
       user.value = data.user
       syncPresence(true)
       return data.user
@@ -167,6 +293,32 @@ export const useAuthStore = defineStore('auth', () => {
     } finally {
       busy.value = false
     }
+  }
+
+  async function applyCookieConsent(allow) {
+    writeCookieConsent(allow ? 'allow' : 'deny')
+    if (allow) {
+      try {
+        sessionStorage.removeItem(SESSION_OK_KEY)
+      } catch {
+        // ignore
+      }
+    } else {
+      markBrowserSession()
+    }
+    let expiresAt = null
+    try {
+      const data = await api('/api/auth/cookie-consent', {
+        method: 'POST',
+        token: token.value || undefined,
+        body: { allow: Boolean(allow) },
+      })
+      expiresAt = data.expiresAt || null
+    } catch {
+      // Older servers have no consent route; the client expiry still applies.
+    }
+    if (token.value) persistToken(token.value, expiresAt)
+    else if (!allow && user.value) markBrowserSession()
   }
 
   async function sendEmailCode(email) {
@@ -193,7 +345,7 @@ export const useAuthStore = defineStore('auth', () => {
         method: 'POST',
         body: { email, emailCode, password, displayName, inviteCode },
       })
-      persistToken(data.token)
+      persistToken(data.token, data.expiresAt)
       user.value = data.user
       kickNotice.value = ''
       syncPresence(true)
@@ -210,7 +362,7 @@ export const useAuthStore = defineStore('auth', () => {
     kickNotice.value = ''
     syncPresence(false)
     try {
-      if (token.value) await api('/api/auth/logout', { method: 'POST', token: token.value })
+      await api('/api/auth/logout', { method: 'POST', token: token.value || undefined })
     } catch {
       // ignore
     }
@@ -249,7 +401,7 @@ export const useAuthStore = defineStore('auth', () => {
         token: token.value,
         body: { currentPassword, newPassword },
       })
-      if (data.token) persistToken(data.token)
+      if (data.token) persistToken(data.token, data.expiresAt)
       kickNotice.value = ''
       const me = await refreshMe()
       if (!me) throw new Error('密码已更新，请重新登录')
@@ -264,8 +416,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function adminFetch(path, options = {}) {
-    if (!token.value) return Promise.reject(new Error('请先登录'))
-    return api(path, { ...options, token: token.value })
+    if (!token.value && !user.value) return Promise.reject(new Error('请先登录'))
+    return api(path, { ...options, token: token.value || undefined })
   }
 
   return {
@@ -283,6 +435,7 @@ export const useAuthStore = defineStore('auth', () => {
     setActiveRoom,
     suppressResume,
     refreshMe,
+    applyCookieConsent,
     login,
     sendEmailCode,
     register,

@@ -72,6 +72,7 @@ export const PrefKey = {
   tableLab: 'dzpk.tableLab',
   skyMode: 'dzpk.skyMode',
   seatSlotLab: 'dzpk.seatSlotLab',
+  handLab: 'dzpk.handLab',
   shuffleCharges: 'dzpk.shuffleCharges',
   /** Show CoachPanel (equity / outs / pot odds). */
   learnMode: 'dzpk.learnMode',

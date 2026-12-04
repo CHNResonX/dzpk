@@ -30,6 +30,7 @@ import {
 import {
   bearerToken,
   clearSessionCookie,
+  clientAllowsLoginCookie,
   clientIp,
   readBody,
   sendJson,
@@ -91,7 +92,7 @@ export async function handleApiRequest(req, res, ctx = {}) {
         },
         meta(req),
       )
-      setSessionCookie(res, result.token, result.expiresAt)
+      setSessionCookie(res, result.token, result.expiresAt, { persist: clientAllowsLoginCookie(req) })
       sendJson(res, 201, {
         user: result.user,
         token: result.token,
@@ -105,12 +106,24 @@ export async function handleApiRequest(req, res, ctx = {}) {
       const result = await login(body.username || body.email, body.password, meta(req))
       // Kick-previous single session: drop old sockets after sessions were wiped.
       ctx.hub?.kickUserConnections?.(result.user.id, { reason: '账号在其他地方登录了' })
-      setSessionCookie(res, result.token, result.expiresAt)
+      setSessionCookie(res, result.token, result.expiresAt, { persist: clientAllowsLoginCookie(req) })
       sendJson(res, 200, {
         user: result.user,
         token: result.token,
         expiresAt: result.expiresAt,
       })
+      return true
+    }
+
+    if (method === 'POST' && path === '/api/auth/cookie-consent') {
+      const body = (await readBody(req)) || {}
+      const allow = body.allow === true || body.allow === '1' || body.allow === 1
+      const token = bearerToken(req)
+      const auth = token ? await authFromToken(token) : null
+      if (auth && token) {
+        setSessionCookie(res, token, auth.expiresAt, { persist: allow })
+      }
+      sendJson(res, 200, { ok: true, allow, expiresAt: auth?.expiresAt || null })
       return true
     }
 
@@ -128,7 +141,11 @@ export async function handleApiRequest(req, res, ctx = {}) {
       const activeRoom = auth?.user?.id
         ? ctx.hub?.findActiveRoomForUser?.(auth.user.id) || null
         : null
-      sendJson(res, 200, { user: auth?.user || null, activeRoom })
+      sendJson(res, 200, {
+        user: auth?.user || null,
+        activeRoom,
+        expiresAt: auth?.expiresAt || null,
+      })
       return true
     }
 
@@ -147,7 +164,7 @@ export async function handleApiRequest(req, res, ctx = {}) {
       ctx.hub?.kickUserConnections?.(auth.user.id, { reason: '密码已修改，请重新登录' })
       // Re-issue a fresh session after wiping old ones.
       const session = await createSession(auth.user.id, meta(req))
-      setSessionCookie(res, session.token, session.expiresAt)
+      setSessionCookie(res, session.token, session.expiresAt, { persist: clientAllowsLoginCookie(req) })
       sendJson(res, 200, {
         ok: true,
         token: session.token,

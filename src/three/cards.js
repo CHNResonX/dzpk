@@ -1063,8 +1063,8 @@ export function setCardOpacity(card, opacity) {
   }
 }
 
-/** Unused showdown cards fade to this opacity (kickers stay solid via `hand`). */
-const SHOWDOWN_DIM_OPACITY = 0.5
+/** Unused showdown cards fade so the made hand stays readable. */
+const SHOWDOWN_DIM_OPACITY = 0.18
 
 function resetCardFaceTint(card) {
   for (const mesh of [card.userData.front, card.userData.back]) {

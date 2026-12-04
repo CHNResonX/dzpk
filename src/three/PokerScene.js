@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { HIDDEN_CARD, SEAT_COUNT } from '../../shared/cards.js'
+import { bestHand } from '../../shared/handEval.js'
 import { formatChipValue } from '../../shared/chips.js'
 import { playSound, unlockAudio } from '../audio/sfx.js'
 import { PrefKey, getJson, setJson } from '../prefs.js'
@@ -28,6 +29,7 @@ import {
   peekBendAt,
   peekKeyframePlacement,
   restKeyframePlacement,
+  MY_HOLE_REST,
 } from './holePoses.js'
 import {
   chipCount,
@@ -163,6 +165,29 @@ const FAR_BOARD_SCALE = BOARD.scale * 1.28
 const FAR_BOARD_TILT = 0.88
 const SHOWDOWN_TILT = 0.95
 const SHOWDOWN_SCALE = 1.22
+/** How long each player stays on screen during the showdown tour. */
+const SHOWDOWN_STOP_MS = 3200
+/**
+ * Showdown lens tuned on seat 1 (index 0), in that seat's own frame.
+ * Every other player uses the same offsets.
+ */
+const SHOWDOWN_FACE = {
+  eyeOutset: -0.855,
+  lookInset: 0.026,
+  eyeAlong: -0.028,
+  lookAlong: -0.162,
+  eyeY: 1.17,
+  lookY: 0.65,
+}
+/** Own showdown view: same seated framing, stepped in toward the hole cards. */
+const SHOWDOWN_OWN = {
+  eyeOutset: 0.48,
+  lookInset: 0.24,
+  eyeAlong: 0,
+  lookAlong: 0,
+  eyeY: 1.28,
+  lookY: 0.82,
+}
 /** World gap between showdown hand-group centres along the table. */
 const SHOWDOWN_GROUP_GAP = CARD_SIZE.width * SHOWDOWN_SCALE * 2.35
 /** How far in front of the board (+Z, toward seat 5) a multi-hand row sits. */
@@ -240,6 +265,13 @@ function followTargetSide(fromSeat, toAct) {
   // 5: both left and right banks.
   if (fromSeat === 4) return actSide
   return null
+}
+
+/** Showdown tour: yaw toward that seat, not the whole bank. */
+function showdownLookYaw(fromSeat, toSeat) {
+  if (fromSeat == null || toSeat == null || fromSeat === toSeat) return 0
+  const delta = shortestAngle(seatAngle(fromSeat), seatAngle(toSeat))
+  return THREE.MathUtils.clamp(delta * 0.7, -0.78, 0.78)
 }
 
 /** Soft yaw toward a table bank — 0 when that seat needs no follow. */
@@ -443,6 +475,28 @@ export class PokerScene {
       pointerEvents: 'none',
     })
     container.appendChild(this.labelRenderer.domElement)
+
+    this.showdownBanner = document.createElement('p')
+    this.showdownBanner.className = 'showdown-banner'
+    this.showdownBanner.hidden = true
+    container.appendChild(this.showdownBanner)
+    this.potFloat = document.createElement('div')
+    this.potFloat.className = 'pot-pill pot-float'
+    this.potFloat.hidden = true
+    container.appendChild(this.potFloat)
+    this.showdownFocus = null
+    this.showdownHold = false
+    this.showdownPose = null
+    this.showdownHoleSeat = null
+    this.showdownHoleSeats = []
+    this.showdownHolesLaid = false
+    this.showdownFadeReady = false
+    this.showdownPendingFade = null
+    this.showdownTourStart = 0
+    this.showdownStops = []
+    this.showdownState = null
+    this.showdownDirector = false
+    this.boardDetached = false
 
     this.scene = new THREE.Scene()
     this.scene.background = new THREE.Color(0x07090b)
@@ -764,7 +818,14 @@ export class PokerScene {
     this.animateChips(state)
     this.updateCards(state)
     // Camera follow actor only after hole-card anim (deal + 咪牌) is done.
-    this.syncActorCamera(state.handId, toAct)
+    // lookSeat can lead toAct (gap midpoint) without starting that player's clock.
+    // Showdown flies the lens itself; don't yaw-follow over that move.
+    this.showdownState = state.stage === 'showdown' ? state : null
+    if (state.stage !== 'showdown') this.endShowdownTour()
+    if (this.showdownFocus == null) {
+      const lookSeat = state.game?.lookSeat ?? toAct
+      this.syncActorCamera(state.handId, lookSeat, toAct)
+    }
   }
 
   /**
@@ -796,17 +857,18 @@ export class PokerScene {
       ? this.heldBets.reduce((sum, b) => sum + (b || 0), 0)
       : state.seats.reduce((sum, seat) => sum + (seat.bet ?? 0), 0)
     if (state.stage === 'showdown') {
-      // Keep the pot amount readable while payout chips fly; stack mesh clears (flights carry it).
+      // The table-center pill has no depth, so it paints over the moved cards.
       const listed = pots.reduce((sum, p) => sum + (p.amount || 0), 0)
       const settled = Math.max(0, listed || pot)
-      this.potLabel.visible = settled > 0
-      this.potEl.classList.toggle('multi', false)
-      this.potEl.textContent = settled > 0 ? `底池 ${formatChipValue(settled)}` : ''
+      this.potLabel.visible = false
+      this.potFloat.hidden = settled <= 0
+      this.potFloat.textContent = settled > 0 ? `底池 ${formatChipValue(settled)}` : ''
       setChipStack(this.potStack, 0, this.bigBlind, { messy: true, layoutSalt: 7 })
       return
     }
     const listed = pots.reduce((sum, p) => sum + (p.amount || 0), 0)
     const settled = Math.max(0, (listed || pot) - pending)
+    this.potFloat.hidden = true
     this.potLabel.visible = settled > 0
     this.potEl.classList.toggle('multi', false)
     this.potEl.textContent = `底池 ${formatChipValue(settled)}`
@@ -1561,19 +1623,22 @@ export class PokerScene {
    * Stay on own hole cards while they animate; after that, soft-follow `toAct`.
    * Called after `updateCards` so `myHolePose` is current.
    */
-  syncActorCamera(handId, toAct) {
+  syncActorCamera(handId, lookSeat, toAct = lookSeat) {
     const holding = this.isHoleAnimHoldingCamera()
     const view = this.viewSeat()
     // Seats 1/9: one shared peek for the whole far-notch bank (no per-player cuts).
     const blindBank = DEALER_BLIND[view]
+    const touring = this.showdownFocus != null
     const regionKey = holding
       ? `${handId}:holes`
-      : blindBank
-        ? `${handId}:${dealerBlindActive(view, toAct) ? 'dealer-blind' : toAct === null ? 'none' : tableSide(toAct) ?? 'own'}`
-        : `${handId}:${toAct === null ? 'none' : tableSide(toAct)}`
+      : touring
+        ? `${handId}:showdown:${this.showdownFocus}`
+        : blindBank
+          ? `${handId}:${dealerBlindActive(view, lookSeat) ? 'dealer-blind' : lookSeat === null ? 'none' : tableSide(lookSeat) ?? 'own'}`
+          : `${handId}:${lookSeat === null ? 'none' : tableSide(lookSeat)}`
     if (regionKey !== this.focusRegionKey) {
       this.focusRegionKey = regionKey
-      this.focusRegion(holding ? null : toAct)
+      this.focusRegion(holding ? null : lookSeat)
     }
     if (holding) return
     const hearKey = toAct === null ? null : `${handId}:${toAct}`
@@ -1644,6 +1709,17 @@ export class PokerScene {
       this.lookGoal.yaw = 0
       this.followEyeGoal.copy(clear.eye)
       this.followAimGoal.copy(clear.aim)
+      return
+    }
+
+    // Showdown reads one player at a time, aimed at that seat.
+    if (this.showdownFocus != null && toAct === this.showdownFocus && !dealerClearShot(seat, toAct)) {
+      if (this.clearShotActive) {
+        this.bakeLookIntoFollow()
+        this.clearShotActive = false
+      }
+      this.parkFollowAtSeat()
+      this.lookGoal.yaw = showdownLookYaw(seat, toAct)
       return
     }
 
@@ -1722,6 +1798,7 @@ export class PokerScene {
 
   setTuneControls() {
     this.controls.enablePan = true
+    this.controls.enableZoom = true
     this.controls.screenSpacePanning = true
     this.controls.minDistance = 0.25
     this.controls.maxDistance = 6
@@ -1761,7 +1838,7 @@ export class PokerScene {
   }
 
   /** Snapshot relative + absolute camera numbers for the current view seat. */
-  describeCameraTune(seat = this.viewSeat()) {
+  describeCameraTune(seat = this.tuneSeat()) {
     if (seat === null) return null
     const eye = this.camera.position
     const target = this.controls.target
@@ -1792,7 +1869,7 @@ export class PokerScene {
    */
   nudgeCameraTune(delta = {}) {
     if (!this.cameraTune) return null
-    const seat = this.viewSeat()
+    const seat = this.tuneSeat()
     if (seat === null) return null
     const { nx, nz, tx, tz } = seatZoneFrame(seat)
     const eye = this.camera.position
@@ -1908,6 +1985,10 @@ export class PokerScene {
   }
 
   resetView = () => {
+    if (this.showdownDirector && this.showdownFocus != null) {
+      this.focusShowdownSeat(this.showdownFocus)
+      return
+    }
     if (this.cameraTune) {
       const seat = this.viewSeat()
       if (seat === null) return
@@ -2035,7 +2116,6 @@ export class PokerScene {
     const mine = seat === this.mySeat
     const code = this.holeCards.get(`${seat}-${slot}`)?.userData.code
     const shown = code && code !== HIDDEN_CARD
-    if (!mine && shown && this.stage === 'showdown') return this.showdownPlacement(seat, slot)
     if (mine) {
       const layout = getMyHoleLayout(seat, CARD_Y)
       return this.myHolePose === 'flat'
@@ -2172,9 +2252,11 @@ export class PokerScene {
       if (seat === this.mySeat && this.myHolePose === 'peeking') continue
       this.applyPlacement(card, this.holePlacement(seat, slot))
     }
-    this.boardCards.forEach((card, k) => {
-      if (card.userData.landed) this.applyPlacement(card, this.boardPlacement(k))
-    })
+    if (!this.boardDetached) {
+      this.boardCards.forEach((card, k) => {
+        if (card.userData.landed) this.applyPlacement(card, this.boardPlacement(k))
+      })
+    }
   }
 
   applyPlacement(card, { position, yaw, tilt = 0, roll = 0, scale = 1 }) {
@@ -2192,7 +2274,7 @@ export class PokerScene {
       state.handId != null &&
       state.stage !== 'idle' &&
       state.stage !== 'preflop'
-    const instant = midHandJoin
+    const instant = midHandJoin || Boolean(state.instantCards)
     const reachedShowdown = state.stage === 'showdown' && this.stage !== 'showdown' && !newHand
     this.stage = state.stage
     if (newHand) {
@@ -2203,9 +2285,9 @@ export class PokerScene {
     }
     this.syncHoleCards(state.seats, instant)
     this.syncBoard(state.board, instant)
-    if (reachedShowdown) this.raiseShowdownCards(instant)
-    if (state.stage === 'showdown') this.applyShowdownHighlights(state.game?.result)
-    else if (this.cardHighlightsOn) this.clearCardHighlights()
+    if (reachedShowdown && state.game?.result?.byFold) this.raiseShowdownCards(instant)
+    if (state.stage === 'showdown' && state.game?.result?.byFold) this.applyShowdownHighlights(state.game?.result)
+    else if (state.stage !== 'showdown' && this.cardHighlightsOn) this.clearCardHighlights()
   }
 
   /**
@@ -2245,6 +2327,352 @@ export class PokerScene {
       else if (handCodes.has(code)) setCardHighlight(card, 'hand')
       else setCardHighlight(card, 'dim')
     }
+  }
+
+  /** Seats still holding two face-up hole cards. Others first; own seat last. */
+  collectShowdownStops(state) {
+    if (!state || state.game?.result?.byFold) return []
+    const seats = []
+    for (const seat of state.seats ?? []) {
+      const cards = seat.cards ?? []
+      if (cards.length >= 2 && cards.every((code) => code && code !== HIDDEN_CARD)) seats.push(seat.index)
+    }
+    const mine = this.mySeat
+    seats.sort((a, b) => {
+      if (a === mine) return 1
+      if (b === mine) return -1
+      return a - b
+    })
+    return seats
+  }
+
+  endShowdownTour() {
+    const active = this.showdownFocus != null || this.boardDetached || this.showdownHold
+    if (!active) return
+    this.showdownFocus = null
+    this.showdownHold = false
+    this.showdownPose = null
+    this.showdownHolesLaid = false
+    this.showdownFadeReady = false
+    this.showdownPendingFade = null
+    this.showdownTourStart = 0
+    this.showdownStops = []
+    this.showdownStopKey = ''
+    this.cameraTune = false
+    this.pendingFocusAct = undefined
+    this.clearShotActive = false
+    this.look.yaw = 0
+    this.look.pitch = 0
+    this.look.zoom = 0
+    this.lookGoal.yaw = 0
+    this.lookGoal.pitch = 0
+    this.lookGoal.zoom = 0
+    if (this.showdownBanner) this.showdownBanner.hidden = true
+    this.restoreShowdownHoles()
+    if (this.boardDetached) this.restoreBoardHome()
+    this.focusRegionKey = null
+    this.aimCamera()
+  }
+
+  restoreBoardHome() {
+    this.boardDetached = false
+    this.boardCards.forEach((card, k) => {
+      if (!card) return
+      card.parent?.remove(card)
+      this.boardGroup.add(card)
+      this.applyPlacement(card, this.boardPlacement(k))
+    })
+  }
+
+  detachBoardCards() {
+    if (this.boardDetached) return
+    this.boardDetached = true
+    for (const card of this.boardCards) {
+      if (!card) continue
+      const pos = new THREE.Vector3()
+      const quat = new THREE.Quaternion()
+      card.getWorldPosition(pos)
+      card.getWorldQuaternion(quat)
+      card.parent?.remove(card)
+      this.scene.add(card)
+      card.position.copy(pos)
+      card.quaternion.copy(quat)
+      card.rotation.order = 'YXZ'
+    }
+  }
+
+  /**
+   * Stand on the felt and look straight at this player.
+   * Own seat keeps the seated camera.
+   */
+  seatShotPose(seat, shot) {
+    const { center, nx, nz, tx, tz } = seatZoneFrame(seat)
+    const { eyeOutset, lookInset, eyeAlong, lookAlong, eyeY, lookY } = shot
+    return {
+      position: new THREE.Vector3(
+        center.x - nx * eyeOutset + tx * eyeAlong,
+        eyeY,
+        center.z - nz * eyeOutset + tz * eyeAlong,
+      ),
+      target: new THREE.Vector3(
+        center.x + nx * lookInset + tx * lookAlong,
+        lookY,
+        center.z + nz * lookInset + tz * lookAlong,
+      ),
+    }
+  }
+
+  showdownFacePose(seat) {
+    if (seat == null) {
+      const pose = this.overviewPose(this.liveSeats)
+      return { position: pose.position.clone(), target: pose.target.clone() }
+    }
+    // Live tour returns to the normal seated camera. The closer shot is only for the director.
+    if (seat === this.mySeat && !this.showdownDirector) {
+      const pose = seatCameraPose(seat, SEAT_EYE_HEIGHT)
+      return { position: pose.position.clone(), target: pose.target.clone() }
+    }
+    if (seat === this.mySeat) return this.seatShotPose(seat, SHOWDOWN_OWN)
+    return this.seatShotPose(seat, SHOWDOWN_FACE)
+  }
+
+  flyShowdownCamera(seat) {
+    const pose = this.showdownFacePose(seat)
+    // Hold this pose. Otherwise the previous player's inside-table shot becomes the seat base and yaws away.
+    this.showdownHold = true
+    this.showdownPose = pose
+    this.showdownFadeReady = false
+    if (this.showdownDirector) {
+      this.cameraTune = false
+      this.controls.enabled = false
+    }
+    this.flyToPose(pose.position, pose.target, { rate: 2.8 })
+  }
+
+  /** Seat whose frame the tune readouts use. Director frames the player on screen. */
+  tuneSeat() {
+    if (this.showdownDirector && this.showdownFocus != null) return this.showdownFocus
+    return this.viewSeat()
+  }
+
+  /**
+   * Row level in this showdown lens. Seat 6's hole-cell tangent sits about 10°
+   * off the camera, which slanted that player's cards.
+   */
+  showdownRowFrame(seat) {
+    const pose = this.showdownFacePose(seat)
+    const { nx, nz, tx, tz } = seatZoneFrame(seat)
+    const view = pose.target.clone().sub(pose.position)
+    const tangent = new THREE.Vector3().crossVectors(view, new THREE.Vector3(0, 1, 0))
+    if (tangent.lengthSq() < 1e-8) tangent.set(tx, 0, tz)
+    tangent.normalize()
+    if (tangent.x * tx + tangent.z * tz < 0) tangent.negate()
+    // The lens sits inside the table and looks out at the player, so the view
+    // points at the apron. Offset toward the table centre instead.
+    const inward = new THREE.Vector3(nx, 0, nz)
+    inward.addScaledVector(tangent, -inward.dot(tangent))
+    if (inward.lengthSq() < 1e-8) inward.set(-view.x, 0, -view.z)
+    inward.normalize()
+    return { tangent, inward, eye: pose.position }
+  }
+
+  /**
+   * Yaw that keeps the card's long edges parallel to the row.
+   * `towardNegativeZ` aims the rank edge at the lens; otherwise local +Z does.
+   */
+  showdownCardYaw(tangent, eye, center, towardNegativeZ) {
+    let yaw = Math.atan2(-tangent.z, tangent.x)
+    const plusZ = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw))
+    const toEye = new THREE.Vector3(eye.x - center.x, 0, eye.z - center.z)
+    if (plusZ.dot(toEye) < 0) yaw += Math.PI
+    if (towardNegativeZ) yaw += Math.PI
+    return yaw
+  }
+
+  /** Community cards match the hero hole-card size, on the inner side of that player's pair. */
+  showdownBoardSpot(seat, k, count) {
+    const layout = getSeatLayout(seat, CARD_Y)
+    const { tangent, inward, eye } = this.showdownRowFrame(seat)
+    const mine = seat === this.mySeat
+    const scale = MY_HOLE_REST.scale
+    // Room for the gold rim so neighbouring cards don't cut through each other.
+    const spacing = CARD_SIZE.width * scale * 1.2
+    // Own cards are larger, so the board sits further in and the two rows stay apart.
+    const center = layout.hole.clone().addScaledVector(inward, mine ? 0.36 : 0.22)
+    const position = center.clone().addScaledVector(tangent, (k - (count - 1) / 2) * spacing)
+    const tilt = 0.42
+    // Pivot is the card centre. Positive tilt shows the face toward local +Z, so +Z aims at the lens.
+    const halfH = (CARD_SIZE.height * scale) / 2
+    position.y = CARD_Y + Math.sin(tilt) * halfH + 0.003
+    const yaw = this.showdownCardYaw(tangent, eye, center, false)
+    return { position, yaw, tilt, scale }
+  }
+
+  /** Two hole cards in a level row on this player's apron, facing the showdown lens. */
+  showdownHoleSpot(seat, slot) {
+    const layout = getSeatLayout(seat, CARD_Y)
+    const { tangent, inward, eye } = this.showdownRowFrame(seat)
+    const mine = seat === this.mySeat
+    const scale = mine ? MY_HOLE_REST.scale : 1.2
+    const spacing = CARD_SIZE.width * scale * (mine ? 1.2 : 1.16)
+    const center = layout.hole.clone().addScaledVector(inward, mine ? 0 : -0.03)
+    const position = center.clone().addScaledVector(tangent, (slot - 0.5) * spacing)
+    // Negative tilt tips the face toward local −Z. Point that edge at the lens.
+    const tilt = -0.48
+    const halfH = (CARD_SIZE.height * scale) / 2
+    position.y = CARD_Y + Math.sin(Math.abs(tilt)) * halfH + 0.003
+    const yaw = this.showdownCardYaw(tangent, eye, center, true)
+    return { position, yaw, tilt, scale }
+  }
+
+  presentShowdownStop(seat) {
+    const state = this.showdownState
+    const seatState = state?.seats?.[seat]
+    const holes = [0, 1]
+      .map((slot) => this.holeCards.get(`${seat}-${slot}`)?.userData.code)
+      .filter((code) => code && code !== HIDDEN_CARD)
+    const board = this.boardCards.map((card) => card?.userData.code).filter(Boolean)
+    const made = holes.length && board.length ? bestHand([...holes, ...board]) : null
+    const name = seatState?.name || `${seat + 1} 号`
+    if (this.showdownBanner) {
+      if (this.showdownDirector) {
+        this.showdownBanner.hidden = true
+      } else {
+        this.showdownBanner.textContent = made?.name ? `${name} · ${made.name}` : name
+        this.showdownBanner.hidden = false
+      }
+    }
+    this.showdownPendingFade = made ? { seat, five: made.cards, keys: made.keyCards } : null
+    this.highlightShowdownSeat(seat, made, false)
+    this.layoutShowdownHoles()
+    if (!this.boardCards.length) return
+    this.detachBoardCards()
+    const count = this.boardCards.length
+    this.boardCards.forEach((card, k) => {
+      if (!card) return
+      this.tweens = this.tweens.filter((tween) => tween.target !== card)
+      this.moveCard(card, this.showdownBoardSpot(seat, k, count))
+    })
+  }
+
+  /** Every shown pair, including mine, sits in a row on that player's apron. */
+  layoutShowdownHoles() {
+    if (this.showdownHolesLaid) return
+    const seats = this.collectShowdownStops(this.showdownState)
+    this.showdownHoleSeats = seats
+    this.showdownHolesLaid = true
+    for (const seat of seats) {
+      for (let slot = 0; slot < 2; slot++) {
+        const card = this.holeCards.get(`${seat}-${slot}`)
+        if (!card) continue
+        this.tweens = this.tweens.filter((tween) => tween.target !== card)
+        this.moveCard(card, this.showdownHoleSpot(seat, slot))
+      }
+    }
+  }
+
+  restoreShowdownHoles() {
+    const seats = this.showdownHoleSeats?.length
+      ? this.showdownHoleSeats
+      : this.showdownHoleSeat == null
+        ? []
+        : [this.showdownHoleSeat]
+    this.showdownHoleSeat = null
+    this.showdownHoleSeats = []
+    this.showdownHolesLaid = false
+    for (const seat of seats) {
+      for (let slot = 0; slot < 2; slot++) {
+        const card = this.holeCards.get(`${seat}-${slot}`)
+        if (!card) continue
+        this.tweens = this.tweens.filter((tween) => tween.target !== card)
+        this.moveCard(card, this.holePlacement(seat, slot))
+      }
+    }
+  }
+
+  finishShowdownArrival() {
+    const pending = this.showdownPendingFade
+    if (pending && !this.showdownFadeReady) {
+      this.showdownFadeReady = true
+      this.highlightShowdownSeat(pending.seat, { cards: pending.five, keyCards: pending.keys }, true)
+    }
+    if (this.showdownDirector) this.openShowdownTune()
+  }
+
+  /** Lens has landed. Leave it free so the angle can be dragged, then copied. */
+  openShowdownTune() {
+    this.cameraTune = true
+    this.cameraGoal = null
+    this.setTuneControls()
+    this.controls.enabled = true
+    this.controls.update()
+  }
+
+  /**
+   * Settlement director: fly to one player and stop. Does not loop the tour.
+   * Hole cards of every other player are already on their own aprons.
+   */
+  focusShowdownSeat(seat) {
+    this.showdownDirector = true
+    const stops = this.collectShowdownStops(this.showdownState)
+    if (!stops.includes(seat)) return false
+    this.showdownStops = stops
+    this.showdownStopKey = stops.join(',')
+    this.showdownTourStart = performance.now()
+    this.showdownFocus = seat
+    this.presentShowdownStop(seat)
+    this.flyShowdownCamera(seat)
+    return true
+  }
+
+  highlightShowdownSeat(seat, made, fade) {
+    const five = new Set(made?.cards ?? [])
+    const keys = new Set(made?.keyCards ?? [])
+    if (!five.size) {
+      this.clearCardHighlights()
+      return
+    }
+    this.cardHighlightsOn = true
+    const paint = (card, owner) => {
+      const code = card?.userData.code
+      if (!code || code === HIDDEN_CARD) return
+      const inHand = owner === seat || owner == null
+      if (!inHand || !five.has(code)) {
+        if (fade) setCardHighlight(card, 'dim')
+        else setCardHighlight(card, null)
+        return
+      }
+      setCardHighlight(card, keys.has(code) ? 'win' : 'hand')
+    }
+    this.boardCards.forEach((card) => paint(card, seat))
+    for (const [key, card] of this.holeCards) {
+      paint(card, Number(String(key).split('-')[0]))
+    }
+  }
+
+  tickShowdownTour() {
+    const state = this.showdownState
+    if (!state || state.stage !== 'showdown' || state.game?.result?.byFold) return
+    // Director steps seats by hand and holds the lens. A timed loop was replaying the first player.
+    if (this.showdownDirector) return
+    const stops = this.collectShowdownStops(state)
+    if (!stops.length) return
+    const key = stops.join(',')
+    if (!this.showdownTourStart || this.showdownStopKey !== key) {
+      this.showdownTourStart = performance.now()
+      this.showdownStopKey = key
+      this.showdownStops = stops
+      this.showdownFocus = null
+    }
+    const index = Math.min(
+      stops.length - 1,
+      Math.floor((performance.now() - this.showdownTourStart) / SHOWDOWN_STOP_MS),
+    )
+    const seat = stops[index]
+    if (seat === this.showdownFocus) return
+    this.showdownFocus = seat
+    this.presentShowdownStop(seat)
+    this.flyShowdownCamera(seat)
   }
 
   clearCardHighlights() {
@@ -2643,8 +3071,14 @@ export class PokerScene {
     this.tweens = this.tweens.filter((tween) => tween.kind !== 'deal' && tween.kind !== 'hole-peek')
     for (const card of this.holeCards.values()) this.removeCard(card, this.scene)
     for (const card of this.muckPile) this.removeCard(card, this.scene)
-    for (const card of this.boardCards) this.removeCard(card, this.boardGroup)
+    for (const card of this.boardCards) this.removeCard(card, card.parent || this.boardGroup)
     this.clearCardHighlights()
+    this.showdownFocus = null
+    this.showdownTourStart = 0
+    this.showdownStops = []
+    this.showdownStopKey = ''
+    this.boardDetached = false
+    if (this.showdownBanner) this.showdownBanner.hidden = true
     this.holeCards.clear()
     this.muckPile = []
     this.boardCards = []
@@ -2696,6 +3130,7 @@ export class PokerScene {
 
   handlePointerDown = (event) => {
     unlockAudio()
+    if (this.cameraTune || this.showdownDirector) return
     this.pointerDown = { x: event.clientX, y: event.clientY }
     this.lastPointer = { x: event.clientX, y: event.clientY }
     if (this.viewSeat() !== null) this.renderer.domElement.setPointerCapture(event.pointerId)
@@ -2773,6 +3208,7 @@ export class PokerScene {
     this.time += dt
 
     this.runTweens()
+    this.tickShowdownTour()
     this.flushPendingBoardDeal()
     if (this.mySeat !== null) this.syncShuffleButton()
     const dealing = this.tweens.some((t) => t.kind === 'deal' && this.time >= t.start)
@@ -2828,7 +3264,12 @@ export class PokerScene {
       ...hg,
     })
 
-    if (this.cameraTune && !this.cameraGoal) {
+    if (this.showdownHold && this.showdownPose && !this.cameraGoal && !this.cameraTune) {
+      // Stay facing the player. Seat-follow must not pull the lens back.
+      this.camera.position.copy(this.showdownPose.position)
+      this.controls.target.copy(this.showdownPose.target)
+      this.camera.lookAt(this.showdownPose.target)
+    } else if (this.cameraTune && !this.cameraGoal) {
       this.controls.update()
     } else if (this.cameraGoal) {
       const k = 1 - Math.exp(-dt * (this.cameraFlyRate || 3.2))
@@ -2845,7 +3286,24 @@ export class PokerScene {
         this.controls.target.copy(this.cameraGoal.target)
         this.camera.lookAt(this.controls.target)
         // Deal shots must not become the seated look base — that stuck people on the board angle.
-        if (viewSeat !== null && !this.dealCamera) {
+        if (this.showdownHold) {
+          // Stay facing this player. Fading unused cards waits until the move lands.
+          const position = this.cameraGoal.position.clone()
+          const target = this.cameraGoal.target.clone()
+          this.seatPose = { position, target }
+          this.look.yaw = 0
+          this.look.pitch = 0
+          this.look.zoom = 0
+          this.lookGoal.yaw = 0
+          this.lookGoal.pitch = 0
+          this.lookGoal.zoom = 0
+          this.followEye.copy(position)
+          this.followAim.copy(target)
+          this.followEyeGoal.copy(position)
+          this.followAimGoal.copy(target)
+          this.postFlyLookYaw = 0
+          this.finishShowdownArrival()
+        } else if (viewSeat !== null && !this.dealCamera) {
           this.seatPose = {
             position: this.cameraGoal.position.clone(),
             target: this.cameraGoal.target.clone(),
@@ -2871,7 +3329,7 @@ export class PokerScene {
           this.focusRegion(pending)
         }
         this.cameraGoal = null
-        if (this.tuneResetPending && this.cameraTune) {
+        if ((this.tuneResetPending && this.cameraTune) || (this.showdownDirector && this.cameraTune)) {
           this.tuneResetPending = false
           this.controls.enabled = true
           this.controls.update()
@@ -2921,5 +3379,7 @@ export class PokerScene {
     this.renderer.dispose()
     canvas.remove()
     this.labelRenderer.domElement.remove()
+    this.showdownBanner?.remove()
+    this.potFloat?.remove()
   }
 }

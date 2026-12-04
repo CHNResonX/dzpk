@@ -4,7 +4,7 @@ import { query, withTransaction } from '../db/pool.js'
 import { hashPassword, hashToken, newInviteCode, newSessionToken, verifyPassword } from './crypto.js'
 import { mailConfigured, sendQqVerificationEmail } from './mail.js'
 
-const SESSION_DAYS = () => Math.max(1, Number(process.env.SESSION_DAYS || 30))
+const SESSION_DAYS = () => Math.max(1, Number(process.env.SESSION_DAYS || 15))
 const CODE_TTL_MS = 5 * 60 * 1000
 const CODE_COOLDOWN_MS = 60 * 1000
 
@@ -129,6 +129,7 @@ export async function authFromToken(token) {
   await query('UPDATE sessions SET last_seen_at = now() WHERE id = $1', [row.session_id])
   return {
     sessionId: row.session_id,
+    expiresAt: row.expires_at,
     user: publicUser(row),
   }
 }

@@ -30,6 +30,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PEEK_ANIM, holeLookUntilMs } from '../shared/holeAnimBudget.js'
 import { authFromToken, listRecentSessionPresence } from './auth/users.js'
+import { bearerToken } from './http/util.js'
 import { BOT_STYLES, chooseBotAction } from './bot.js'
 import { closeRoomByCode, insertHandRecord, upsertLiveRoom } from './db/roomsRepo.js'
 import { createStore, recordHand, restoreRoom } from './persist.js'
@@ -141,9 +142,10 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return presenceByUser.get(user.id)
   }
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, request) => {
     let session = null
     socket.isAlive = true
+    socket.cookieToken = request?.headers ? bearerToken(request) : ''
     socket.adminWatch = false
     socket.adminRoomCode = null
     socket.presenceUserId = null
@@ -348,7 +350,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   async function handleMessage(socket, session, message) {
     if (message.type === 'presence') {
-      const account = await authFromToken(message.token || '')
+      const account = await authFromToken(message.token || socket.cookieToken || '')
       if (!account?.user) {
         clearPresenceSocket(socket)
         send(socket, { type: 'presence', ok: false })
@@ -369,7 +371,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
 
     if (message.type === 'adminWatch') {
-      const account = await authFromToken(message.token || '')
+      const account = await authFromToken(message.token || socket.cookieToken || '')
       if (account?.user?.role !== 'admin') {
         throw new RoomError('需要管理员权限')
       }
@@ -403,7 +405,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
 
     if (message.type === 'create' || message.type === 'join') {
-      const account = await authFromToken(message.token || '')
+      const account = await authFromToken(message.token || socket.cookieToken || '')
       const mode = message.mode === 'bots' ? 'bots' : 'human'
 
       let room

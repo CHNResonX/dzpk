@@ -27,6 +27,16 @@ const labRoutes = [
     name: 'seat-slot-lab',
     component: () => import('../views/SeatSlotLabView.vue'),
   },
+  {
+    path: '/hand-lab',
+    name: 'hand-lab',
+    component: () => import('../views/HandLabView.vue'),
+  },
+  {
+    path: '/showdown-lab',
+    name: 'showdown-lab',
+    component: () => import('../views/ShowdownLabView.vue'),
+  },
 ]
 
 const router = createRouter({

@@ -305,6 +305,31 @@ button.ghost {
   font-size: 14px;
 }
 
+.pot-float {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 5;
+}
+
+.showdown-banner {
+  position: absolute;
+  left: 50%;
+  top: 16%;
+  z-index: 4;
+  margin: 0;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #f3e6c8;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
 .pot-pill.multi {
   white-space: pre-line;
   text-align: left;

@@ -40,7 +40,7 @@ services:
       PGDATABASE: ${PGDATABASE:-dzpk}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-change-me-now}
-      SESSION_DAYS: ${SESSION_DAYS:-30}
+      SESSION_DAYS: ${SESSION_DAYS:-15}
       SMTP_HOST: ${SMTP_HOST:-smtp.qq.com}
       SMTP_PORT: ${SMTP_PORT:-465}
       SMTP_SECURE: ${SMTP_SECURE:-1}
