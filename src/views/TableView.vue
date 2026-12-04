@@ -25,6 +25,7 @@ const store = useRoomStore()
 const stageEl = ref(null)
 const joinError = ref('')
 const copied = ref(false)
+const leaveConfirmOpen = ref(false)
 const showReconnectOverlay = computed(() => {
   if (joinError.value || store.replaced || store.roomClosedReason || auth.kickNotice) return false
   return store.reconnecting || store.connection === 'connecting'
@@ -734,7 +735,12 @@ async function copyInvite() {
   }
 }
 
+function askLeave() {
+  leaveConfirmOpen.value = true
+}
+
 function leave() {
+  leaveConfirmOpen.value = false
   exitFullscreen()
   store.leaveRoom()
   router.push({ name: 'lobby' })
@@ -791,7 +797,7 @@ function dealManual() {
           {{ fullscreen ? '退出全屏' : '全屏' }}
         </button>
         <button v-if="room" type="button" class="ghost" @click="settingsOpen = true">设置</button>
-        <button type="button" class="icon-btn" aria-label="离开房间" title="离开房间" @click="leave">
+        <button type="button" class="icon-btn" aria-label="离开房间" title="离开房间" @click="askLeave">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path
               d="M14 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4M14 5v14"
@@ -1187,6 +1193,24 @@ function dealManual() {
       <div class="reconnect-card">
         <div class="reconnect-spinner" aria-hidden="true" />
         <p>{{ reconnectLabel }}</p>
+      </div>
+    </div>
+
+    <div
+      v-if="leaveConfirmOpen"
+      class="leave-confirm-root"
+      role="dialog"
+      aria-modal="true"
+      aria-label="确认离开牌桌"
+      @click.self="leaveConfirmOpen = false"
+    >
+      <div class="leave-confirm-card">
+        <p>确定要退出这张牌桌吗？</p>
+        <p class="leave-confirm-hint">退出后将离开座位；若牌局进行中，可能被记为弃牌。</p>
+        <div class="leave-confirm-actions">
+          <button type="button" class="ghost" @click="leaveConfirmOpen = false">再想想</button>
+          <button type="button" class="primary" @click="leave">退出房间</button>
+        </div>
       </div>
     </div>
 
@@ -2552,6 +2576,47 @@ function dealManual() {
   background: var(--danger);
   color: #fff;
   font-size: 14px;
+}
+
+.leave-confirm-root {
+  position: absolute;
+  z-index: 36;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 8, 6, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.leave-confirm-card {
+  width: min(360px, 100%);
+  display: grid;
+  gap: 10px;
+  padding: 22px 24px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 18, 14, 0.94);
+  color: var(--text);
+}
+
+.leave-confirm-card > p {
+  margin: 0;
+  font-size: 16px;
+}
+
+.leave-confirm-hint {
+  color: var(--text-dim);
+  font-size: 13px !important;
+  line-height: 1.5;
+}
+
+.leave-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
 }
 
 .blocker {

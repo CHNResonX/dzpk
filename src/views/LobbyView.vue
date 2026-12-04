@@ -73,6 +73,7 @@ watch(
   async (code) => {
     if (!code || busy.value) return
     if (route.name !== 'lobby') return
+    if (code === auth.resumeSuppressedCode) return
     await resumeActiveRoomIfNeeded()
   },
 )
@@ -90,6 +91,7 @@ async function resumeActiveRoomIfNeeded() {
     if (!auth.isLoggedIn) return false
     const code = String(auth.activeRoom?.code || '')
     if (!/^\d{6}$/.test(code)) return false
+    if (code === auth.resumeSuppressedCode) return false
     const nm = tableName.value
     if (!nm) return false
     busy.value = true

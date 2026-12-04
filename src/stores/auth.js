@@ -28,6 +28,9 @@ export const useAuthStore = defineStore('auth', () => {
   const kickNotice = ref('')
   /** Live table still holding this account (from /me or presence). */
   const activeRoom = ref(null)
+  /** After an intentional leave, ignore auto-resume for this code briefly. */
+  const resumeSuppressedCode = ref('')
+  let resumeSuppressTimer = null
 
   const isLoggedIn = computed(() => Boolean(user.value?.id))
   const isAdmin = computed(() => user.value?.role === 'admin')
@@ -39,8 +42,23 @@ export const useAuthStore = defineStore('auth', () => {
   let suppressKickUntil = 0
 
   function setActiveRoom(next) {
-    const code = next?.code
-    activeRoom.value = /^\d{6}$/.test(String(code || '')) ? next : null
+    const code = String(next?.code || '')
+    if (/^\d{6}$/.test(code) && code === resumeSuppressedCode.value) {
+      activeRoom.value = null
+      return
+    }
+    activeRoom.value = /^\d{6}$/.test(code) ? next : null
+  }
+
+  function suppressResume(code, ms = 120000) {
+    const key = String(code || '')
+    resumeSuppressedCode.value = /^\d{6}$/.test(key) ? key : ''
+    if (activeRoom.value?.code === resumeSuppressedCode.value) activeRoom.value = null
+    clearTimeout(resumeSuppressTimer)
+    resumeSuppressTimer = setTimeout(() => {
+      resumeSuppressedCode.value = ''
+      resumeSuppressTimer = null
+    }, Math.max(5000, ms))
   }
 
   function persistToken(next) {
@@ -258,10 +276,12 @@ export const useAuthStore = defineStore('auth', () => {
     error,
     kickNotice,
     activeRoom,
+    resumeSuppressedCode,
     isLoggedIn,
     isAdmin,
     canCreateHumanRoom,
     setActiveRoom,
+    suppressResume,
     refreshMe,
     login,
     sendEmailCode,

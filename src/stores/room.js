@@ -343,6 +343,7 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   function leaveRoom() {
+    const leavingCode = roomCode.value
     stayInRoom.value = false
     syncing.value = false
     clearTimeout(reconnectTimer)
@@ -353,7 +354,9 @@ export const useRoomStore = defineStore('room', () => {
     roomCode.value = ''
     roomClosedReason.value = ''
     try {
-      useAuthStore().setActiveRoom(null)
+      const auth = useAuthStore()
+      if (leavingCode) auth.suppressResume(leavingCode)
+      auth.setActiveRoom(null)
     } catch {
       // ignore
     }

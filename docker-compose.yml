@@ -30,8 +30,8 @@ services:
     environment:
       PORT: '8080'
       NODE_ENV: production
-      PUBLIC_URL: ${PUBLIC_URL:-http://45.205.18.253}
-      PUBLIC_URL_FALLBACK: ${PUBLIC_URL_FALLBACK:-https://chndzpk.ccwu.cc}
+      PUBLIC_URL: ${PUBLIC_URL:-https://xczdz.top}
+      PUBLIC_URL_FALLBACK: ${PUBLIC_URL_FALLBACK:-http://45.205.18.253}
       DATABASE_URL: postgres://${PGUSER:-dzpk}:${PGPASSWORD:-dzpk}@postgres:5432/${PGDATABASE:-dzpk}
       PGHOST: postgres
       PGPORT: '5432'
