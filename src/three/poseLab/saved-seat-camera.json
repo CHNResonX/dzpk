@@ -3,12 +3,12 @@
   "version": 1,
   "note": "Relative defaults applied to every seat via SEAT_CAMERA / SEAT_RADII",
   "seatCamera": {
-    "eyeOutset": 0.72,
+    "eyeOutset": 0.82,
     "lookInset": 0.3,
     "eyeAlong": 0,
     "lookAlong": 0,
-    "eyeY": 1.12,
-    "lookY": 0.78
+    "eyeY": 1.27,
+    "lookY": 0.98
   },
   "seatRadii": {
     "stackInset": 0.07,
@@ -17,8 +17,8 @@
     "betInset": 0.2
   },
   "referenceSeat": {
-    "seat": 4,
-    "eye": [0, 1.12, 1.8],
-    "target": [0, 0.78, 0.67]
+    "seat": 5,
+    "eye": [-1.203, 1.27, 1.844],
+    "target": [-1.023, 0.98, 0.738]
   }
 }

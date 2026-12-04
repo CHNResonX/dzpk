@@ -1,0 +1,15 @@
+{
+  "lookMs": 5000,
+  "streetLingerMs": 2000,
+  "runoutLingerMs": 1000,
+  "showdownLingerMs": 900,
+  "showdownReadMs": 10000,
+  "betweenHandsMs": 1200,
+  "actionGapMs": 1600,
+  "botThinkMinMs": 900,
+  "botThinkMaxMs": 2200,
+  "heroThinkMs": 1400,
+  "awayActMs": 8000,
+  "shotSeconds": 30,
+  "timeBankSeconds": 60
+}

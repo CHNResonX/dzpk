@@ -12,6 +12,7 @@ import {
 import {
   DEFAULT_CONFIG,
   GameError,
+  HAND_PACE,
   act,
   clearStreetLinger,
   continueAfterStreetLinger,
@@ -38,10 +39,13 @@ import { emptyStats, noteHandResult, statsView } from '../shared/stats.js'
 
 const EMPTY_ROOM_TTL_MS = 10 * 60 * 1000
 /** How long bots wait before acting — UI still shows the full shot clock. */
-const BOT_THINK_MS = { min: 900, max: 2200 }
-/** Showdown linger before next hand (manual ready may wait longer). */
-const NEXT_HAND_MS = { showdown: 5000, idle: 1400 }
-const AWAY_ACTION_MS = 8000
+const BOT_THINK_MS = { min: HAND_PACE.botThinkMinMs, max: HAND_PACE.botThinkMaxMs }
+/**
+ * Next-hand wait. Showdown stays 5s for the recent ready/countdown flow
+ * (lab showdownReadMs is preview-only — do not override).
+ */
+const NEXT_HAND_MS = { showdown: 5000, idle: HAND_PACE.betweenHandsMs }
+const AWAY_ACTION_MS = HAND_PACE.awayActMs
 const HEARTBEAT_MS = 30 * 1000
 const NAME_MAX_LENGTH = 12
 

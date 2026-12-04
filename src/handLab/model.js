@@ -1,8 +1,11 @@
 /**
- * 对局实验室的节奏参数。只影响实验室预览，还没接到正式牌桌。
- * 加参数：在 HAND_LAB_PARAMS 追加一项，再在 buildHandBeats 里用到它。
- * 旧存档缺字段时会回落到 default。
+ * 对局实验室的节奏参数。
+ * 正式牌桌读 `saved-hand-pace.json`（经 shared/handPace）；实验室调参后把 JSON 写回该文件再部署。
+ * lookMs / showdownReadMs / actionGapMs 仍只影响预览（咪牌预算、5s 就绪、镜头跟随另走）。
+ * 加参数：在 HAND_LAB_PARAMS 与 shared/handPace 同步追加，再在 buildHandBeats 里用到它。
  */
+
+import { DEFAULT_HAND_PACE } from '../../shared/handPace.js'
 
 /** Table indexes. Hero sits at center seat 5 so the camera can follow both banks. */
 export const LAB_HERO = 4
@@ -34,7 +37,7 @@ export const HAND_LAB_PARAMS = [
     max: 8000,
     step: 100,
     unit: 'ms',
-    default: 5000,
+    default: DEFAULT_HAND_PACE.lookMs,
   },
   {
     key: 'streetLingerMs',
@@ -45,7 +48,7 @@ export const HAND_LAB_PARAMS = [
     max: 5000,
     step: 50,
     unit: 'ms',
-    default: 2000,
+    default: DEFAULT_HAND_PACE.streetLingerMs,
   },
   {
     key: 'runoutLingerMs',
@@ -56,7 +59,7 @@ export const HAND_LAB_PARAMS = [
     max: 5000,
     step: 50,
     unit: 'ms',
-    default: 1000,
+    default: DEFAULT_HAND_PACE.runoutLingerMs,
   },
   {
     key: 'showdownLingerMs',
@@ -67,18 +70,18 @@ export const HAND_LAB_PARAMS = [
     max: 5000,
     step: 50,
     unit: 'ms',
-    default: 900,
+    default: DEFAULT_HAND_PACE.showdownLingerMs,
   },
   {
     key: 'showdownReadMs',
     group: 'hand',
     label: '看摊牌',
-    hint: '结果留在桌上多久',
+    hint: '结果留在桌上多久（预览用；线上摊牌后就绪仍是 5 秒）',
     min: 0,
     max: 20000,
     step: 100,
     unit: 'ms',
-    default: 10000,
+    default: DEFAULT_HAND_PACE.showdownReadMs,
   },
   {
     key: 'betweenHandsMs',
@@ -89,18 +92,18 @@ export const HAND_LAB_PARAMS = [
     max: 8000,
     step: 50,
     unit: 'ms',
-    default: 1200,
+    default: DEFAULT_HAND_PACE.betweenHandsMs,
   },
   {
     key: 'actionGapMs',
     group: 'turn',
     label: '换人空隙',
-    hint: '上一家做完，下一家亮起之前空一拍。前一半镜头还留在上一家，过半再跟到下一家',
+    hint: '上一家做完，下一家亮起之前空一拍。前一半镜头还留在上一家，过半再跟到下一家（预览用）',
     min: 0,
     max: 2500,
     step: 20,
     unit: 'ms',
-    default: 1600,
+    default: DEFAULT_HAND_PACE.actionGapMs,
   },
   {
     key: 'botThinkMinMs',
@@ -111,7 +114,7 @@ export const HAND_LAB_PARAMS = [
     max: 6000,
     step: 50,
     unit: 'ms',
-    default: 900,
+    default: DEFAULT_HAND_PACE.botThinkMinMs,
   },
   {
     key: 'botThinkMaxMs',
@@ -122,7 +125,7 @@ export const HAND_LAB_PARAMS = [
     max: 8000,
     step: 50,
     unit: 'ms',
-    default: 2200,
+    default: DEFAULT_HAND_PACE.botThinkMaxMs,
   },
   {
     key: 'heroThinkMs',
@@ -133,7 +136,7 @@ export const HAND_LAB_PARAMS = [
     max: 8000,
     step: 50,
     unit: 'ms',
-    default: 1400,
+    default: DEFAULT_HAND_PACE.heroThinkMs,
   },
   {
     key: 'awayActMs',
@@ -144,7 +147,7 @@ export const HAND_LAB_PARAMS = [
     max: 20000,
     step: 100,
     unit: 'ms',
-    default: 8000,
+    default: DEFAULT_HAND_PACE.awayActMs,
   },
   {
     key: 'shotSeconds',
@@ -155,7 +158,7 @@ export const HAND_LAB_PARAMS = [
     max: 120,
     step: 1,
     unit: 's',
-    default: 30,
+    default: DEFAULT_HAND_PACE.shotSeconds,
   },
   {
     key: 'timeBankSeconds',
@@ -166,7 +169,7 @@ export const HAND_LAB_PARAMS = [
     max: 180,
     step: 1,
     unit: 's',
-    default: 60,
+    default: DEFAULT_HAND_PACE.timeBankSeconds,
   },
 ]
 
@@ -186,6 +189,8 @@ export function actionLabel(action) {
 export function defaultHandLab() {
   return Object.fromEntries(HAND_LAB_PARAMS.map((spec) => [spec.key, spec.default]))
 }
+
+export { DEFAULT_HAND_PACE }
 
 function clamp(spec, value) {
   const n = Number(value)

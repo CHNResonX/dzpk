@@ -165,12 +165,12 @@ function resetAll() {
   pause()
   Object.assign(params, defaultHandLab())
   cursorMs.value = 0
-  note.value = '已回到现在牌桌用的节奏'
+  note.value = '已回到正式牌桌节奏（saved-hand-pace）'
 }
 
 function saveLocal() {
   setJson(PrefKey.handLab, { ...params })
-  note.value = '已存本地。正式牌桌还没用这些数。'
+  note.value = '已存本地预览。要上线：复制 JSON 覆盖 saved-hand-pace.json 再部署。'
 }
 
 function loadLocal() {
@@ -222,7 +222,7 @@ onBeforeUnmount(() => {
       <button type="button" class="ghost" @click="router.push({ name: 'lobby' })">← 大厅</button>
       <div class="titles">
         <strong>对局实验室</strong>
-        <span>正式牌桌，你坐中间，三个人机，荷官在位。播放后发牌、咪牌，再跟行动。</span>
+        <span>节奏已接正式桌（saved-hand-pace）。播放预览；改完复制 JSON 覆盖仓库文件再部署。</span>
       </div>
       <div class="bar-actions">
         <button type="button" @click="resetAll">重置</button>

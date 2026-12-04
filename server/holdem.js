@@ -1,8 +1,27 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { SEAT_COUNT, createDeck, shuffle } from '../shared/cards.js'
 import { DEFAULT_PLAQUE_VALUE } from '../shared/chips.js'
 import { bestHand } from '../shared/handEval.js'
+import { DEFAULT_HAND_PACE, normalizeHandPace } from '../shared/handPace.js'
 
 export class GameError extends Error {}
+
+function loadHandPace() {
+  try {
+    const file = path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../src/handLab/saved-hand-pace.json',
+    )
+    return normalizeHandPace(JSON.parse(readFileSync(file, 'utf8')))
+  } catch {
+    return { ...DEFAULT_HAND_PACE }
+  }
+}
+
+/** Live pace from hand lab JSON (fallback = DEFAULT_HAND_PACE). */
+export const HAND_PACE = loadHandPace()
 
 export const DEFAULT_CONFIG = {
   smallBlind: 1000,
@@ -12,9 +31,9 @@ export const DEFAULT_CONFIG = {
   /** Single square-plaque face value (exchanged with the dealer). */
   plaqueValue: DEFAULT_PLAQUE_VALUE,
   /** Shot clock per decision (seconds). */
-  actionSeconds: 30,
+  actionSeconds: HAND_PACE.shotSeconds,
   /** Personal time bank / hourglass (seconds); starts after the shot clock. */
-  timeBankSeconds: 60,
+  timeBankSeconds: HAND_PACE.timeBankSeconds,
   autoDeal: true,
   /** After showdown: true = deal when the wait ends; false = every human must ready. */
   autoReady: true,
@@ -23,11 +42,11 @@ export const DEFAULT_CONFIG = {
 const NEXT_STREET = { preflop: 'flop', flop: 'turn', turn: 'river' }
 const STREET_CARDS = { flop: 3, turn: 1, river: 1 }
 /** Keep final street bets on the felt so a same-tick call is readable before board/gather. */
-export const STREET_LINGER_MS = 1400
+export const STREET_LINGER_MS = HAND_PACE.streetLingerMs
 /** Shorter hold before revealing showdown result (avoids “卡住”). */
-export const SHOWDOWN_BET_LINGER_MS = 900
+export const SHOWDOWN_BET_LINGER_MS = HAND_PACE.showdownLingerMs
 /** Pause between all-in runout streets (flop → turn → river). */
-export const RUNOUT_STREET_LINGER_MS = 1100
+export const RUNOUT_STREET_LINGER_MS = HAND_PACE.runoutLingerMs
 
 export function emptyHand(id = 0) {
   return {

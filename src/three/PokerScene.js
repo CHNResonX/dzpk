@@ -104,7 +104,7 @@ const STREET_GATHER_DELAY = 0
 /** Seated follow camera height — keep in sync with SEAT_CAMERA.eyeY. */
 const SEAT_EYE_HEIGHT = SEAT_CAMERA.eyeY
 /** Bump when default seat framing changes so stale local tunes do not stick. */
-const CAMERA_TUNE_VERSION = 2
+const CAMERA_TUNE_VERSION = 3
 function loadRailLayoutMap() {
   const raw = getJson(PrefKey.railLayout, {})
   return raw && typeof raw === 'object' ? raw : {}
@@ -221,7 +221,7 @@ const MUCK_DURATION = 0.55
 /** Folded cards rest face-down in the middle until the next hand. */
 const MUCK_OPACITY = 0.38
 const OVERVIEW = {
-  position: new THREE.Vector3(0, 4.3, 5.2),
+  position: new THREE.Vector3(0, 2.85, 3.15),
   target: new THREE.Vector3(0, TABLE.height, 0.1),
 }
 
@@ -230,9 +230,11 @@ const UP = new THREE.Vector3(0, 1, 0)
 const LOOK_LIMITS = { yaw: 1.1, pitch: 0.45, zoomIn: 0.55, zoomOut: -0.4 }
 /**
  * Soft glance toward the far side of the table (not each actor seat).
- * UI seats: 1/4 only watch the left bank; 6/9 only the right; 5 watches both.
+ * Opposite-bank follow for every seated player; own bank stays centered.
  */
-const FOLLOW_YAW_MAX = 0.42
+const FOLLOW_YAW_MAX = 0.52
+/** Long-rail seats (UI 2/3/7/8) sit farther — allow a bit more turn. */
+const FOLLOW_YAW_MAX_FAR = 0.62
 /** Representative seat index for a table bank (for a soft look target). */
 const SIDE_FOCUS_SEAT = { right: 1, left: 7 }
 const easeOutCubic = (t) => 1 - (1 - t) ** 3
@@ -263,10 +265,10 @@ function followTargetSide(fromSeat, toAct) {
   if (fromSeat === null || toAct === null || toAct === fromSeat) return null
   const actSide = tableSide(toAct)
   if (!actSide || actSide === 'center') return null
-  // 1 & 4: only the opposite (left) bank.
-  if (fromSeat === 0 || fromSeat === 3) return actSide === 'left' ? 'left' : null
-  // 6 & 9: only the opposite (right) bank.
-  if (fromSeat === 5 || fromSeat === 8) return actSide === 'right' ? 'right' : null
+  // Right bank (1–4): glance left when the left bank acts.
+  if (fromSeat <= 3) return actSide === 'left' ? 'left' : null
+  // Left bank (6–9): glance right when the right bank acts.
+  if (fromSeat >= 5) return actSide === 'right' ? 'right' : null
   // 5: both left and right banks.
   if (fromSeat === 4) return actSide
   return null
@@ -286,16 +288,23 @@ function regionLookYaw(fromSeat, toAct) {
   const myAngle = seatAngle(fromSeat)
   const focusAngle = seatAngle(SIDE_FOCUS_SEAT[side])
   const delta = shortestAngle(myAngle, focusAngle)
-  return THREE.MathUtils.clamp(delta * 0.45, -FOLLOW_YAW_MAX, FOLLOW_YAW_MAX)
+  const far = fromSeat === 1 || fromSeat === 2 || fromSeat === 6 || fromSeat === 7
+  const max = far ? FOLLOW_YAW_MAX_FAR : FOLLOW_YAW_MAX
+  return THREE.MathUtils.clamp(delta * (far ? 0.55 : 0.45), -max, max)
 }
 
 /**
- * Seats 1 and 9 sit against the dealer. When anyone on the far notch bank acts,
+ * Near-dealer seats (UI 1/2 and 8/9). When anyone on the far notch bank acts,
  * use one shared peek (not per-player) that frames that whole bank clear of the dealer.
+ * Soft yaw alone clips the dealer — same clear shot as seats 1/9 for 2/8.
  */
 const DEALER_BLIND = {
   // UI 1 → UI 7/8/9 (indexes 6–8)
   0: [6, 7, 8],
+  // UI 2 → same far-notch bank (dealer still blocks soft yaw)
+  1: [6, 7, 8],
+  // UI 8 → UI 1/2/3 (indexes 0–2)
+  7: [0, 1, 2],
   // UI 9 → UI 1/2/3 (indexes 0–2)
   8: [0, 1, 2],
 }
@@ -310,7 +319,8 @@ function dealerClearShot(fromSeat, toAct) {
   const hidden = DEALER_BLIND[fromSeat]
   if (!dealerBlindActive(fromSeat, toAct)) return null
 
-  const side = fromSeat === 0 ? 1 : -1
+  // Right bank (1–4) peeks from +X; left bank (6–9) from −X.
+  const side = fromSeat <= 3 ? 1 : -1
   const base = seatCameraPose(fromSeat, SEAT_EYE_HEIGHT)
   // Shared vantage on the felt — own side of the notch, forward of the dealer.
   const peek = new THREE.Vector3(side * 1.14, 1.92, 0.24)
@@ -417,6 +427,8 @@ export class PokerScene {
     this.seatPose = null
     this.look = { yaw: 0, pitch: 0, zoom: 0 }
     this.lookGoal = { yaw: 0, pitch: 0, zoom: 0 }
+    /** performance.now() when a dragged look should ease home (0 = idle). */
+    this.lookReturnAt = 0
     /** Eased eye/aim while seats 1 and 9 look past the dealer. */
     this.followEye = new THREE.Vector3()
     this.followAim = new THREE.Vector3()
@@ -1638,7 +1650,7 @@ export class PokerScene {
   syncActorCamera(handId, lookSeat, toAct = lookSeat) {
     const holding = this.isHoleAnimHoldingCamera()
     const view = this.viewSeat()
-    // Seats 1/9: one shared peek for the whole far-notch bank (no per-player cuts).
+    // Seats 1/2/8/9: one shared peek for the whole far-notch bank (no per-player cuts).
     const blindBank = DEALER_BLIND[view]
     const touring = this.showdownFocus != null
     const regionKey = holding
@@ -1970,12 +1982,39 @@ export class PokerScene {
     return { position, target }
   }
 
+  /** Soft-follow / showdown home yaw — where a dragged look should snap back to. */
+  homeLookYaw() {
+    const seat = this.viewSeat()
+    if (seat == null) return 0
+    if (this.isHoleAnimHoldingCamera() || this.clearShotActive) return 0
+    if (this.showdownFocus != null) {
+      if (this.showdownFocus === this.mySeat && !this.showdownDirector) return 0
+      return showdownLookYaw(seat, this.showdownFocus)
+    }
+    return regionLookYaw(seat, this.turn?.seat ?? null)
+  }
+
+  /** Finger up after a glance — snap look home (no ease lag). */
+  settleDraggedLook() {
+    if (!this.lookReturnAt || this.lastPointer) return
+    if (performance.now() < this.lookReturnAt) return
+    this.lookReturnAt = 0
+    const yaw = this.homeLookYaw()
+    this.look.yaw = yaw
+    this.look.pitch = 0
+    this.look.zoom = 0
+    this.lookGoal.yaw = yaw
+    this.lookGoal.pitch = 0
+    this.lookGoal.zoom = 0
+  }
+
   /**
    * Seated view: one path for seat follow and dealer-clear peeks.
    * Always eases followEye/Aim, then applies look yaw/pitch/zoom on top —
    * no binary mode swap that popped when crossing the peek threshold.
    */
   applySeatLook(dt) {
+    this.settleDraggedLook()
     const k = 1 - Math.exp(-dt * 12)
     for (const key of Object.keys(this.look)) {
       this.look[key] += (this.lookGoal[key] - this.look[key]) * k
@@ -2505,6 +2544,15 @@ export class PokerScene {
   }
 
   flyShowdownCamera(seat) {
+    // Live tour on own seat: keep the normal seated lens — only cards rearrange.
+    if (seat === this.mySeat && !this.showdownDirector) {
+      this.showdownHold = false
+      this.showdownPose = null
+      this.showdownFadeReady = false
+      const home = seatCameraPose(seat, SEAT_EYE_HEIGHT)
+      this.flyToPose(home.position, home.target, { rate: 2.8 })
+      return
+    }
     const pose = this.showdownFacePose(seat)
     // Hold this pose. Otherwise the previous player's inside-table shot becomes the seat base and yaws away.
     this.showdownHold = true
@@ -3233,6 +3281,7 @@ export class PokerScene {
   handlePointerDown = (event) => {
     unlockAudio()
     if (this.cameraTune || this.showdownDirector) return
+    this.lookReturnAt = 0
     this.pointerDown = { x: event.clientX, y: event.clientY }
     this.lastPointer = { x: event.clientX, y: event.clientY }
     if (this.viewSeat() !== null) this.renderer.domElement.setPointerCapture(event.pointerId)
@@ -3242,7 +3291,14 @@ export class PokerScene {
     const down = this.pointerDown
     this.pointerDown = null
     this.lastPointer = null
-    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return
+    const dragged = Boolean(down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6)
+    // Seated glance: lift finger → snap straight back to the soft-follow home.
+    if (dragged && this.seatPose && this.viewSeat() !== null) {
+      this.lookReturnAt = performance.now()
+      this.settleDraggedLook()
+      return
+    }
+    if (!down || dragged) return
     if (this.pickDealer(event)) {
       this.onDealerClick?.()
       return
@@ -3262,6 +3318,7 @@ export class PokerScene {
     if (this.lastPointer && this.seatPose) {
       const { clamp } = THREE.MathUtils
       const goal = this.lookGoal
+      this.lookReturnAt = 0
       goal.yaw = clamp(goal.yaw + (event.clientX - this.lastPointer.x) * 0.004, -LOOK_LIMITS.yaw, LOOK_LIMITS.yaw)
       goal.pitch = clamp(goal.pitch + (event.clientY - this.lastPointer.y) * 0.003, -LOOK_LIMITS.pitch, LOOK_LIMITS.pitch)
       this.lastPointer = { x: event.clientX, y: event.clientY }
