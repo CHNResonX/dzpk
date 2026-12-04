@@ -236,6 +236,13 @@ const inviteUrl = computed(() => {
 })
 const handLive = computed(() => stage.value !== 'idle' && stage.value !== 'showdown')
 const game = computed(() => room.value?.game ?? null)
+const boardPotLabel = computed(() => {
+  if (stage.value !== 'showdown') return ''
+  const pots = game.value?.pots ?? []
+  const listed = pots.reduce((sum, p) => sum + (p.amount || 0), 0)
+  const amount = Math.max(0, listed || game.value?.pot || 0)
+  return amount > 0 ? `底池 ${formatChipValue(amount)}` : ''
+})
 const streetPauseHint = computed(() => {
   const pause = game.value?.streetPause
   if (pause === 'bets') return '看清下注…'
@@ -280,76 +287,6 @@ const coach = computed(() => {
   }
 })
 const botStyles = computed(() => game.value?.botStyles ?? [])
-const result = computed(() => (stage.value === 'showdown' ? game.value?.result : null))
-const resultLineup = computed(() => {
-  const rows = result.value?.lineup
-  if (Array.isArray(rows) && rows.length) {
-    return rows.map((row) => ({
-      seat: row.seat,
-      seatLabel: `座位 ${row.seat + 1}`,
-      handName: row.handName || (result.value?.byFold && row.won ? '对手弃牌' : ''),
-      won: Boolean(row.won),
-      amount: row.won && row.amount > 0 ? formatChipValue(row.amount) : '',
-    }))
-  }
-  // Older payloads: rebuild from winners + hands.
-  const hands = result.value?.hands ?? {}
-  const won = new Map()
-  for (const pot of result.value?.pots ?? []) {
-    const winners = pot.winners ?? []
-    if (!winners.length) continue
-    const share = Math.floor((pot.amount || 0) / winners.length)
-    for (const w of winners) {
-      if (w.seat == null) continue
-      won.set(w.seat, (won.get(w.seat) || 0) + share)
-    }
-  }
-  const seats = new Set([...Object.keys(hands).map(Number), ...won.keys()])
-  return [...seats]
-    .filter((s) => Number.isFinite(s))
-    .sort((a, b) => a - b)
-    .map((seat) => {
-      const amount = won.get(seat) || 0
-      return {
-        seat,
-        seatLabel: `座位 ${seat + 1}`,
-        handName: hands[seat] || (result.value?.byFold && amount > 0 ? '对手弃牌' : ''),
-        won: amount > 0,
-        amount: amount > 0 ? formatChipValue(amount) : '',
-      }
-    })
-})
-const resultCards = computed(() => {
-  const pots = result.value?.pots ?? []
-  const seen = new Set()
-  const cards = []
-  for (const pot of pots) {
-    for (const code of pot.cards ?? []) {
-      if (!code || seen.has(code)) continue
-      seen.add(code)
-      cards.push(code)
-    }
-  }
-  return cards
-})
-const resultHandTitle = computed(() => {
-  if (!result.value) return ''
-  if (result.value.byFold) return '对手弃牌'
-  const winners = resultLineup.value.filter((r) => r.won)
-  if (winners.length === 1 && winners[0].handName) return winners[0].handName
-  return ''
-})
-
-function formatResultCard(code) {
-  if (!code || code.length < 2) return ''
-  const rank = code[0] === 'T' ? '10' : code[0]
-  return `${rank}${SUIT_SYMBOLS[code[1]] ?? ''}`
-}
-
-function resultCardClass(code) {
-  return RED_SUITS.has(code?.[1]) ? 'red' : 'black'
-}
-
 const nextHandAt = computed(() => game.value?.nextHandAt ?? null)
 const nextHandNeed = computed(() => game.value?.nextHandNeed ?? [])
 const nextHandReadyIds = computed(() => game.value?.nextHandReady ?? [])
@@ -685,11 +622,11 @@ onMounted(async () => {
   window.addEventListener('keyup', onExchangeKeyUp)
   window.addEventListener('keydown', onShowdownReadyKey)
 
-  if (store.roomCode === code.value) return
   if (!store.playerName) {
     router.replace({ name: 'lobby', query: { code: code.value } })
     return
   }
+  // Always join on mount so the socket session matches this page after refresh.
   try {
     await store.joinRoom(code.value, store.playerName)
   } catch (e) {
@@ -818,19 +755,22 @@ function dealManual() {
           </svg>
         </button>
       </div>
-      <div class="board-strip" aria-label="公共牌">
-        <span v-if="stageLabel" class="stage-chip">{{ stageLabel }}</span>
-        <span
-          v-for="(slot, i) in boardSlots"
-          :key="i"
-          class="board-pip"
-          :class="{ empty: !slot, red: slot?.red }"
-        >
-          <template v-if="slot">
-            <b>{{ slot.rank }}</b>
-            <i>{{ slot.suit }}</i>
-          </template>
-        </span>
+      <div class="board-hud">
+        <div class="board-strip" aria-label="公共牌">
+          <span v-if="stageLabel" class="stage-chip">{{ stageLabel }}</span>
+          <span
+            v-for="(slot, i) in boardSlots"
+            :key="i"
+            class="board-pip"
+            :class="{ empty: !slot, red: slot?.red }"
+          >
+            <template v-if="slot">
+              <b>{{ slot.rank }}</b>
+              <i>{{ slot.suit }}</i>
+            </template>
+          </span>
+        </div>
+        <p v-if="boardPotLabel" class="board-pot">{{ boardPotLabel }}</p>
       </div>
       <p v-if="streetPauseHint" class="street-pause" aria-live="polite">{{ streetPauseHint }}</p>
     </header>
@@ -1024,32 +964,7 @@ function dealManual() {
       :my-seat="store.mySeat"
     />
 
-    <div v-if="resultLineup.length" class="result-banner">
-      <div class="result-pot">
-        <p class="result-hand" v-if="resultHandTitle">{{ resultHandTitle }}</p>
-        <ul class="result-lineup" aria-label="摊牌结果">
-          <li
-            v-for="row in resultLineup"
-            :key="row.seat"
-            class="result-row"
-            :class="{ win: row.won }"
-          >
-            <span class="result-seat">{{ row.seatLabel }}</span>
-            <span v-if="row.handName" class="result-rank">{{ row.handName }}</span>
-            <span v-if="row.won && row.amount" class="result-win">+{{ row.amount }}</span>
-            <span v-else-if="!row.won" class="result-lose">未中</span>
-          </li>
-        </ul>
-        <div v-if="resultCards.length" class="result-cards" aria-label="成牌">
-          <span
-            v-for="code in resultCards"
-            :key="code"
-            class="result-card"
-            :class="resultCardClass(code)"
-          >{{ formatResultCard(code) }}</span>
-        </div>
-      </div>
-      <div v-if="showNextHandWait" class="result-wait">
+    <div v-if="showNextHandWait" class="result-wait">
         <div class="result-wait-row">
           <span class="result-wait-count">{{ nextHandSecondsLeft }}s</span>
           <span v-if="nextHandNeedCount" class="result-wait-ready">
@@ -1069,17 +984,17 @@ function dealManual() {
         >
           空格 · 跳过
         </button>
-      </div>
     </div>
 
     <footer v-if="mySeatState && game" class="hud hud-bottom">
       <div class="me-status" aria-label="我的筹码与位置">
         <span class="me-stack">
-          筹码 <strong>{{ formatChipValue(mySeatState.stack) }}</strong>
+          <span class="me-stack-label">筹码</span>
+          <strong>{{ formatChipValue(mySeatState.stack) }}</strong>
         </span>
         <span v-if="myTableRole" class="me-role">{{ myTableRole }}</span>
-        <span class="me-blinds">盲注 {{ blindsLabel }}</span>
-        <span v-if="stage !== 'idle'" class="me-pot">底池 {{ formatChipValue(game.pot) }}</span>
+        <span class="me-blinds"><em>盲注</em>{{ blindsLabel }}</span>
+        <span v-if="stage !== 'idle'" class="me-pot"><em>底池</em>{{ formatChipValue(game.pot) }}</span>
       </div>
       <ActionBar
         v-if="legal"
@@ -1356,16 +1271,36 @@ function dealManual() {
   gap: 8px;
 }
 
-.board-strip {
+.board-hud {
   position: absolute;
   left: 50%;
   top: 50%;
   z-index: 2;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 4px;
   pointer-events: none;
   transform: translate(-50%, -50%);
+}
+
+.board-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.board-pot {
+  margin: 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(8, 10, 9, 0.82);
+  color: #f3dfa6;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .stage-chip {
@@ -1382,7 +1317,7 @@ function dealManual() {
 .street-pause {
   position: absolute;
   left: 50%;
-  top: calc(50% + 22px);
+  top: calc(50% + 36px);
   z-index: 2;
   margin: 0;
   padding: 2px 10px;
@@ -1828,31 +1763,66 @@ function dealManual() {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  align-items: baseline;
-  gap: 6px 12px;
-  max-width: min(520px, calc(100vw - 28px));
-  padding: 7px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-  background: rgba(8, 10, 12, 0.78);
-  backdrop-filter: blur(10px);
-  color: #e8edf4;
+  align-items: center;
+  gap: 8px 14px;
+  max-width: min(560px, calc(100vw - 28px));
+  padding: 8px 16px;
+  border: 1px solid rgba(243, 223, 166, 0.45);
+  border-radius: 14px;
+  background: rgba(6, 8, 7, 0.92);
+  color: #f4efe4;
   font-size: 13px;
   line-height: 1.2;
   pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.me-stack {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 2px 8px;
+  border-radius: 10px;
+  background: rgba(214, 178, 94, 0.16);
+  border: 1px solid rgba(243, 223, 166, 0.4);
+}
+
+.me-stack-label {
+  display: inline-flex;
+  align-items: center;
+  color: #ffe08a;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.me-stack-label::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  background: #c0392b;
+  vertical-align: -1px;
 }
 
 .me-stack strong {
-  color: #f3dfa6;
+  color: #fff3c4;
+  font-size: 20px;
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
 }
 
 .me-role {
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(214, 178, 94, 0.55);
-  background: rgba(214, 178, 94, 0.14);
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(214, 178, 94, 0.65);
+  background: rgba(214, 178, 94, 0.2);
   color: #ffe08a;
   font-size: 12px;
   font-weight: 700;
@@ -1861,8 +1831,25 @@ function dealManual() {
 
 .me-blinds,
 .me-pot {
-  color: #b8c0cc;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: #f0e6c8;
+  font-size: 14px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.me-blinds em,
+.me-pot em {
+  font-style: normal;
+  color: #b9a878;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.me-pot {
+  color: #ffe08a;
 }
 
 .seat-side {
@@ -1913,116 +1900,21 @@ function dealManual() {
   position: static;
 }
 
-.result-banner {
+.result-wait {
   position: absolute;
-  z-index: 2;
-  top: 72px;
+  z-index: 3;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   display: grid;
-  gap: 10px;
-  min-width: min(420px, 86vw);
-  padding: 12px 22px 14px;
-  border: 1px solid rgba(214, 178, 94, 0.7);
-  border-radius: 14px;
-  background: rgba(12, 10, 6, 0.9);
+  gap: 6px;
+  padding: 12px 18px 14px;
+  border: 1px solid rgba(214, 178, 94, 0.45);
+  border-radius: 12px;
+  background: rgba(12, 10, 6, 0.82);
   color: #f3dfa6;
   text-align: center;
   pointer-events: none;
-  animation: banner-in 0.35s ease-out;
-}
-
-.result-pot {
-  display: grid;
-  gap: 4px;
-}
-
-.result-hand {
-  margin: 0;
-  color: #ffe08a;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.result-lineup {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 4px;
-  min-width: min(280px, 72vw);
-}
-
-.result-row {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 8px 12px;
-  align-items: baseline;
-  margin: 0;
-  padding: 4px 2px;
-  font-size: 15px;
-  color: rgba(232, 215, 168, 0.72);
-}
-
-.result-row.win {
-  color: #f4e7c3;
-  font-weight: 600;
-}
-
-.result-seat {
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
-}
-
-.result-rank {
-  text-align: left;
-  opacity: 0.92;
-}
-
-.result-win {
-  color: #ffe08a;
-  font-variant-numeric: tabular-nums;
-}
-
-.result-lose {
-  font-size: 12px;
-  opacity: 0.55;
-}
-
-.result-cards {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
-
-.result-card {
-  min-width: 2.1em;
-  padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.1);
-  font-size: 15px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.result-card.red {
-  color: #ff8d8d;
-}
-
-.result-card.black {
-  color: #f4efe4;
-}
-
-.result-wait {
-  display: grid;
-  gap: 6px;
-  margin-top: 4px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(214, 178, 94, 0.28);
 }
 
 .result-wait-row {
@@ -2067,13 +1959,6 @@ function dealManual() {
 
 .result-wait-btn:hover {
   background: rgba(255, 220, 120, 0.22);
-}
-
-@keyframes banner-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -8px);
-  }
 }
 
 @media (max-width: 720px) {
@@ -2244,14 +2129,9 @@ function dealManual() {
     max-width: calc(100vw - 16px);
   }
 
-  .result-banner {
-    top: max(64px, calc(env(safe-area-inset-top, 0px) + 56px));
-    left: 12px;
-    right: 12px;
-    width: auto;
-    transform: none;
+  .result-wait {
     font-size: 13px;
-    padding: 8px 12px;
+    padding: 10px 14px;
   }
 
   .toast {
@@ -2408,10 +2288,14 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .me-status {
-  max-width: min(420px, calc(100vw - 20px));
-  padding: 5px 10px;
+  max-width: min(460px, calc(100vw - 20px));
+  padding: 6px 12px;
   font-size: 12px;
-  gap: 4px 8px;
+  gap: 6px 10px;
+}
+
+.table-page.phone-landscape .me-stack strong {
+  font-size: 17px;
 }
 
 .table-page.phone-landscape .watch-bar {
@@ -2423,15 +2307,9 @@ function dealManual() {
   border-radius: 12px;
 }
 
-.table-page.phone-landscape .result-banner {
-  top: max(44px, calc(env(safe-area-inset-top, 0px) + 40px));
-  left: 50%;
-  right: auto;
-  width: auto;
-  max-width: min(360px, 70vw);
-  transform: translateX(-50%);
+.table-page.phone-landscape .result-wait {
   font-size: 12px;
-  padding: 6px 12px;
+  padding: 8px 12px;
 }
 
 .table-page.phone-landscape .toast {

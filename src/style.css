@@ -178,6 +178,18 @@ button.ghost {
   font-weight: 600;
 }
 
+.seat-label.is-mine .seat-stack {
+  color: #fff3c4;
+  font-size: 15px;
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+}
+
+.seat-label.is-mine .seat-name {
+  color: #ffe08a;
+  font-weight: 700;
+}
+
 .seat-stack::before {
   content: '';
   display: inline-block;

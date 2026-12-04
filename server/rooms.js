@@ -155,6 +155,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
     send(socket, { type: 'hello', shareUrls: getShareUrls() })
 
+    // Run one message at a time. Overlapping presence + join was wiping session:
+    // presence started with session=null and finished after join, writing null back.
+    let inbound = Promise.resolve()
     socket.on('message', (raw) => {
       let message
       try {
@@ -162,10 +165,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       } catch {
         return
       }
-      Promise.resolve()
-        .then(() => handleMessage(socket, session, message))
-        .then((next) => {
-          session = next
+      inbound = inbound
+        .then(async () => {
+          const next = await handleMessage(socket, session, message)
+          // undefined = leave session as-is (presence / admin pings).
+          if (next !== undefined) session = next
         })
         .catch((error) => {
           if (!isUserError(error)) console.error('[dzpk]', error)
@@ -354,7 +358,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       if (!account?.user) {
         clearPresenceSocket(socket)
         send(socket, { type: 'presence', ok: false })
-        return session
+        return undefined
       }
       setPresence(socket, account)
       send(socket, {
@@ -362,12 +366,12 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         ok: true,
         activeRoom: findActiveRoomForUser(account.user.id),
       })
-      return session
+      return undefined
     }
 
     if (message.type === 'presenceClear') {
       clearPresenceSocket(socket)
-      return session
+      return undefined
     }
 
     if (message.type === 'adminWatch') {
@@ -380,7 +384,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       // Admin page counts as logged-in presence too.
       setPresence(socket, account)
       sendAdminSnapshot(socket)
-      return session
+      return undefined
     }
 
     if (message.type === 'adminUnwatch') {
@@ -388,7 +392,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       socket.adminWatch = false
       socket.adminRoomCode = null
       clearPresenceSocket(socket)
-      return session
+      return undefined
     }
 
     if (message.type === 'adminWatchRoom') {
@@ -401,7 +405,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         room: socket.adminRoomCode ? getLiveRoomDetail(socket.adminRoomCode) : null,
         at: Date.now(),
       })
-      return session
+      return undefined
     }
 
     if (message.type === 'create' || message.type === 'join') {
@@ -436,6 +440,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       }
 
       if (session && session.room !== room) leave(session.room, session.player)
+      if (account?.user?.id) releaseUserFromOtherRooms(account.user.id, room, socket)
 
       const player = attachPlayer(room, socket, message, account)
       if (account?.user) setPresence(socket, account)
@@ -1122,6 +1127,44 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       store.schedule()
       scheduleAdminNotify()
     }, EMPTY_ROOM_TTL_MS)
+  }
+
+  /**
+   * One account, one table. Joining or creating a room drops every other
+   * shell of that account, including an offline seat left after a refresh.
+   */
+  function releaseUserFromOtherRooms(userId, keepRoom, keepSocket) {
+    if (!userId) return
+    const keepCode = keepRoom?.code || null
+    for (const room of [...rooms.values()]) {
+      if (room === keepRoom || room.code === keepCode) continue
+      for (const player of [...room.players.values()]) {
+        if (player.bot || player.userId !== userId) continue
+        const sock = player.socket
+        // Detach first so the close handler does not re-enter leave/disconnect.
+        player.socket = null
+        player.connected = false
+        leave(room, player)
+        if (!sock || sock === keepSocket || sock.readyState !== sock.OPEN) continue
+        try {
+          send(sock, {
+            type: 'roomClosed',
+            code: room.code,
+            reason: '你已进入另一张牌桌',
+          })
+        } catch {
+          // ignore
+        }
+        // 4003 = moved tables. Do not reuse 4001 (admin force-close).
+        setTimeout(() => {
+          try {
+            sock.close(4003, 'moved room')
+          } catch {
+            // ignore
+          }
+        }, 120)
+      }
+    }
   }
 
   function leave(room, player) {

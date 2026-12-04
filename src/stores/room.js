@@ -9,6 +9,7 @@ const RECONNECT_DELAY_MS = 1500
 const ERROR_VISIBLE_MS = 3000
 const REPLACED_CLOSE_CODE = 4000
 const ROOM_CLOSED_CODE = 4001
+const MOVED_ROOM_CODE = 4003
 
 function socketUrl() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -166,6 +167,8 @@ export const useRoomStore = defineStore('room', () => {
         }
         break
       case 'roomClosed':
+        // Ignore notices about a different table (e.g. vacated after joining another).
+        if (message.code && roomCode.value && String(message.code) !== String(roomCode.value)) break
         markRoomClosed(message.reason || '这张牌桌已被关闭')
         break
       case 'error':
@@ -222,6 +225,12 @@ export const useRoomStore = defineStore('room', () => {
         }
         if (event.code === ROOM_CLOSED_CODE) {
           if (!roomClosedReason.value) markRoomClosed('管理员已强制关闭此牌桌')
+          return
+        }
+        if (event.code === MOVED_ROOM_CODE) {
+          // Already joined another table on a newer socket; do not clear that session.
+          stayInRoom.value = false
+          syncing.value = false
           return
         }
         if (stayInRoom.value) syncing.value = true

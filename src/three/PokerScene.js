@@ -857,18 +857,15 @@ export class PokerScene {
       ? this.heldBets.reduce((sum, b) => sum + (b || 0), 0)
       : state.seats.reduce((sum, seat) => sum + (seat.bet ?? 0), 0)
     if (state.stage === 'showdown') {
-      // The table-center pill has no depth, so it paints over the moved cards.
-      const listed = pots.reduce((sum, p) => sum + (p.amount || 0), 0)
-      const settled = Math.max(0, listed || pot)
+      // HUD shows the pot under the board strip; hide the felt pill so it cannot cover cards.
       this.potLabel.visible = false
-      this.potFloat.hidden = settled <= 0
-      this.potFloat.textContent = settled > 0 ? `底池 ${formatChipValue(settled)}` : ''
+      if (this.potFloat) this.potFloat.hidden = true
       setChipStack(this.potStack, 0, this.bigBlind, { messy: true, layoutSalt: 7 })
       return
     }
     const listed = pots.reduce((sum, p) => sum + (p.amount || 0), 0)
     const settled = Math.max(0, (listed || pot) - pending)
-    this.potFloat.hidden = true
+    if (this.potFloat) this.potFloat.hidden = true
     this.potLabel.visible = settled > 0
     this.potEl.classList.toggle('multi', false)
     this.potEl.textContent = `底池 ${formatChipValue(settled)}`
@@ -2489,7 +2486,11 @@ export class PokerScene {
     return yaw
   }
 
-  /** Community cards match the hero hole-card size, on the inner side of that player's pair. */
+  /**
+   * Showdown lens sits inside the table and looks out at the player.
+   * Put hole cards nearer the lens, board nearer the apron, so the board
+   * does not cover the pair.
+   */
   showdownBoardSpot(seat, k, count) {
     const layout = getSeatLayout(seat, CARD_Y)
     const { tangent, inward, eye } = this.showdownRowFrame(seat)
@@ -2497,8 +2498,7 @@ export class PokerScene {
     const scale = MY_HOLE_REST.scale
     // Room for the gold rim so neighbouring cards don't cut through each other.
     const spacing = CARD_SIZE.width * scale * 1.2
-    // Own cards are larger, so the board sits further in and the two rows stay apart.
-    const center = layout.hole.clone().addScaledVector(inward, mine ? 0.36 : 0.22)
+    const center = layout.hole.clone().addScaledVector(inward, mine ? 0.08 : 0.04)
     const position = center.clone().addScaledVector(tangent, (k - (count - 1) / 2) * spacing)
     const tilt = 0.42
     // Pivot is the card centre. Positive tilt shows the face toward local +Z, so +Z aims at the lens.
@@ -2508,19 +2508,19 @@ export class PokerScene {
     return { position, yaw, tilt, scale }
   }
 
-  /** Two hole cards in a level row on this player's apron, facing the showdown lens. */
+  /** Two hole cards nearer the showdown lens than the board, facing the camera. */
   showdownHoleSpot(seat, slot) {
     const layout = getSeatLayout(seat, CARD_Y)
     const { tangent, inward, eye } = this.showdownRowFrame(seat)
     const mine = seat === this.mySeat
-    const scale = mine ? MY_HOLE_REST.scale : 1.2
-    const spacing = CARD_SIZE.width * scale * (mine ? 1.2 : 1.16)
-    const center = layout.hole.clone().addScaledVector(inward, mine ? 0 : -0.03)
+    const scale = mine ? MY_HOLE_REST.scale : 1.28
+    const spacing = CARD_SIZE.width * scale * (mine ? 1.2 : 1.18)
+    const center = layout.hole.clone().addScaledVector(inward, mine ? 0.42 : 0.3)
     const position = center.clone().addScaledVector(tangent, (slot - 0.5) * spacing)
     // Negative tilt tips the face toward local −Z. Point that edge at the lens.
-    const tilt = -0.48
+    const tilt = -0.52
     const halfH = (CARD_SIZE.height * scale) / 2
-    position.y = CARD_Y + Math.sin(Math.abs(tilt)) * halfH + 0.003
+    position.y = CARD_Y + Math.sin(Math.abs(tilt)) * halfH + 0.008
     const yaw = this.showdownCardYaw(tangent, eye, center, true)
     return { position, yaw, tilt, scale }
   }
@@ -2555,7 +2555,7 @@ export class PokerScene {
     })
   }
 
-  /** Every shown pair, including mine, sits in a row on that player's apron. */
+  /** Every shown pair, including mine, sits nearer the lens than the board. */
   layoutShowdownHoles() {
     if (this.showdownHolesLaid) return
     const seats = this.collectShowdownStops(this.showdownState)
@@ -2565,6 +2565,12 @@ export class PokerScene {
       for (let slot = 0; slot < 2; slot++) {
         const card = this.holeCards.get(`${seat}-${slot}`)
         if (!card) continue
+        const { code, flip } = card.userData
+        if (code && code !== HIDDEN_CARD) {
+          setCardFace(card, code)
+          card.userData.faceUp = true
+          if (flip) flip.rotation.z = 0
+        }
         this.tweens = this.tweens.filter((tween) => tween.target !== card)
         this.moveCard(card, this.showdownHoleSpot(seat, slot))
       }
