@@ -6,6 +6,8 @@ const props = defineProps({
   seats: { type: Array, default: () => [] },
   handId: { type: Number, default: 0 },
   mySeat: { type: Number, default: null },
+  /** When false, still speak callouts — only hide the FOLD/CHECK gloss popup. */
+  showFlash: { type: Boolean, default: true },
 })
 
 const flash = ref(null)
@@ -32,10 +34,11 @@ watch(
 )
 
 function show(callout, name, mine) {
-  const id = ++seq
-  flash.value = { id, ...callout, name }
   // My own actions are spoken in the click/space handler so the browser allows audio.
   if (!mine) speakCallout(callout.say)
+  if (!props.showFlash) return
+  const id = ++seq
+  flash.value = { id, ...callout, name }
   clearTimeout(hideTimer)
   hideTimer = setTimeout(() => {
     if (flash.value?.id === id) flash.value = null

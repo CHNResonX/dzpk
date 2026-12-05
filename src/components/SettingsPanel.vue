@@ -209,7 +209,7 @@ function save() {
             <div class="row">
               <div class="row-text">
                 <p class="row-title">声音</p>
-                <p class="row-hint">{{ muted ? '已静音' : '音效与语音开启' }}</p>
+                <p class="row-hint">{{ muted ? '已静音' : '音效与荷官喊话开启' }}</p>
               </div>
               <button
                 type="button"
@@ -239,7 +239,9 @@ function save() {
             <div class="row">
               <div class="row-text">
                 <p class="row-title">术语提示</p>
-                <p class="row-hint">{{ termHints ? '行动时弹出英文对照' : '术语对照已关闭' }}</p>
+                <p class="row-hint">{{
+                  termHints ? '行动时弹出英文对照弹框' : '弹框已关（荷官喊话仍会播）'
+                }}</p>
               </div>
               <button
                 type="button"

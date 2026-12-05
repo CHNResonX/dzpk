@@ -13,6 +13,7 @@ import {
   DEFAULT_CONFIG,
   GameError,
   HAND_PACE,
+  estimateShowdownTourMs,
   act,
   clearStreetLinger,
   continueAfterStreetLinger,
@@ -32,7 +33,7 @@ import { fileURLToPath } from 'node:url'
 import { DEFAULT_PEEK_ANIM, holeLookUntilMs } from '../shared/holeAnimBudget.js'
 import { authFromToken, listRecentSessionPresence } from './auth/users.js'
 import { bearerToken } from './http/util.js'
-import { BOT_STYLES, chooseBotAction } from './bot.js'
+import { BOT_STYLES, chooseBotAction, pickBotNickname } from './bot.js'
 import { closeRoomByCode, insertHandRecord, upsertLiveRoom } from './db/roomsRepo.js'
 import { createStore, recordHand, restoreRoom } from './persist.js'
 import { emptyStats, noteHandResult, statsView } from '../shared/stats.js'
@@ -40,14 +41,51 @@ import { emptyStats, noteHandResult, statsView } from '../shared/stats.js'
 const EMPTY_ROOM_TTL_MS = 10 * 60 * 1000
 /** How long bots wait before acting — UI still shows the full shot clock. */
 const BOT_THINK_MS = { min: HAND_PACE.botThinkMinMs, max: HAND_PACE.botThinkMaxMs }
-/**
- * Next-hand wait. Showdown stays 5s for the recent ready/countdown flow
- * (lab showdownReadMs is preview-only — do not override).
- */
-const NEXT_HAND_MS = { showdown: 5000, idle: HAND_PACE.betweenHandsMs }
+/** Idle gap between hands when not coming off a showdown tour. */
+const NEXT_HAND_MS = { idle: HAND_PACE.betweenHandsMs }
 const AWAY_ACTION_MS = HAND_PACE.awayActMs
 const HEARTBEAT_MS = 30 * 1000
 const NAME_MAX_LENGTH = 12
+
+/**
+ * Client HUD tour beat counts — mirrors PokerScene.collectShowdownStops:
+ * each chip-winner = 1 interact stop; remaining open hands = 1 rest stop.
+ * @returns {{ interact: number, rest: number }}
+ */
+function showdownTourBeatCounts(room) {
+  const hand = room.hand
+  if (!hand || hand.stage !== 'showdown' || hand.result?.byFold) {
+    return { interact: 0, rest: 0 }
+  }
+  const openIds = []
+  for (const [playerId, state] of hand.players) {
+    if (state.folded) continue
+    const cards = hand.holes.get(playerId) ?? []
+    if (cards.length >= 2) openIds.push(playerId)
+  }
+  if (!openIds.length) return { interact: 0, rest: 0 }
+  const winnerIds = new Set()
+  for (const pot of hand.result?.pots ?? []) {
+    for (const w of pot.winners ?? []) {
+      if (w != null) winnerIds.add(typeof w === 'object' ? w.playerId ?? w.seat : w)
+    }
+  }
+  const paid = openIds.filter((id) => winnerIds.has(id)).length
+  const restPlayers = openIds.length - paid
+  if (paid > 0) {
+    return { interact: paid, rest: restPlayers > 0 ? 1 : 0 }
+  }
+  // No winner tags — client falls back to one interact beat per open hand.
+  return { interact: openIds.length, rest: 0 }
+}
+
+/** Wait long enough for the client tour (interact + rest timings + tail). */
+function showdownNextHandDelay(room) {
+  const { interact, rest } = showdownTourBeatCounts(room)
+  const tourMs =
+    interact + rest > 0 ? estimateShowdownTourMs(interact, rest) : 0
+  return Math.max(HAND_PACE.showdownReadMs, tourMs)
+}
 
 function loadPeekAnimFromLab() {
   try {
@@ -626,7 +664,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (isStreetLingering(room.hand)) return
 
     const showdownWait = room.hand.stage === 'showdown'
-    const delay = showdownWait ? NEXT_HAND_MS.showdown : NEXT_HAND_MS.idle
+    const delay = showdownWait ? showdownNextHandDelay(room) : NEXT_HAND_MS.idle
     room.nextHandAt = Date.now() + delay
     room.nextHandWaiting = false
     if (showdownWait) room.nextHandReady = new Set()
@@ -892,13 +930,13 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     const freePresets = PRESET_AVATARS.filter((preset) => !characterOwner(room, preset.id))
     const characterId = freePresets[Math.floor(Math.random() * freePresets.length)]?.id
     if (!characterId) throw new RoomError('没有空闲的角色给电脑了')
-    const preset = PRESET_AVATARS.find((p) => p.id === characterId)
     const style =
       BOT_STYLES.find((s) => s.id === styleId) ??
       BOT_STYLES[Math.floor(Math.random() * BOT_STYLES.length)]
+    const usedNames = [...room.players.values()].map((p) => p.name)
     const bot = {
       id: `bot-${randomUUID()}`,
-      name: `${preset.name}·${style.name}`,
+      name: pickBotNickname(usedNames),
       bot: true,
       botStyle: style.id,
       railRows: Math.random() < 0.5 ? 1 : 2,
@@ -1721,7 +1759,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return {
       byFold: Boolean(result.byFold),
       winReason: result.byFold
-        ? '弃牌获胜'
+        ? '盖牌获胜'
         : pots.map((p) => p.handName).filter(Boolean).join(' / ') || '摊牌',
       button: hand.button ?? room.button ?? null,
       sbSeat: hand.sbSeat ?? null,

@@ -174,7 +174,7 @@ export const HAND_LAB_PARAMS = [
 ]
 
 const ACTION_LABEL = {
-  fold: '弃牌',
+  fold: '盖牌',
   call: '跟注',
   check: '过牌',
   bet: '下注',
@@ -364,7 +364,7 @@ export function buildHandBeats(p, script = 'street') {
         seat: 7,
         action: 'fold',
         title: '枪口',
-        detail: '离线，托管弃牌',
+        detail: '离线，托管盖牌',
         pot: 3000,
       }),
     )
@@ -390,7 +390,7 @@ export function buildHandBeats(p, script = 'street') {
         seat: 2,
         action: 'fold',
         title: '小盲',
-        detail: '弃牌',
+        detail: '盖牌',
         pot: 5000,
       }),
     )

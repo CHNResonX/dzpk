@@ -1,3 +1,12 @@
+/* Condensed display face for board / HUD big ranks (canvas + CSS). */
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url('/fonts/barlow-condensed-latin-600.woff2') format('woff2');
+}
+
 :root {
   --bg: #0b0f0d;
   --surface: rgba(16, 22, 19, 0.82);
@@ -8,6 +17,8 @@
   --gold: #e2bf72;
   --felt: #1f7a50;
   --danger: #c23a3a;
+  /* Tiny chip icons: pink fill. SVG keeps a fixed 6-dash ring at every size. */
+  --chip-ico-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%23ff6bab'/%3E%3Ccircle cx='12' cy='12' r='10' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-dasharray='5.6 4.872'/%3E%3Ccircle cx='12' cy='12' r='6.4' fill='%23ffffff'/%3E%3C/svg%3E");
   /* Shared button chrome (PC + mobile). See docs/移动端适配.md */
   --radius-btn: 12px;
   --radius-chip: 12px;
@@ -108,19 +119,20 @@ button.ghost {
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   min-width: 108px;
-  padding: 6px 8px 7px 6px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 12px;
-  background: rgba(8, 12, 10, 0.88);
-  color: var(--text);
-  font-size: 13px;
+  padding: 9px 12px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(8, 12, 10, 0.58);
+  color: #ffffff;
+  font-size: 15px;
   line-height: 1.25;
+  text-align: center;
   white-space: nowrap;
   pointer-events: auto;
   user-select: none;
-  backdrop-filter: blur(6px);
 }
 
 .seat-label.is-empty {
@@ -130,44 +142,225 @@ button.ghost {
 }
 
 .seat-label.is-empty:hover {
-  border-color: var(--gold);
   color: var(--text);
+  background: rgba(8, 12, 10, 0.72);
 }
 
 .seat-label.is-offline {
   opacity: 0.5;
 }
 
-.seat-no {
-  width: 22px;
-  height: 22px;
-  flex: none;
-  display: grid;
-  place-items: center;
+.seat-label.is-lab-focus {
+  box-shadow:
+    0 0 0 2px rgba(255, 229, 102, 0.55),
+    0 0 18px rgba(255, 229, 102, 0.35);
+  z-index: 2;
+}
+
+/* Showdown tour focus: keep plate color, gold glow ring. */
+.seat-label.is-showdown-focus {
+  box-shadow:
+    0 0 0 2px rgba(230, 195, 90, 0.95),
+    0 0 12px rgba(230, 195, 90, 0.7),
+    0 0 24px rgba(255, 210, 100, 0.45);
+  z-index: 2;
+}
+
+.seat-name.is-hand-type {
+  color: #ffe08a;
+  font-weight: 700;
+}
+
+/* CSS2D hole pair / community strip (same pip size & gap). */
+.seat-hud-holes,
+.board-hud-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.seat-hud-holes.is-folded {
+  opacity: 0.45;
+}
+
+.seat-hud-holes.is-lab-focus .seat-hud-hole {
+  box-shadow:
+    0 0 0 2px rgba(255, 229, 102, 0.65),
+    0 0 12px rgba(255, 229, 102, 0.3);
+}
+
+.seat-hud-hole,
+.board-hud-card {
+  position: relative;
+  box-sizing: border-box;
+  width: 50px;
+  height: 71px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.1);
-  font-size: 11px;
-  font-weight: 600;
+  background-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: opacity 0.2s ease, box-shadow 0.2s ease, transform 0.25s ease;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.seat-hud-hole.is-back,
+.seat-hud-hole.is-face,
+.board-hud-card.is-back,
+.board-hud-card.is-face {
+  border: 0;
+}
+
+.seat-hud-hole.is-empty,
+.board-hud-card.is-empty {
+  opacity: 0;
+  box-shadow: none;
+}
+
+.board-hud-card.is-reveal {
+  /* No `both` fill — it would pin opacity:1 and block later is-dim. */
+  animation: board-hud-reveal 0.28s ease-out;
+}
+
+@keyframes board-hud-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Unused showdown HUD pips (hole + board). */
+.seat-hud-hole.is-dim,
+.board-hud-card.is-dim {
+  opacity: 0.28;
+  box-shadow: none;
+  filter: brightness(0.9);
+}
+
+.seat-hud-hole.is-dim::after,
+.board-hud-card.is-dim::after {
+  display: none;
+}
+
+/* Gold wash stays inside the card — no outer glow. */
+.seat-hud-hole.is-win,
+.board-hud-card.is-win {
+  box-shadow: inset 0 0 0 2px #e6c35a;
+}
+
+.seat-hud-hole.is-win::after,
+.board-hud-card.is-win::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 236, 160, 0.5) 0%,
+    rgba(230, 195, 90, 0.16) 42%,
+    rgba(255, 214, 110, 0.38) 100%
+  );
+  box-shadow:
+    inset 0 0 14px rgba(255, 220, 120, 0.65),
+    inset 0 0 28px rgba(230, 195, 90, 0.35);
+  pointer-events: none;
+}
+
+/* Kicker: same gold rim/wash, plus a soft blink to call it out (Focus only). */
+.seat-hud-hole.is-win.is-kicker,
+.board-hud-card.is-win.is-kicker {
+  animation: kicker-rim-pulse 0.9s ease-in-out infinite;
+}
+
+.seat-hud-hole.is-win.is-kicker::after,
+.board-hud-card.is-win.is-kicker::after {
+  animation: kicker-glow-pulse 0.9s ease-in-out infinite;
+}
+
+/* Historical winners / Rest: static gold must never inherit a leftover pulse. */
+.seat-hud-hole.is-win:not(.is-kicker),
+.board-hud-card.is-win:not(.is-kicker) {
+  animation: none;
+}
+
+.seat-hud-hole.is-win:not(.is-kicker)::after,
+.board-hud-card.is-win:not(.is-kicker)::after {
+  animation: none;
+  opacity: 1;
+}
+
+@keyframes kicker-rim-pulse {
+  0%,
+  100% {
+    box-shadow: inset 0 0 0 2px #e6c35a;
+  }
+  50% {
+    box-shadow: inset 0 0 0 2px #fff0a8;
+  }
+}
+
+@keyframes kicker-glow-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.seat-hud-hole.is-hand,
+.board-hud-card.is-hand {
+  opacity: 1;
 }
 
 .seat-body {
   min-width: 0;
   flex: 1;
   display: grid;
-  gap: 2px;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
 }
 
 .seat-name-row {
   display: flex;
   align-items: baseline;
+  justify-content: center;
   gap: 5px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .seat-name {
   overflow: hidden;
   text-overflow: ellipsis;
+  color: #ffffff;
   font-weight: 600;
+}
+
+.seat-name.is-status,
+.seat-name.act-call,
+.seat-name.act-raise,
+.seat-name.act-check,
+.seat-name.act-allin {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.seat-name.act-fold {
+  color: #ffffff;
+  font-weight: 700;
 }
 
 .seat-tag:empty,
@@ -177,60 +370,129 @@ button.ghost {
 }
 
 .seat-label.is-folded {
-  opacity: 0.38;
-  filter: grayscale(0.35);
+  background: rgba(8, 12, 10, 0.28);
+  color: rgba(236, 240, 236, 0.88);
 }
 
+.seat-label.is-folded .seat-name,
+.seat-label.is-folded .seat-stack,
+.seat-label.is-folded .seat-tag {
+  opacity: 0.9;
+}
+
+.seat-label.is-folded .seat-name.is-status,
+.seat-label.is-folded .seat-name.act-fold {
+  color: #ffffff;
+  opacity: 1;
+}
+
+/* Acting seat: felt-green plate (not a darker/higher-opacity slate). Ring still counts down. */
 .seat-label.is-turn {
-  border-color: #5dffb0;
-  box-shadow:
-    0 0 0 2px rgba(93, 255, 176, 0.45),
-    0 0 22px rgba(93, 255, 176, 0.35);
+  --turn-ring: #00ff66;
+  --turn-glow: rgba(0, 255, 102, 0.4);
+  --turn-ring-dim: rgba(255, 255, 255, 0.14);
+  --turn-ring-width: 3.5px;
+  /* Match baize mid-green (#1f7a50 / table felt), slightly see-through. */
+  background: rgba(31, 122, 80, 0.72);
+  box-shadow: 0 0 14px var(--turn-glow);
+  isolation: isolate;
 }
 
-.seat-label.is-turn::after {
+.seat-label.is-turn::before {
   content: '';
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 3px;
-  height: 2px;
-  border-radius: 999px;
-  background: #5dffb0;
-  transform: scaleX(var(--turn-left, 1));
-  transform-origin: left;
-  transition: transform 0.2s linear;
+  inset: calc(var(--turn-ring-width) * -1);
+  border-radius: calc(6px + var(--turn-ring-width));
+  padding: var(--turn-ring-width);
+  background: conic-gradient(
+    from 0deg,
+    var(--turn-ring-dim) 0 calc((1 - var(--turn-left, 1)) * 1turn),
+    var(--turn-ring) 0
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.seat-label.is-turn > * {
+  position: relative;
+  z-index: 1;
+}
+
+.seat-label.is-turn.is-turn-yellow {
+  --turn-ring: #ffee00;
+  --turn-glow: rgba(255, 238, 0, 0.55);
+}
+
+.seat-label.is-turn.is-turn-orange {
+  --turn-ring: #ff8a00;
+  --turn-glow: rgba(255, 138, 0, 0.6);
+}
+
+/* Urgency: coral on a darker plate — pure red on baize green was hard to read. */
+.seat-label.is-turn.is-turn-red {
+  --turn-ring: #ff7a96;
+  --turn-ring-dim: rgba(20, 6, 10, 0.55);
+  --turn-glow: rgba(255, 72, 110, 0.95);
+  --turn-ring-width: 5px;
+  background: rgba(10, 36, 26, 0.9);
+  box-shadow:
+    0 0 18px var(--turn-glow),
+    0 0 0 1px rgba(255, 210, 220, 0.45);
+  animation: turn-urgent-pulse 0.75s ease-in-out infinite;
+}
+
+@keyframes turn-urgent-pulse {
+  50% {
+    box-shadow:
+      0 0 26px rgba(255, 90, 120, 1),
+      0 0 0 1px rgba(255, 230, 235, 0.65);
+  }
 }
 
 .seat-stack {
-  color: var(--gold);
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: #ffffff;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-}
-
-.seat-label.is-mine .seat-stack {
-  color: #fff3c4;
-  font-size: 15px;
-  font-weight: 800;
-  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+  text-align: center;
+  line-height: 1;
 }
 
 .seat-label.is-mine .seat-name {
-  color: #ffe08a;
+  color: #ffffff;
   font-weight: 700;
 }
 
-.seat-stack::before {
-  content: '';
+/* Shared chip glyph — SVG so dash count stays 6 at every size. */
+.seat-stack::before,
+.bet-pill::before,
+.pot-chip-icon {
   display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 4px;
-  border: 1.5px dashed rgba(255, 255, 255, 0.75);
-  border-radius: 50%;
-  background: #c0392b;
-  vertical-align: 0;
+  width: 1em;
+  height: 1em;
+  aspect-ratio: 1;
+  flex: none;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 0;
+  background: var(--chip-ico-svg) center / contain no-repeat;
+}
+
+.seat-stack::before,
+.bet-pill::before {
+  content: '';
 }
 
 .seat-action {
@@ -243,7 +505,7 @@ button.ghost {
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.12);
   color: #e8eee8;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -281,13 +543,9 @@ button.ghost {
   pointer-events: none;
 }
 
+/* In-world CSS2D chip buttons retired — HUD bottom-left takes over on all viewports. */
 .chip-play {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  padding: 0 0 8px;
-  pointer-events: auto;
+  display: none !important;
 }
 
 .chip-play-btn {
@@ -316,15 +574,7 @@ button.ghost {
   color: rgba(243, 223, 166, 0.7);
 }
 
-/* Mobile: hide in-world CSS2D chip buttons — HUD left rail takes over. */
-@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
-  .chip-play {
-    display: none !important;
-  }
-}
-
-.bet-pill,
-.pot-pill {
+.bet-pill {
   padding: 2px 9px 2px 6px;
   border-radius: 999px;
   background: rgba(8, 10, 9, 0.82);
@@ -337,22 +587,41 @@ button.ghost {
   user-select: none;
 }
 
-.bet-pill::before,
-.pot-pill::before {
-  content: '';
-  display: inline-block;
-  width: 9px;
-  height: 9px;
+.bet-pill::before {
   margin-right: 5px;
-  border: 2px dashed #fff;
-  border-radius: 50%;
-  background: #c0392b;
-  vertical-align: -1px;
+  vertical-align: -0.1em;
 }
 
 .pot-pill {
-  padding: 4px 12px 4px 8px;
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  /* Bright warm cream — high contrast on green felt. */
+  color: #fff6c8;
+  font-size: 17px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.95),
+    0 1px 3px rgba(0, 0, 0, 0.9),
+    0 0 10px rgba(0, 0, 0, 0.55);
+}
+
+.pot-kicker {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.pot-amount {
+  font-variant-numeric: tabular-nums;
 }
 
 .pot-float {
@@ -431,86 +700,144 @@ button.ghost {
 }
 
 .seat-tag {
-  color: var(--gold);
-  font-size: 11px;
+  color: #ffffff;
+  font-size: 13px;
   opacity: 0.9;
+}
+
+.seat-tag.is-bot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 1;
+}
+
+.seat-bot-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #9ec8ff;
+  line-height: 0;
+}
+
+.seat-bot-icon svg {
+  display: block;
+}
+
+.seat-bot-style {
+  color: #cfe0ff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 @media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   /* Seat nameplates — mobile only; PC base stays full size. */
   .seat-label {
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
-    max-width: 148px;
-    padding: 3px 6px 3px 4px;
-    border-radius: 7px;
-    font-size: 11px;
-    line-height: 1.2;
+    max-width: 168px;
+    padding: 5px 8px 5px 5px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.25;
   }
 
   .seat-no {
-    width: 15px;
-    height: 15px;
-    border-radius: 4px;
-    font-size: 10px;
-  }
-
-  .seat-body {
-    gap: 0;
-  }
-
-  .seat-name-row {
-    gap: 3px;
-  }
-
-  .seat-name {
-    max-width: 7em;
-  }
-
-  .seat-stack {
+    width: 17px;
+    height: 17px;
+    border-radius: 5px;
     font-size: 11px;
   }
 
-  .seat-label.is-mine .seat-stack {
+  .seat-body {
+    gap: 1px;
+  }
+
+  .seat-name-row {
+    gap: 4px;
+  }
+
+  .seat-name {
+    max-width: 8em;
+  }
+
+  .seat-stack {
     font-size: 12px;
   }
 
-  .seat-stack::before {
-    width: 6px;
-    height: 6px;
-    margin-right: 3px;
-    border-width: 1px;
+  .seat-label.is-mine .seat-stack {
+    font-size: 13px;
   }
 
   .seat-action {
-    max-width: 52px;
-    padding: 1px 4px;
+    max-width: 58px;
+    padding: 2px 5px;
     border-radius: 4px;
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .seat-tag {
-    font-size: 10px;
+    font-size: 11px;
+  }
+
+  /* Turn countdown ring — thinner on compact nameplates. */
+  .seat-label.is-turn {
+    --turn-ring-width: 2px;
+    box-shadow: 0 0 8px var(--turn-glow);
+  }
+
+  .seat-label.is-turn::before {
+    border-radius: calc(8px + var(--turn-ring-width));
+  }
+
+  .seat-label.is-turn.is-turn-red {
+    --turn-ring-width: 2.5px;
+    box-shadow:
+      0 0 10px var(--turn-glow),
+      0 0 0 1px rgba(255, 210, 220, 0.4);
+  }
+
+  /* HUD hole + community pips — PC stays 50×71; mobile needs less clutter. */
+  .seat-hud-holes,
+  .board-hud-strip {
+    gap: 3px;
+  }
+
+  .seat-hud-hole,
+  .board-hud-card {
+    width: 30px;
+    height: 42px;
+    border-radius: 5px;
+  }
+
+  .seat-hud-hole.is-win,
+  .board-hud-card.is-win {
+    box-shadow: inset 0 0 0 1.5px #e6c35a;
+  }
+
+  .seat-hud-hole.is-win::after,
+  .board-hud-card.is-win::after {
+    box-shadow:
+      inset 0 0 8px rgba(255, 220, 120, 0.55),
+      inset 0 0 16px rgba(230, 195, 90, 0.28);
   }
 
   /* Bet / pot amounts stay small so they don't steal focus from cards. */
-  .bet-pill,
-  .pot-pill {
+  .bet-pill {
     font-size: 10px;
     padding: 1px 6px 1px 4px;
   }
 
-  .bet-pill::before,
-  .pot-pill::before {
-    width: 7px;
-    height: 7px;
+  .bet-pill::before {
     margin-right: 3px;
-    border-width: 1.5px;
   }
 
   .pot-pill {
-    font-size: 11px;
-    padding: 2px 8px 2px 5px;
+    gap: 4px;
+    font-size: 13px;
+    padding: 0 2px;
+    border-radius: 3px;
   }
 
   .showdown-banner {

@@ -1,0 +1,16 @@
+{
+  "kind": "dzpk-nameplate-offsets",
+  "version": 1,
+  "note": "Chair-local offsets for CSS2D nameplates under locked overview. +X right, +Y up (added to head height), +Z toward table. Seats 6–9 mirror 4–1 (X negated).",
+  "seats": [
+    { "index": 0, "x": -0.06, "y": -0.5, "z": 0.7 },
+    { "index": 1, "x": 0.24, "y": -0.3, "z": 0.76 },
+    { "index": 2, "x": 0.66, "y": 0.12, "z": 0.66 },
+    { "index": 3, "x": 0.12, "y": 0, "z": 0 },
+    { "index": 4, "x": 0, "y": 0, "z": 0 },
+    { "index": 5, "x": -0.12, "y": 0, "z": 0 },
+    { "index": 6, "x": -0.66, "y": 0.12, "z": 0.66 },
+    { "index": 7, "x": -0.24, "y": -0.3, "z": 0.76 },
+    { "index": 8, "x": 0.06, "y": -0.5, "z": 0.7 }
+  ]
+}

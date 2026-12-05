@@ -66,12 +66,16 @@ export const PrefKey = {
   roomPlayerIds: 'dzpk.roomPlayerIds',
   railLayout: 'dzpk.railLayout',
   cameraTunes: 'dzpk.cameraTunes',
+  /** Shared public bird's-eye eye/target from the in-table tuner. */
+  overviewCamera: 'dzpk.overviewCamera',
   holePoseLab: 'dzpk.holePoseLab',
   seatLayoutLab: 'dzpk.seatLayoutLab',
   sitPoseLab: 'dzpk.sitPoseLab',
   tableLab: 'dzpk.tableLab',
   skyMode: 'dzpk.skyMode',
   seatSlotLab: 'dzpk.seatSlotLab',
+  nameplateLab: 'dzpk.nameplateLab',
+  hudHoleLab: 'dzpk.hudHoleLab',
   handLab: 'dzpk.handLab',
   shuffleCharges: 'dzpk.shuffleCharges',
   /** Show CoachPanel (equity / outs / pot odds). */

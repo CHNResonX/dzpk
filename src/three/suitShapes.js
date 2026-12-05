@@ -60,24 +60,36 @@ export function suitShapes(suit) {
   })
 }
 
+function traceSuitPath(ctx, path) {
+  for (const [op, ...v] of path) {
+    if (op === 'M') ctx.moveTo(v[0], v[1])
+    else if (op === 'L') ctx.lineTo(v[0], v[1])
+    else if (op === 'C') ctx.bezierCurveTo(...v)
+    else if (op === 'O') {
+      ctx.moveTo(v[0] + v[2], v[1])
+      ctx.arc(v[0], v[1], v[2], 0, Math.PI * 2)
+    }
+  }
+  ctx.closePath()
+}
+
 /** Fills a suit centred at (x, y) on a 2D canvas; `size` is half the glyph height in px. */
 export function drawSuit(ctx, suit, x, y, size) {
   ctx.save()
   ctx.translate(x, y)
   ctx.scale(size, -size)
-  ctx.beginPath()
-  for (const path of SUIT_PATHS[suit]) {
-    for (const [op, ...v] of path) {
-      if (op === 'M') ctx.moveTo(v[0], v[1])
-      else if (op === 'L') ctx.lineTo(v[0], v[1])
-      else if (op === 'C') ctx.bezierCurveTo(...v)
-      else if (op === 'O') {
-        ctx.moveTo(v[0] + v[2], v[1])
-        ctx.arc(v[0], v[1], v[2], 0, Math.PI * 2)
-      }
+  // Clubs are several overlapping disks — fill each subpath alone so the
+  // junction stays solid (one compound path can leave a hole in the middle).
+  if (suit === 'c') {
+    for (const path of SUIT_PATHS.c) {
+      ctx.beginPath()
+      traceSuitPath(ctx, path)
+      ctx.fill()
     }
-    ctx.closePath()
+  } else {
+    ctx.beginPath()
+    for (const path of SUIT_PATHS[suit]) traceSuitPath(ctx, path)
+    ctx.fill()
   }
-  ctx.fill()
   ctx.restore()
 }

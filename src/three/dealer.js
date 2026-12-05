@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { applyLowPowerModelRoot, enableSceneShadows } from './graphicsQuality.js'
-import { getActiveSitPose } from './sitPose.js'
 import { DEALER_FIGURE } from './tableLayout.js'
 
 /** Character scale — tuned with seat-layout lab. */
@@ -140,17 +139,17 @@ function applySeatedPose(bones, time, dealing, armSwing, lean, fidgetBurst, sitH
   if (bones.RightFoot) bones.RightFoot.rotation.set(foot, -0.04, 0)
   if (bones.RightToeBase) bones.RightToeBase.rotation.set(0.12, 0, 0)
 
-  // Arms from shared sit pose (both hands rest mirrored); dealing lifts the right hand.
+  // Dealer keeps its own rest arms (not the player “hands back” sit pose).
+  // Dealing lifts the right hand.
   const deal = armSwing
-  const armBones = getActiveSitPose()?.bones || {}
-  const lSh = armBones.LeftShoulder || { rx: 0.31416, ry: 0, rz: 0.1 }
-  const rSh = armBones.RightShoulder || { rx: 0.31416, ry: 0, rz: -0.1 }
-  const lArm = armBones.LeftArm || { rx: -0.31416, ry: -1.20428, rz: -0.27925 }
-  const rArm = armBones.RightArm || { rx: -0.31416, ry: 1.20428, rz: 0.27925 }
-  const lFore = armBones.LeftForeArm || { rx: -0.5236, ry: -0.94248, rz: 0.05 }
-  const rFore = armBones.RightForeArm || { rx: -0.5236, ry: 0.94248, rz: -0.05 }
-  const lHand = armBones.LeftHand || { rx: 0.2, ry: 0, rz: 0.1 }
-  const rHand = armBones.RightHand || { rx: 0.2, ry: 0, rz: -0.1 }
+  const lSh = { rx: 0.31416, ry: 0, rz: 0.1 }
+  const rSh = { rx: 0.31416, ry: 0, rz: -0.1 }
+  const lArm = { rx: -0.31416, ry: -1.20428, rz: -0.27925 }
+  const rArm = { rx: -0.31416, ry: 1.20428, rz: 0.27925 }
+  const lFore = { rx: -0.5236, ry: -0.94248, rz: 0.05 }
+  const rFore = { rx: -0.5236, ry: 0.94248, rz: -0.05 }
+  const lHand = { rx: 0.2, ry: 0, rz: 0.1 }
+  const rHand = { rx: 0.2, ry: 0, rz: -0.1 }
 
   if (bones.LeftShoulder) bones.LeftShoulder.rotation.set(lSh.rx, lSh.ry, lSh.rz)
   if (bones.RightShoulder) bones.RightShoulder.rotation.set(rSh.rx, rSh.ry, rSh.rz)

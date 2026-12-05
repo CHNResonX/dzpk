@@ -30,7 +30,7 @@ const canShowRaise = computed(() => props.legal.canRaise && !callAllIn.value)
 
 /** One row: fold / check-call / raise / all-in. */
 const actions = computed(() => {
-  const cells = [{ id: 'fold', label: '弃牌', kind: 'fold', className: 'fold' }]
+  const cells = [{ id: 'fold', label: '盖牌', kind: 'fold', className: 'fold' }]
   if (props.legal.canCheck) {
     cells.push({ id: 'check', label: '过牌', kind: 'check', className: '' })
   } else if (!callAllIn.value) {
@@ -189,10 +189,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 <style scoped>
 .action-bar {
   width: max-content;
-  max-width: min(560px, calc(100vw - 24px));
-  padding: 3px;
+  max-width: min(720px, calc(100vw - 24px));
+  padding: 6px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
+  border-radius: 12px;
   background: rgba(8, 12, 10, 0.82);
   pointer-events: auto;
 }
@@ -200,17 +200,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 
 .row > button {
-  min-height: 30px;
-  min-width: 64px;
-  padding: 4px 12px;
-  border-radius: 6px;
+  min-height: 44px;
+  min-width: 88px;
+  padding: 10px 18px;
+  border-radius: 10px;
   border-color: rgba(255, 255, 255, 0.22);
   background: rgba(255, 255, 255, 0.08);
-  font-size: 13px;
+  font-size: 16px;
+  font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
 }
@@ -222,29 +223,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .raise-side {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   margin-left: 2px;
-  padding-left: 6px;
+  padding-left: 10px;
   border-left: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .raise-slider {
-  width: 96px;
-  height: 20px;
+  width: 128px;
+  height: 28px;
   margin: 0;
   accent-color: var(--gold);
 }
 
 .amount {
-  width: 64px;
-  height: 28px;
-  padding: 0 4px;
+  width: 84px;
+  height: 40px;
+  padding: 0 8px;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 6px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.08);
   color: #f4e7c3;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: center;
   outline: none;
@@ -294,43 +295,100 @@ button.focused {
 @media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   .action-bar {
     max-width: min(560px, calc(100vw - 16px));
+    height: 36px;
     padding: 0;
     border: 0;
     border-radius: 0;
     background: transparent;
+    box-shadow: none;
+    box-sizing: border-box;
+    overflow: visible;
   }
 
   .row {
-    gap: 4px;
+    height: 100%;
+    gap: 5px;
+    align-items: stretch;
   }
 
   .row > button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 26px;
-    min-width: 0;
-    padding: 3px 8px;
+    height: 100%;
+    min-height: 0;
+    min-width: 64px;
+    padding: 0 12px;
+    border: 0;
     border-radius: 8px;
-    font-size: 12px;
+    color: #fff;
+    font-size: 13px;
     line-height: 1;
+    box-sizing: border-box;
+    /* Default solid for check / call */
+    background: #3a4550;
+  }
+
+  .row > button:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .row > button.fold {
+    color: #fff;
+    background: #c45a4a;
+  }
+
+  .row > button.primary,
+  .row > button.primary:hover:not(:disabled) {
+    background: #1f7a50;
+  }
+
+  .row > button.allin {
+    color: #1a1408;
+    background: #e2bf72;
+  }
+
+  .row > button.focused {
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+  }
+
+  .row > button.primary.focused {
+    background: #26905f;
   }
 
   .raise-side {
-    gap: 4px;
+    height: 100%;
+    gap: 6px;
+    align-items: stretch;
+    margin-left: 0;
+    padding-left: 6px;
+    padding-right: 0;
+    border-left: 0;
   }
 
   .raise-slider {
-    width: 72px;
-    height: 20px;
+    width: 128px;
+    height: auto;
+    align-self: center;
   }
 
-  .amount {
-    width: 50px;
-    height: 26px;
-    min-height: 26px;
+  /* Beat global mobile `input { min-height: 44px; padding: 10px … }` so it fits the 36px bar. */
+  .raise-side .amount {
+    width: 64px;
+    height: 100%;
+    min-height: 0;
+    padding: 0 6px;
+    border: 0;
     border-radius: 8px;
-    font-size: 12px;
+    background: #3a4550;
+    color: #f4e7c3;
+    font-size: 16px;
+    line-height: 36px;
+    box-sizing: border-box;
+  }
+
+  .raise-side .amount:focus {
+    box-shadow: 0 0 0 2px var(--gold);
   }
 }
 </style>

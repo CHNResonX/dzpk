@@ -6,9 +6,9 @@ import { applyLowPowerModelRoot, enableSceneShadows } from './graphicsQuality.js
  * Status tint on the whole armchair leather:
  * empty  — warm oxblood (invite / vacant)
  * taken  — deep espresso (occupied by others)
- * mine   — soft brass that echoes the gold betting ring
+ * mine   — rice / off-white (own seat)
  */
-const LEATHER_COLORS = { empty: 0x6e3438, taken: 0x2a2420, mine: 0xc4a45e }
+const LEATHER_COLORS = { empty: 0x6e3438, taken: 0x2a2420, mine: 0xe8e2d6 }
 
 /** Tuned in seat-layout lab with the enlarged felt. */
 export const CHAIR_SCALE = 1
@@ -90,20 +90,15 @@ export function createChair() {
 
   function applyLeatherTint() {
     const tint = new THREE.Color(LEATHER_COLORS[status] ?? LEATHER_COLORS.empty)
-    const glow =
-      status === 'mine'
-        ? 0x3a2a0c
-        : hovered && status === 'empty'
-          ? 0x4a181c
-          : 0
+    const glow = hovered && status === 'empty' ? 0x4a181c : 0
     for (const material of materials) {
       if (material.color) material.color.copy(tint)
       if (material.emissive) material.emissive.setHex(glow)
       if (material.roughness != null) {
-        material.roughness = status === 'mine' ? 0.48 : 0.62
+        material.roughness = status === 'mine' ? 0.58 : 0.62
       }
       if (material.metalness != null) {
-        material.metalness = status === 'mine' ? 0.18 : 0.04
+        material.metalness = status === 'mine' ? 0.06 : 0.04
       }
     }
   }

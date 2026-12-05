@@ -23,7 +23,8 @@ export function defaultSitPose() {
     figure: {
       x: 0,
       y: -0.0954,
-      z: 0.0413,
+      // Slightly off the apron so resting hands clear the rail.
+      z: -0.02,
       yawDeg: 0,
       scale: 1,
     },
@@ -41,7 +42,7 @@ export function defaultSitPose() {
       breathRate: 1.5,
     },
     bones: {
-      Hips: bone(-0.20944, 0, 0, { px: 0, pz: 0 }),
+      Hips: bone(-0.20944, 0, 0, { px: 0, pz: -0.02 }),
       Spine: bone(0.73304, 0, 0),
       Spine1: bone(-0.05236, 0, 0),
       Spine2: bone(0.01745, 0, 0),
@@ -56,14 +57,15 @@ export function defaultSitPose() {
       RightFoot: bone(-0.42, -0.04, 0),
 
       LeftShoulder: bone(0.31416, 0, 0.1),
-      LeftArm: bone(-0.31416, -1.20428, -0.27925),
-      LeftForeArm: bone(-0.5236, -0.94248, 0.05),
-      LeftHand: bone(0.2, 0, 0.1),
+      // Hands on lap, clear of apron — tuck back (rz), no cross (moderate ry).
+      LeftArm: bone(-0.08, -1.18, -0.78),
+      LeftForeArm: bone(-0.42, -1.18, 0.1),
+      LeftHand: bone(0.08, 0, 0.08),
       // Right arm = mirror of left (ry/rz flip sign).
       RightShoulder: bone(0.31416, 0, -0.1),
-      RightArm: bone(-0.31416, 1.20428, 0.27925),
-      RightForeArm: bone(-0.5236, 0.94248, -0.05),
-      RightHand: bone(0.2, 0, -0.1),
+      RightArm: bone(-0.08, 1.18, 0.78),
+      RightForeArm: bone(-0.42, 1.18, -0.1),
+      RightHand: bone(0.08, 0, -0.08),
     },
   }
 }

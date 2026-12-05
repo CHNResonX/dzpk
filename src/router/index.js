@@ -37,6 +37,16 @@ const labRoutes = [
     name: 'showdown-lab',
     component: () => import('../views/ShowdownLabView.vue'),
   },
+  {
+    path: '/nameplate-lab',
+    name: 'nameplate-lab',
+    component: () => import('../views/NameplateLabView.vue'),
+  },
+  {
+    path: '/hud-hole-lab',
+    name: 'hud-hole-lab',
+    component: () => import('../views/HudHoleLabView.vue'),
+  },
 ]
 
 const router = createRouter({

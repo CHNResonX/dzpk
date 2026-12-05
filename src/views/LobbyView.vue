@@ -54,8 +54,10 @@ const labLinks = [
   { name: 'char-pose-lab', label: '角色坐姿' },
   { name: 'table-lab', label: '牌桌' },
   { name: 'seat-slot-lab', label: '座位分区' },
+  { name: 'nameplate-lab', label: '信息牌位置' },
+  { name: 'hud-hole-lab', label: 'HUD 手牌位置' },
   { name: 'hand-lab', label: '对局节奏' },
-  { name: 'showdown-lab', label: '结算导播' },
+  { name: 'showdown-lab', label: '摊牌展示' },
 ]
 
 const validCode = computed(() => /^\d{6}$/.test(code.value))

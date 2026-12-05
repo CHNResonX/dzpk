@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RED_SUITS, SEAT_COUNT, SUIT_SYMBOLS } from '../../shared/cards.js'
+import { SEAT_COUNT } from '../../shared/cards.js'
 import { DEFAULT_PLAQUE_VALUE, formatChipValue, looseChipValue } from '../../shared/chips.js'
 import { stopSpeech, unlockSpeech, speakCalloutNow, calloutForAction } from '../audio/callouts.js'
 import { isMuted, setMuted, unlockAudio } from '../audio/sfx.js'
@@ -55,76 +55,11 @@ let portraitMq = null
 const showRotateGate = computed(() => touchGame.value && portraitPhone.value)
 /** Desktop roster body; default collapsed so it doesn't cover the table. */
 const { open: rosterPanelOpen, toggle: toggleRosterPanel } = usePanelOpen('roster', false)
-/** In-table camera pose tuner for copying best seats to the agent. */
-const cameraTune = ref(false)
-const cameraTuneNote = ref('')
-const cameraTunePreview = ref('')
-const cameraTuneShot = ref(null)
-let cameraTuneTimer = null
 let scene = null
 
 function setWatchSeat(seat) {
   watchSeat.value = seat
   scene?.setWatchSeat(seat)
-  if (cameraTune.value && seat === null) stopCameraTune()
-}
-
-function canTuneCamera() {
-  // Lab tool only — hide on the live / production build.
-  return import.meta.env.DEV && (store.mySeat !== null || watchSeat.value !== null)
-}
-
-function refreshCameraTunePreview() {
-  const shot = scene?.describeCameraTune?.()
-  cameraTuneShot.value = shot
-  cameraTunePreview.value = shot ? JSON.stringify(shot, null, 2) : ''
-}
-
-function nudgeTune(delta) {
-  scene?.nudgeCameraTune?.(delta)
-  refreshCameraTunePreview()
-}
-
-function startCameraTune() {
-  if (!scene || !canTuneCamera()) return
-  if (!scene.setCameraTune(true)) return
-  cameraTune.value = true
-  cameraTuneNote.value = '拖拽旋转 · 滚轮远近 · 右键/双指平移'
-  refreshCameraTunePreview()
-  clearInterval(cameraTuneTimer)
-  cameraTuneTimer = setInterval(refreshCameraTunePreview, 200)
-}
-
-function stopCameraTune() {
-  cameraTune.value = false
-  cameraTuneNote.value = ''
-  clearInterval(cameraTuneTimer)
-  cameraTuneTimer = null
-  scene?.setCameraTune(false)
-}
-
-function saveCameraTuneSeat() {
-  const shot = scene?.saveCameraTune?.()
-  if (!shot) return
-  cameraTuneNote.value = `已保存 ${shot.seat + 1} 号位`
-  refreshCameraTunePreview()
-}
-
-async function copyCameraTunes() {
-  const text = scene?.exportCameraTunes?.() || '{}'
-  try {
-    await navigator.clipboard.writeText(text)
-    cameraTuneNote.value = '已复制全部座位参数，发给我即可'
-  } catch {
-    cameraTuneNote.value = '复制失败，请手动选中下方 JSON'
-    cameraTunePreview.value = text
-  }
-}
-
-function clearCameraTuneSeat() {
-  scene?.clearCameraTune?.()
-  cameraTuneNote.value = '已清除本座保存'
-  refreshCameraTunePreview()
 }
 
 function pct(rate) {
@@ -137,7 +72,8 @@ function statsLine(stats) {
 }
 
 function botStyleLabel(styleId) {
-  return botStyles.value.find((s) => s.id === styleId)?.name ?? '电脑'
+  const style = botStyles.value.find((s) => s.id === styleId)
+  return style?.short || style?.name || '电脑'
 }
 
 function positionOffset(seatIndex) {
@@ -193,39 +129,9 @@ function unlockOnGesture() {
 const code = computed(() => String(route.params.code))
 const room = computed(() => store.room)
 const stage = computed(() => room.value?.stage ?? 'idle')
-const STAGE_LABELS = {
-  idle: '等待开局',
-  preflop: '翻牌前',
-  flop: '翻牌',
-  turn: '转牌',
-  river: '河牌',
-  showdown: '摊牌',
-}
-const stageLabel = computed(() => STAGE_LABELS[stage.value] || '')
 const seated = computed(() => room.value?.seats.filter((s) => s.playerId) ?? [])
-/** Five community slots. Undealt seats stay null so the HUD can draw a dashed placeholder. */
-const boardSlots = computed(() => {
-  const cards = stage.value === 'idle' ? [] : (room.value?.board ?? [])
-  return Array.from({ length: 5 }, (_, i) => {
-    const code = cards[i]
-    if (!code || code.length < 2) return null
-    const suit = code[1]
-    return {
-      rank: code[0] === 'T' ? '10' : code[0],
-      suit: SUIT_SYMBOLS[suit] ?? '',
-      red: RED_SUITS.has(suit),
-    }
-  })
-})
 const handLive = computed(() => stage.value !== 'idle' && stage.value !== 'showdown')
 const game = computed(() => room.value?.game ?? null)
-const boardPotLabel = computed(() => {
-  if (stage.value !== 'showdown') return ''
-  const pots = game.value?.pots ?? []
-  const listed = pots.reduce((sum, p) => sum + (p.amount || 0), 0)
-  const amount = Math.max(0, listed || game.value?.pot || 0)
-  return amount > 0 ? `底池 ${formatChipValue(amount)}` : ''
-})
 const streetPauseHint = computed(() => {
   const pause = game.value?.streetPause
   if (pause === 'bets') return '看清下注…'
@@ -270,78 +176,6 @@ const coach = computed(() => {
   }
 })
 const botStyles = computed(() => game.value?.botStyles ?? [])
-const nextHandAt = computed(() => game.value?.nextHandAt ?? null)
-const nextHandWaiting = computed(() => Boolean(game.value?.nextHandWaiting))
-const nextHandNeed = computed(() => game.value?.nextHandNeed ?? [])
-const nextHandReadyIds = computed(() => game.value?.nextHandReady ?? [])
-const autoReady = computed(() => game.value?.autoReady !== false)
-const showNextHandWait = computed(
-  () =>
-    stage.value === 'showdown' &&
-    !!game.value?.autoDeal &&
-    (!!nextHandAt.value || nextHandWaiting.value),
-)
-/** Center countdown appears 1s after the showdown tour finishes. */
-const NEXT_HAND_UI_DELAY_MS = 1000
-const showNextHandCountdown = ref(false)
-const iAmReadyNext = computed(() =>
-  Boolean(store.playerId && nextHandReadyIds.value.includes(store.playerId)),
-)
-const canReadyNext = computed(
-  () =>
-    showNextHandCountdown.value &&
-    store.mySeat !== null &&
-    nextHandNeed.value.includes(store.playerId) &&
-    !iAmReadyNext.value,
-)
-const nextHandReadyCount = computed(
-  () => nextHandNeed.value.filter((id) => nextHandReadyIds.value.includes(id)).length,
-)
-const nextHandNeedCount = computed(() => nextHandNeed.value.length)
-const nextHandSecondsLeft = ref(0)
-
-let nextHandTickTimer = null
-function syncNextHandCountdown() {
-  if (!showNextHandWait.value) {
-    nextHandSecondsLeft.value = 0
-    showNextHandCountdown.value = false
-    return
-  }
-  const endedAt = scene?.showdownTourEndedAt || 0
-  showNextHandCountdown.value =
-    endedAt > 0 && performance.now() >= endedAt + NEXT_HAND_UI_DELAY_MS
-  if (nextHandAt.value) {
-    const ms = nextHandAt.value - (Date.now() + (store.clockOffset || 0))
-    nextHandSecondsLeft.value = Math.max(0, Math.ceil(ms / 1000))
-  } else {
-    nextHandSecondsLeft.value = 0
-  }
-}
-watch(
-  [showNextHandWait, nextHandAt, nextHandWaiting],
-  ([show]) => {
-    clearInterval(nextHandTickTimer)
-    nextHandTickTimer = null
-    syncNextHandCountdown()
-    if (!show) return
-    nextHandTickTimer = setInterval(syncNextHandCountdown, 200)
-  },
-  { immediate: true },
-)
-
-function readyNextHand() {
-  if (!canReadyNext.value) return
-  store.readyNextHand()
-}
-
-function onShowdownReadyKey(event) {
-  if (event.code !== 'Space' && event.key !== ' ') return
-  if (event.repeat) return
-  if (isTypingTarget(event.target)) return
-  if (!canReadyNext.value) return
-  event.preventDefault()
-  readyNextHand()
-}
 const myAvatar = computed(() => (store.me?.avatar?.characterId ? store.me.avatar : null))
 const showDeal = computed(
   () =>
@@ -372,24 +206,6 @@ function doChipTidy() {
   scene.playChipTidy(store.mySeat)
 }
 
-/** Local seat role this hand: 庄家 / 小盲 / 大盲 (heads-up SB is also button). */
-const myTableRole = computed(() => {
-  if (store.mySeat === null || !game.value) return ''
-  const seat = store.mySeat
-  const parts = []
-  if (room.value?.button === seat) parts.push('庄家')
-  if (stage.value !== 'idle') {
-    if (game.value.sbSeat === seat) parts.push('小盲')
-    if (game.value.bbSeat === seat) parts.push('大盲')
-  }
-  return [...new Set(parts)].join(' · ')
-})
-
-const blindsLabel = computed(() => {
-  if (!game.value) return ''
-  return `${formatChipValue(game.value.smallBlind)}/${formatChipValue(game.value.bigBlind)}`
-})
-
 function pushToScene() {
   if (!scene || !room.value) return
   scene.update({
@@ -413,7 +229,6 @@ watch(
   () => store.mySeat,
   (seat) => {
     if (seat !== null && watchSeat.value !== null) setWatchSeat(null)
-    if (seat === null && cameraTune.value && watchSeat.value === null) stopCameraTune()
   },
 )
 
@@ -649,7 +464,6 @@ onMounted(async () => {
   pushToScene()
   window.addEventListener('keydown', onExchangeKeyDown)
   window.addEventListener('keyup', onExchangeKeyUp)
-  window.addEventListener('keydown', onShowdownReadyKey)
 
   if (!store.playerName) {
     router.replace({ name: 'lobby', query: { code: code.value } })
@@ -676,14 +490,9 @@ onBeforeUnmount(() => {
   touchGameMq = null
   portraitMq = null
   unlockOrientation()
-  clearInterval(cameraTuneTimer)
-  cameraTuneTimer = null
   clearTimeout(bKeyTimer)
   window.removeEventListener('keydown', onExchangeKeyDown)
   window.removeEventListener('keyup', onExchangeKeyUp)
-  window.removeEventListener('keydown', onShowdownReadyKey)
-  clearInterval(nextHandTickTimer)
-  nextHandTickTimer = null
   clearTimeout(fullscreenNoteTimer)
   fullscreenNoteTimer = null
   immersive.value = false
@@ -797,25 +606,6 @@ function dealManual() {
           </svg>
         </button>
       </div>
-      <div class="board-hud">
-        <div class="board-strip" aria-label="公共牌">
-          <span v-if="stageLabel" class="stage-chip">{{ stageLabel }}</span>
-          <span
-            v-for="(slot, i) in boardSlots"
-            :key="i"
-            class="board-pip"
-            :class="{ empty: !slot, red: slot?.red }"
-          >
-            <template v-if="slot">
-              <b>{{ slot.rank }}</b>
-              <i>{{ slot.suit }}</i>
-            </template>
-          </span>
-        </div>
-        <div v-if="boardPotLabel" class="board-hud-below">
-          <p class="board-pot">{{ boardPotLabel }}</p>
-        </div>
-      </div>
       <p v-if="streetPauseHint" class="street-pause" aria-live="polite">{{ streetPauseHint }}</p>
     </header>
 
@@ -854,7 +644,17 @@ function dealManual() {
                 {{ seat.name }}
                 <span v-if="seat.playerId === room.hostId" class="roster-tag">房主</span>
                 <template v-if="seat.bot">
-                  <span class="roster-tag dim">{{ botStyleLabel(seat.botStyle) }}</span>
+                  <span class="roster-tag dim is-bot" :title="`电脑 · ${botStyleLabel(seat.botStyle)}`">
+                    <span class="roster-bot-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="12" height="12">
+                        <path
+                          fill="currentColor"
+                          d="M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-6.2l.6 2H16a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h1.6l.6-2H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v7h14V7H5z"
+                        />
+                      </svg>
+                    </span>
+                    <span>{{ botStyleLabel(seat.botStyle) }}</span>
+                  </span>
                 </template>
                 <span v-else-if="!seat.connected" class="roster-tag warn">托管</span>
               </span>
@@ -1012,52 +812,15 @@ function dealManual() {
     </div>
 
     <ActionCallout
-      v-if="room && termHints"
+      v-if="room"
       :seats="room.seats"
       :hand-id="room.handId"
       :my-seat="store.mySeat"
+      :show-flash="termHints"
     />
 
-    <div v-if="showNextHandCountdown" class="result-wait">
-      <div class="result-wait-row">
-        <span v-if="nextHandAt" class="result-wait-count">{{ nextHandSecondsLeft }}s</span>
-        <span v-else class="result-wait-count is-wait">等待准备</span>
-        <span v-if="nextHandNeedCount" class="result-wait-ready">
-          就绪 {{ nextHandReadyCount }}/{{ nextHandNeedCount }}
-        </span>
-      </div>
-      <p class="result-wait-hint">
-        <template v-if="canReadyNext">
-          {{ autoReady ? '按空格提前就绪' : '按空格准备；未准备齐不开下一手' }}
-        </template>
-        <template v-else-if="iAmReadyNext">已就绪，等其他人…</template>
-        <template v-else-if="nextHandWaiting && nextHandNeedCount">
-          手动准备中，等人齐再开
-        </template>
-        <template v-else>下一手倒计时</template>
-      </p>
-      <button
-        v-if="canReadyNext"
-        type="button"
-        class="result-wait-btn"
-        @click="readyNextHand"
-      >
-        {{ autoReady ? '空格 · 就绪' : '空格 · 准备' }}
-      </button>
-    </div>
-
-    <footer v-if="mySeatState && game" class="hud hud-bottom">
-      <div class="me-status" aria-label="我的筹码与位置">
-        <span class="me-stack">
-          <span class="me-stack-label">筹码</span>
-          <strong>{{ formatChipValue(mySeatState.stack) }}</strong>
-        </span>
-        <span v-if="myTableRole" class="me-role">{{ myTableRole }}</span>
-        <span class="me-blinds"><em>盲注</em>{{ blindsLabel }}</span>
-        <span v-if="stage !== 'idle'" class="me-pot"><em>底池</em>{{ formatChipValue(game.pot) }}</span>
-      </div>
+    <footer v-if="mySeatState && game && legal" class="hud hud-bottom">
       <ActionBar
-        v-if="legal"
         :legal="legal"
         :pot="game.pot"
         :stack="mySeatState.stack"
@@ -1065,73 +828,31 @@ function dealManual() {
       />
     </footer>
 
-    <aside v-if="cameraTune" class="camera-tune">
-      <p class="camera-tune-title">视角调整</p>
-      <p class="camera-tune-help">
-        {{ cameraTuneNote || '拖拽旋转 · 滚轮远近 · 右键平移 · Shift+滚轮调眼睛高低 · Alt+滚轮调看点高低' }}
-      </p>
-      <div v-if="cameraTuneShot" class="camera-tune-axes">
-        <p><span>前后</span> 眼 {{ cameraTuneShot.eyeOutset }} · 看 {{ cameraTuneShot.lookInset }}</p>
-        <p><span>左右</span> 眼 {{ cameraTuneShot.eyeAlong }} · 看 {{ cameraTuneShot.lookAlong }}</p>
-        <p><span>上下</span> 眼 {{ cameraTuneShot.eyeY }} · 看 {{ cameraTuneShot.lookY }}</p>
-      </div>
-      <div class="camera-tune-nudge">
-        <span>眼睛高低</span>
-        <button type="button" class="ghost" @click="nudgeTune({ eyeY: -0.05 })">↓</button>
-        <button type="button" class="ghost" @click="nudgeTune({ eyeY: 0.05 })">↑</button>
-        <span>看点高低</span>
-        <button type="button" class="ghost" @click="nudgeTune({ lookY: -0.05 })">↓</button>
-        <button type="button" class="ghost" @click="nudgeTune({ lookY: 0.05 })">↑</button>
-      </div>
-      <div class="camera-tune-nudge">
-        <span>前后</span>
-        <button type="button" class="ghost" @click="nudgeTune({ eyeOutset: -0.05 })">进</button>
-        <button type="button" class="ghost" @click="nudgeTune({ eyeOutset: 0.05 })">退</button>
-        <span>左右</span>
-        <button type="button" class="ghost" @click="nudgeTune({ eyeAlong: -0.05 })">←</button>
-        <button type="button" class="ghost" @click="nudgeTune({ eyeAlong: 0.05 })">→</button>
-      </div>
-      <div class="camera-tune-actions">
-        <button type="button" class="primary" @click="saveCameraTuneSeat">保存本座</button>
-        <button type="button" class="ghost" @click="copyCameraTunes">复制全部</button>
-        <button type="button" class="ghost" @click="clearCameraTuneSeat">清除本座</button>
-      </div>
-      <pre class="camera-tune-json">{{ cameraTunePreview }}</pre>
-    </aside>
+    <div v-if="showChipPlayHud" class="chip-play-dock">
+      <button
+        type="button"
+        class="ghost chip-hud-btn"
+        :disabled="shuffleDisabled"
+        :title="shuffleTitle"
+        @click="doChipShuffle"
+      >
+        {{ shuffleLabel }}
+      </button>
+      <button
+        type="button"
+        class="ghost chip-hud-btn"
+        title="整理筹码（G）"
+        @click="doChipTidy"
+      >
+        整理
+      </button>
+    </div>
 
     <div v-if="showSeatSide" class="seat-side">
       <div class="seat-tools">
-        <button
-          v-if="showChipPlayHud"
-          type="button"
-          class="ghost chip-hud-btn"
-          :disabled="shuffleDisabled"
-          :title="shuffleTitle"
-          @click="doChipShuffle"
-        >
-          {{ shuffleLabel }}
-        </button>
-        <button
-          v-if="showChipPlayHud"
-          type="button"
-          class="ghost chip-hud-btn"
-          title="整理筹码（G）"
-          @click="doChipTidy"
-        >
-          整理
-        </button>
         <button v-if="store.mySeat !== null" type="button" class="ghost" @click="openExchange">兑换</button>
         <button v-if="canRebuy" type="button" class="primary" @click="store.rebuy()">补码</button>
         <button v-if="showDeal" type="button" class="primary" @click="dealManual">发牌</button>
-        <button
-          v-if="canTuneCamera()"
-          type="button"
-          class="ghost desk-only-btn"
-          :class="{ active: cameraTune }"
-          @click="cameraTune ? stopCameraTune() : startCameraTune()"
-        >
-          {{ cameraTune ? '退出调视角' : '调视角' }}
-        </button>
         <button v-if="store.mySeat !== null" type="button" @click="store.stand()">起身</button>
       </div>
     </div>
@@ -1326,125 +1047,6 @@ function dealManual() {
   align-items: center;
   gap: 8px;
   margin-left: auto;
-}
-
-.board-hud {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  z-index: 2;
-  /* Size only to the strip so pot/countdown below do not lift the five pips. */
-  display: flex;
-  align-items: center;
-  pointer-events: none;
-  transform: translate(-50%, -50%);
-}
-
-.board-strip {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.board-hud-below {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  transform: translateX(-50%);
-}
-
-.board-pot {
-  margin: 0;
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: rgba(8, 10, 9, 0.82);
-  color: #f3dfa6;
-  font-size: 13px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-
-.result-wait {
-  position: absolute;
-  z-index: 3;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  display: grid;
-  gap: 8px;
-  padding: 14px 22px 16px;
-  border: 1px solid rgba(214, 178, 94, 0.45);
-  border-radius: 14px;
-  background: rgba(12, 10, 6, 0.84);
-  color: #f3dfa6;
-  text-align: center;
-  pointer-events: none;
-}
-
-.result-wait-row {
-  display: flex;
-  justify-content: center;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.result-wait-count {
-  font-size: 34px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: #ffe08a;
-  letter-spacing: 0.02em;
-  line-height: 1;
-}
-
-.result-wait-count.is-wait {
-  font-size: 22px;
-  letter-spacing: 0.04em;
-}
-
-.result-wait-ready {
-  font-size: 14px;
-  color: #cbb88a;
-}
-
-.result-wait-hint {
-  margin: 0;
-  font-size: 14px;
-  color: #a89870;
-}
-
-.result-wait-btn {
-  justify-self: center;
-  margin-top: 2px;
-  padding: 7px 16px;
-  border: 1px solid rgba(214, 178, 94, 0.55);
-  border-radius: 8px;
-  background: rgba(255, 220, 120, 0.12);
-  color: #f3dfa6;
-  font-size: 14px;
-  cursor: pointer;
-  pointer-events: auto;
-}
-
-.result-wait-btn:hover {
-  background: rgba(255, 220, 120, 0.22);
-}
-
-.stage-chip {
-  margin-right: 4px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.42);
-  color: rgba(244, 231, 195, 0.9);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
 }
 
 .street-pause {
@@ -1743,6 +1345,24 @@ function dealManual() {
   color: var(--text-dim);
 }
 
+.roster-tag.is-bot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #cfe0ff;
+}
+
+.roster-bot-icon {
+  display: inline-flex;
+  align-items: center;
+  color: #9ec8ff;
+  line-height: 0;
+}
+
+.roster-bot-icon svg {
+  display: block;
+}
+
 .roster-tag.warn {
   color: #ff9a8a;
 }
@@ -1895,104 +1515,24 @@ function dealManual() {
   pointer-events: auto;
 }
 
-.me-status {
+.chip-play-dock {
+  position: absolute;
+  z-index: 3;
+  left: 16px;
+  bottom: 20px;
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 8px 14px;
-  max-width: min(560px, calc(100vw - 28px));
-  padding: 8px 16px;
-  border: 1px solid rgba(243, 223, 166, 0.45);
-  border-radius: 14px;
-  background: rgba(6, 8, 7, 0.92);
-  color: #f4efe4;
-  font-size: 13px;
-  line-height: 1.2;
-  pointer-events: none;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
-}
-
-.me-stack {
-  display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 10px 2px 8px;
-  border-radius: 10px;
-  background: rgba(214, 178, 94, 0.16);
-  border: 1px solid rgba(243, 223, 166, 0.4);
-}
-
-.me-stack-label {
-  display: inline-flex;
-  align-items: center;
-  color: #ffe08a;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  line-height: 1;
-}
-
-.me-stack-label::before {
-  content: '';
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin-right: 5px;
-  border: 1.5px dashed rgba(255, 255, 255, 0.85);
-  border-radius: 50%;
-  background: #c0392b;
-  vertical-align: -1px;
-}
-
-.me-stack strong {
-  color: #fff3c4;
-  font-size: 20px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
-}
-
-.me-role {
-  padding: 3px 9px;
-  border-radius: 8px;
-  border: 1px solid rgba(214, 178, 94, 0.65);
-  background: rgba(214, 178, 94, 0.2);
-  color: #ffe08a;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.me-blinds,
-.me-pot {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  color: #f0e6c8;
-  font-size: 14px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.me-blinds em,
-.me-pot em {
-  font-style: normal;
-  color: #b9a878;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.me-pot {
-  color: #ffe08a;
+  max-width: min(320px, calc(100vw - 32px));
+  pointer-events: auto;
 }
 
 .seat-side {
   position: absolute;
   z-index: 2;
   left: 16px;
-  bottom: 20px;
+  bottom: 64px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -2032,9 +1572,13 @@ function dealManual() {
   color: var(--gold);
 }
 
-/* Desktop keeps CSS2D chip buttons; HUD copies only on mobile. */
 .chip-hud-btn {
-  display: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 /* Portrait / narrow phone — tokens from style.css; PC unchanged. */
@@ -2209,11 +1753,18 @@ function dealManual() {
     line-height: 1;
   }
 
-  /* Mobile drawer always shows the full list; collapse is desktop-only. */
+  /* Mobile drawer always shows the full list; collapse is desktop-only.
+     Must override PC `.roster.collapsed .roster-scroll { display: none }` —
+     otherwise open+collapsed hides 加电脑 / 移除 / 战绩等. */
   .roster.collapsed {
     min-width: 0;
     max-height: none;
     padding: 0;
+  }
+
+  .roster.collapsed .roster-scroll,
+  .roster.open .roster-scroll {
+    display: block;
   }
 
   .roster-collapse {
@@ -2239,9 +1790,15 @@ function dealManual() {
     font-size: 12px;
   }
 
-  .seat-side {
+  .chip-play-dock {
     left: 8px;
     bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    gap: 5px;
+  }
+
+  .seat-side {
+    left: 8px;
+    bottom: max(48px, calc(env(safe-area-inset-bottom, 0px) + 40px));
   }
 
   .seat-tools {
@@ -2281,6 +1838,9 @@ function dealManual() {
 
   .chip-hud-btn {
     display: inline-flex;
+    min-height: 26px;
+    padding: 3px 8px;
+    font-size: 12px;
   }
 
   .hud-bottom {
@@ -2288,82 +1848,6 @@ function dealManual() {
     max-width: calc(100vw - 16px);
   }
 
-  .me-status {
-    gap: 5px 8px;
-    padding: 3px 8px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.06);
-    box-shadow: none;
-    color: #fff;
-    font-size: 12px;
-    line-height: 1;
-  }
-
-  .me-stack {
-    gap: 6px;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-  }
-
-  .me-stack-label {
-    color: rgba(255, 255, 255, 0.78);
-    font-size: 12px;
-    font-weight: 500;
-    letter-spacing: 0;
-  }
-
-  .me-stack-label::before {
-    width: 7px;
-    height: 7px;
-    margin-right: 4px;
-    border-width: 1px;
-  }
-
-  .me-stack strong {
-    color: var(--gold);
-    font-size: 13px;
-    font-weight: 700;
-    text-shadow: none;
-  }
-
-  .me-role {
-    padding: 2px 8px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: transparent;
-    color: #fff;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0;
-    line-height: 1;
-  }
-
-  .me-blinds,
-  .me-pot {
-    align-items: center;
-    gap: 4px;
-    color: var(--gold);
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1;
-  }
-
-  .me-blinds em,
-  .me-pot em {
-    color: rgba(255, 255, 255, 0.78);
-    font-size: 12px;
-    font-weight: 500;
-  }
-
-  .board-pot {
-    padding: 1px 7px;
-    font-size: 11px;
-  }
-
-  .stage-chip,
   .street-pause {
     font-size: var(--font-min, 14px);
     padding: 4px 10px;
@@ -2477,10 +1961,6 @@ function dealManual() {
   gap: var(--touch-gap, 8px);
 }
 
-.table-page.phone-landscape .board-strip {
-  gap: 3px;
-}
-
 /* Decorative card faces — exception to font-min; match mobile board readability. */
 .table-page.phone-landscape .board-pip {
   width: 28px;
@@ -2578,6 +2058,11 @@ function dealManual() {
   font-size: 12px;
 }
 
+.table-page.phone-landscape .roster.collapsed .roster-scroll,
+.table-page.phone-landscape .roster.open .roster-scroll {
+  display: block;
+}
+
 .table-page.phone-landscape .roster-collapse {
   pointer-events: none;
   font-size: 13px;
@@ -2618,9 +2103,15 @@ function dealManual() {
   display: none;
 }
 
-.table-page.phone-landscape .seat-side {
+.table-page.phone-landscape .chip-play-dock {
   left: max(8px, env(safe-area-inset-left, 0px));
   bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  gap: 4px;
+}
+
+.table-page.phone-landscape .seat-side {
+  left: max(8px, env(safe-area-inset-left, 0px));
+  bottom: max(42px, calc(env(safe-area-inset-bottom, 0px) + 36px));
 }
 
 .table-page.phone-landscape .seat-tools {
@@ -2656,6 +2147,9 @@ function dealManual() {
 
 .table-page.phone-landscape .chip-hud-btn {
   display: inline-flex;
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 12px;
 }
 
 .table-page.phone-landscape .hud-bottom {
@@ -2663,83 +2157,6 @@ function dealManual() {
   max-width: calc(100vw - 16px);
 }
 
-.table-page.phone-landscape .me-status {
-  max-width: min(520px, calc(100vw - 20px));
-  gap: 5px 8px;
-  padding: 3px 8px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  box-shadow: none;
-  color: #fff;
-  font-size: 12px;
-  line-height: 1;
-}
-
-.table-page.phone-landscape .me-stack {
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.table-page.phone-landscape .me-stack-label {
-  color: rgba(255, 255, 255, 0.78);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-
-.table-page.phone-landscape .me-stack-label::before {
-  width: 7px;
-  height: 7px;
-  margin-right: 4px;
-  border-width: 1px;
-}
-
-.table-page.phone-landscape .me-stack strong {
-  color: var(--gold);
-  font-size: 13px;
-  font-weight: 700;
-  text-shadow: none;
-}
-
-.table-page.phone-landscape .me-role {
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: transparent;
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0;
-  line-height: 1;
-}
-
-.table-page.phone-landscape .me-blinds,
-.table-page.phone-landscape .me-pot {
-  align-items: center;
-  gap: 4px;
-  color: var(--gold);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-}
-
-.table-page.phone-landscape .me-blinds em,
-.table-page.phone-landscape .me-pot em {
-  color: rgba(255, 255, 255, 0.78);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.table-page.phone-landscape .board-pot {
-  padding: 1px 7px;
-  font-size: 10px;
-}
-
-.table-page.phone-landscape .stage-chip,
 .table-page.phone-landscape .street-pause {
   font-size: var(--font-min, 14px);
   padding: 4px 10px;

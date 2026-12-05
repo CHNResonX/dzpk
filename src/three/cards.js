@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { RED_SUITS } from '../../shared/cards.js'
+import { HIDDEN_CARD, RED_SUITS } from '../../shared/cards.js'
 import {
   bendMeshSegments as qualityBendSegments,
   enableSceneShadows,
@@ -24,7 +24,13 @@ const CARD_SELF_LIGHT = 0.55
 const CARD_LIT_SHARE = 0.55
 /** Classic playing-card index — serif, no outline blob. */
 const RANK_FONT_STACK = "Palatino Linotype, Palatino, 'Book Antiqua', Georgia, serif"
+/** Board / HUD big ranks — even condensed figures (Oswald varied too much per glyph). */
+const SIMPLE_RANK_FONT = 'Barlow Condensed'
+const SIMPLE_RANK_WEIGHT = 600
+const SIMPLE_RANK_FONT_STACK = `'${SIMPLE_RANK_FONT}', 'Arial Narrow', sans-serif`
 const faceTextures = new Map()
+let simpleRankFontReady = false
+let simpleRankFontPromise = null
 let backMaterial = null
 let edgeMaterial = null
 let anisotropy = 1
@@ -47,8 +53,8 @@ const DEBUG_BACK_CORNERS = true
 /**
  * Standard pip grids in layout space (origin = card centre).
  * y+ is toward the top index; rotated 180° for the lower half.
+ * Scaled from 288×448 → 310×435.
  */
-/** Pip grids in layout space (origin = card centre). Scaled from 288×448 → 310×435. */
 const PIP_X = 56
 const PIP_LAYOUTS = {
   A: [[0, 0]],
@@ -784,27 +790,183 @@ function drawPips(ctx, rank, suit, ink) {
   ctx.fillText(rank, cx, cy - 78)
 }
 
-function getFaceTexture(code) {
-  if (faceTextures.has(code)) return faceTextures.get(code)
-
+/** Classic deck face: dual corner indices + pip grid (hole cards / labs). */
+function paintClassicFaceArt(ctx, code) {
   const [rank, suit] = code
   const label = rank === 'T' ? '10' : rank
   const ink = RED_SUITS.has(suit) ? '#c41e3a' : '#1a1a1e'
-  const { canvas, ctx } = createCanvas()
   paintCardBase(ctx, '#fffef9', '#c8c0b0')
-
   drawCornerIndex(ctx, label, suit, ink)
   ctx.save()
   ctx.translate(LAYOUT.width, LAYOUT.height)
   ctx.rotate(Math.PI)
   drawCornerIndex(ctx, label, suit, ink)
   ctx.restore()
-
   drawPips(ctx, rank, suit, ink)
+}
+
+const SIMPLE_RANK_SIZE = 182
+const SIMPLE_SUIT_SIZE = 70
+
+/** Draw simple-face rank — one fixed font size for every rank (no per-glyph scale). */
+function drawSimpleRank(ctx, rank, cx, cy, ink) {
+  ctx.fillStyle = ink
+  ctx.font = `${SIMPLE_RANK_WEIGHT} ${SIMPLE_RANK_SIZE}px ${SIMPLE_RANK_FONT_STACK}`
+  ctx.textBaseline = 'middle'
+  if (rank === 'T') {
+    const gap = SIMPLE_RANK_SIZE * 0.04
+    const w1 = ctx.measureText('1').width
+    const w0 = ctx.measureText('0').width
+    const total = w1 + gap + w0
+    ctx.textAlign = 'left'
+    ctx.fillText('1', cx - total / 2, cy)
+    ctx.fillText('0', cx - total / 2 + w1 + gap, cy)
+    return
+  }
+  ctx.textAlign = 'center'
+  ctx.fillText(rank, cx, cy)
+}
+
+/** Simplified face: one big rank + one big suit (board + HUD). */
+function paintSimpleFaceArt(ctx, code) {
+  const [rank, suit] = code
+  const ink = RED_SUITS.has(suit) ? '#c41e3a' : '#1a1a1e'
+  const cx = LAYOUT.width / 2
+  paintCardBase(ctx, '#fffef9', '#c8c0b0')
+  // Keep clear margins from the stock edge; leave air between rank and suit.
+  drawSimpleRank(ctx, rank, cx, LAYOUT.height * 0.3, ink)
+  drawSuit(ctx, suit, cx, LAYOUT.height * 0.7, SIMPLE_SUIT_SIZE)
+}
+
+function paintBackArt(ctx) {
+  paintCardBase(ctx, '#7d1020', '#5c0b17')
+
+  const { width: lw, height: lh } = LAYOUT
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(22, 22, lw - 44, lh - 44, 20)
+  ctx.clip()
+  ctx.strokeStyle = 'rgba(255, 236, 214, 0.16)'
+  ctx.lineWidth = 2
+  for (let offset = -lh; offset < lw + lh; offset += 26) {
+    ctx.beginPath()
+    ctx.moveTo(offset, 0)
+    ctx.lineTo(offset + lh, lh)
+    ctx.moveTo(offset, lh)
+    ctx.lineTo(offset + lh, 0)
+    ctx.stroke()
+  }
+  ctx.restore()
+
+  ctx.beginPath()
+  ctx.roundRect(22, 22, lw - 44, lh - 44, 20)
+  ctx.strokeStyle = 'rgba(255, 236, 214, 0.85)'
+  ctx.lineWidth = 5
+  ctx.stroke()
+
+  ctx.fillStyle = '#f3e3c8'
+  const cx = lw / 2
+  const cy = lh / 2
+  drawSuit(ctx, 's', cx - 30, cy - 30, 22)
+  drawSuit(ctx, 'h', cx + 30, cy - 30, 22)
+  drawSuit(ctx, 'c', cx - 30, cy + 30, 22)
+  drawSuit(ctx, 'd', cx + 30, cy + 30, 22)
+}
+
+/**
+ * Face texture cache.
+ * - classic: original dual-index + pip deck (hole cards)
+ * - simple: big rank + suit for board / HUD
+ */
+function faceTextureKey(code, style) {
+  // Bump when simple-face paint changes so HMR doesn't keep old rank art.
+  return style === 'simple' ? `simple:v3:${code}` : `classic:${code}`
+}
+
+function getFaceTexture(code, style = 'classic') {
+  const key = faceTextureKey(code, style)
+  if (faceTextures.has(key)) return faceTextures.get(key)
+
+  const { canvas, ctx } = createCanvas()
+  if (style === 'simple') paintSimpleFaceArt(ctx, code)
+  else paintClassicFaceArt(ctx, code)
 
   const texture = toTexture(canvas)
-  faceTextures.set(code, texture)
+  faceTextures.set(key, texture)
   return texture
+}
+
+/** Cached CSS/HUD face art — same simplified art as the board. */
+const hudFaceUrls = new Map()
+let hudBackUrl = null
+
+function clearSimpleFaceCaches() {
+  for (const [key, texture] of faceTextures) {
+    if (!String(key).startsWith('simple:')) continue
+    texture?.dispose?.()
+    faceTextures.delete(key)
+  }
+  hudFaceUrls.clear()
+}
+
+// Drop any in-memory simple faces from a previous HMR paint pass.
+clearSimpleFaceCaches()
+
+/** Load rank font before painting board/HUD faces (canvas needs the face resident). */
+export function warmCardFonts() {
+  if (simpleRankFontReady) return Promise.resolve()
+  if (simpleRankFontPromise) return simpleRankFontPromise
+  if (typeof document === 'undefined' || !document.fonts?.load) {
+    simpleRankFontReady = true
+    return Promise.resolve()
+  }
+  const sample = 'A23456789TJQK10'
+  const face = `${SIMPLE_RANK_WEIGHT} 120px ${SIMPLE_RANK_FONT}`
+  simpleRankFontPromise = document.fonts
+    .load(face, sample)
+    .then(async () => {
+      // Retry briefly — some engines report load before the face is canvas-ready.
+      for (let i = 0; i < 8; i += 1) {
+        if (document.fonts.check(face, sample)) break
+        await new Promise((r) => setTimeout(r, 40))
+      }
+      simpleRankFontReady = true
+      clearSimpleFaceCaches()
+    })
+    .catch(() => {
+      simpleRankFontReady = true
+    })
+  return simpleRankFontPromise
+}
+
+function hudCanvas() {
+  // Half texture res is enough for ~34×48 CSS pips.
+  const canvas = document.createElement('canvas')
+  canvas.width = TEXTURE_WIDTH / 2
+  canvas.height = TEXTURE_HEIGHT / 2
+  const ctx = canvas.getContext('2d')
+  ctx.scale(0.5, 0.5)
+  return { canvas, ctx }
+}
+
+/** Data-URL simplified face for HUD (one rank + one suit). */
+export function getCardHudFaceUrl(code) {
+  if (!code || code === HIDDEN_CARD) return null
+  if (hudFaceUrls.has(code)) return hudFaceUrls.get(code)
+  const { canvas, ctx } = hudCanvas()
+  paintSimpleFaceArt(ctx, code)
+  const url = canvas.toDataURL('image/png')
+  hudFaceUrls.set(code, url)
+  return url
+}
+
+/** Data-URL back matching table card backs (no debug corner letters). */
+export function getCardHudBackUrl() {
+  if (hudBackUrl) return hudBackUrl
+  const { canvas, ctx } = hudCanvas()
+  paintBackArt(ctx)
+  hudBackUrl = canvas.toDataURL('image/png')
+  return hudBackUrl
 }
 
 function paintBackCornerMarkers(ctx, lw, lh) {
@@ -841,40 +1003,8 @@ function getBackMaterial() {
   }
 
   const { canvas, ctx } = createCanvas()
-  paintCardBase(ctx, '#7d1020', '#5c0b17')
-
-  const { width: lw, height: lh } = LAYOUT
-  ctx.save()
-  ctx.beginPath()
-  ctx.roundRect(22, 22, lw - 44, lh - 44, 20)
-  ctx.clip()
-  ctx.strokeStyle = 'rgba(255, 236, 214, 0.16)'
-  ctx.lineWidth = 2
-  for (let offset = -lh; offset < lw + lh; offset += 26) {
-    ctx.beginPath()
-    ctx.moveTo(offset, 0)
-    ctx.lineTo(offset + lh, lh)
-    ctx.moveTo(offset, lh)
-    ctx.lineTo(offset + lh, 0)
-    ctx.stroke()
-  }
-  ctx.restore()
-
-  ctx.beginPath()
-  ctx.roundRect(22, 22, lw - 44, lh - 44, 20)
-  ctx.strokeStyle = 'rgba(255, 236, 214, 0.85)'
-  ctx.lineWidth = 5
-  ctx.stroke()
-
-  ctx.fillStyle = '#f3e3c8'
-  const cx = lw / 2
-  const cy = lh / 2
-  drawSuit(ctx, 's', cx - 30, cy - 30, 22)
-  drawSuit(ctx, 'h', cx + 30, cy - 30, 22)
-  drawSuit(ctx, 'c', cx - 30, cy + 30, 22)
-  drawSuit(ctx, 'd', cx + 30, cy + 30, 22)
-
-  if (DEBUG_BACK_CORNERS) paintBackCornerMarkers(ctx, lw, lh)
+  paintBackArt(ctx)
+  if (DEBUG_BACK_CORNERS) paintBackCornerMarkers(ctx, LAYOUT.width, LAYOUT.height)
 
   backMaterial = createCardMaterial(toTexture(canvas))
   backMaterial.userData.debugCorners = DEBUG_BACK_CORNERS
@@ -961,34 +1091,61 @@ function roundedCardPath(pad = 0) {
   return shape
 }
 
-/**
- * Thin gold rim for category-defining showdown cards (sits just above the face).
- * Outer pad + hole = stroke width around the card edge.
- */
-function createWinOutline() {
-  const outerPad = 0.0045
-  const stroke = 0.0032
+/** Gold rim ring geometry (outer pad, stroke width). */
+function createWinRingGeometry(outerPad, stroke) {
   const frame = roundedCardPath(outerPad)
   const hole = roundedCardPath(outerPad - stroke)
-  hole.holes = [] // ensure Path, not nested Shape holes
+  hole.holes = []
   frame.holes.push(hole)
-
   const geo = new THREE.ShapeGeometry(frame, 16)
   geo.rotateX(-Math.PI / 2)
-  const mat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#e6c35a'),
-    toneMapped: false,
-    transparent: true,
-    opacity: 0.98,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  })
-  const mesh = new THREE.Mesh(geo, mat)
-  mesh.position.y = CARD_THICKNESS / 2 + 0.00035
-  mesh.renderOrder = 4
-  mesh.visible = false
-  mesh.name = 'winOutline'
-  return mesh
+  return geo
+}
+
+/**
+ * Gold rim + soft glow for category-defining showdown cards
+ * (sits just above the face).
+ */
+function createWinOutline() {
+  const group = new THREE.Group()
+  group.name = 'winOutline'
+  group.visible = false
+  group.position.y = CARD_THICKNESS / 2 + 0.00035
+
+  const rim = new THREE.Mesh(
+    createWinRingGeometry(0.0045, 0.0032),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#e6c35a'),
+      toneMapped: false,
+      transparent: true,
+      opacity: 0.98,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  )
+  rim.renderOrder = 4
+  rim.name = 'winOutlineRim'
+
+  // Wider, softer ring — additive so it reads as a gold bloom on the felt.
+  const glow = new THREE.Mesh(
+    createWinRingGeometry(0.012, 0.009),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#ffd56a'),
+      toneMapped: false,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    }),
+  )
+  glow.position.y = -0.00012
+  glow.renderOrder = 3
+  glow.name = 'winOutlineGlow'
+
+  group.add(glow, rim)
+  return group
 }
 
 /**
@@ -1041,13 +1198,20 @@ export function createCard() {
     landed: false,
     bend: 0,
     bendable: true,
+    /** 'simple' = board big-rank art; 'classic' = original pip deck (holes / labs). */
+    faceStyle: 'classic',
   }
   return holder
 }
 
+/**
+ * Paint a known face on the card.
+ * Board cards set `userData.faceStyle = 'simple'`; hole cards keep `'classic'`.
+ */
 export function setCardFace(card, code) {
   const { material } = card.userData.front
-  material.map = getFaceTexture(code)
+  const style = card.userData.faceStyle === 'simple' ? 'simple' : 'classic'
+  material.map = getFaceTexture(code, style)
   material.emissiveMap = material.map
   material.needsUpdate = true
   card.userData.code = code
@@ -1104,9 +1268,15 @@ export function disposeCard(card) {
   card.userData.front.material.dispose()
   card.userData.back?.material.dispose()
   card.userData.edge?.material.dispose()
-  card.userData.winOutline?.material?.dispose()
   card.userData.front.geometry?.dispose()
   card.userData.back?.geometry?.dispose()
   card.userData.edge?.geometry?.dispose()
-  card.userData.winOutline?.geometry?.dispose()
+  const outline = card.userData.winOutline
+  if (outline) {
+    outline.traverse((obj) => {
+      obj.geometry?.dispose?.()
+      if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose?.())
+      else obj.material?.dispose?.()
+    })
+  }
 }

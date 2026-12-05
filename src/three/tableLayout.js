@@ -42,8 +42,10 @@ export const SEAT_CAMERA = {
 
 export const BOARD = {
   z: 0.06,
-  spacing: 0.108,
-  scale: 1.22,
+  /** Local gap between slot centres — larger than card width so frames don’t touch. */
+  spacing: 0.132,
+  /** Flat on felt under shared overview — a bit larger so slots fill the wireframes. */
+  scale: 2.02,
 }
 
 const DEALER_ANGLE = -Math.PI / 2

@@ -4,7 +4,22 @@ import { fileURLToPath } from 'node:url'
 import { SEAT_COUNT, createDeck, shuffle } from '../shared/cards.js'
 import { DEFAULT_PLAQUE_VALUE } from '../shared/chips.js'
 import { bestHand } from '../shared/handEval.js'
-import { DEFAULT_HAND_PACE, normalizeHandPace } from '../shared/handPace.js'
+import {
+  DEFAULT_HAND_PACE,
+  SHOWDOWN_INTERACT_STOP_MS,
+  SHOWDOWN_REST_STOP_MS,
+  SHOWDOWN_TOUR_STOP_MS,
+  SHOWDOWN_TOUR_TAIL_MS,
+  estimateShowdownTourMs,
+  normalizeHandPace,
+} from '../shared/handPace.js'
+export {
+  SHOWDOWN_INTERACT_STOP_MS,
+  SHOWDOWN_REST_STOP_MS,
+  SHOWDOWN_TOUR_STOP_MS,
+  SHOWDOWN_TOUR_TAIL_MS,
+  estimateShowdownTourMs,
+}
 
 export class GameError extends Error {}
 
@@ -236,7 +251,7 @@ export function act(room, playerId, action) {
   if (!legal) throw new GameError('还没轮到你')
   if (type === 'fold') {
     state.folded = true
-    state.lastAction = '弃牌'
+    state.lastAction = '盖牌'
     state.acted = true
     advance(room)
     return
@@ -269,7 +284,7 @@ export function act(room, playerId, action) {
       }
     }
     hand.currentBet = Math.max(hand.currentBet, raiseTo)
-    state.lastAction = state.allIn ? '全下' : `${legal.isBet ? '下注' : '加注到'} ${raiseTo}`
+    state.lastAction = state.allIn ? '全下' : `${legal.isBet ? '下注' : '加注'} ${raiseTo}`
   } else {
     throw new GameError('未知操作')
   }
@@ -290,7 +305,7 @@ export function forceFold(room, playerId) {
   // All-in players stay eligible for pots; standing up only frees the seat.
   if (state.allIn) return
   state.folded = true
-  state.lastAction = '弃牌'
+  state.lastAction = '盖牌'
   if (state.seat === hand.toAct || contenders(hand).length <= 1) advance(room)
 }
 

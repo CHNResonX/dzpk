@@ -227,7 +227,7 @@ function seatRoleTags(seat) {
   if (seat?.isSb) tags.push('SB')
   if (seat?.isBb) tags.push('BB')
   if (seat?.toAct) tags.push('行动中')
-  if (seat?.folded) tags.push('弃牌')
+  if (seat?.folded) tags.push('盖牌')
   if (seat?.allIn) tags.push('全下')
   if (seat?.pendingLeave) tags.push('待离桌')
   return tags
@@ -271,7 +271,7 @@ function handDetail(hand) {
   const winReason =
     result.winReason ||
     (result.byFold
-      ? '弃牌获胜'
+      ? '盖牌获胜'
       : potRows.map((p) => p.handName).filter(Boolean).join(' / ') || (winnerNames.length ? '摊牌' : '—'))
 
   // Older archives only stored names — still render rows so 手牌/投入 labels appear.
@@ -1172,7 +1172,7 @@ onBeforeUnmount(() => {
                       <template v-if="p.seat">{{ p.seat }}号 · </template>{{ p.label }}
                     </strong>
                     <span class="tag-row">
-                      <span v-if="p.folded" class="mini-tag">弃牌</span>
+                      <span v-if="p.folded" class="mini-tag">盖牌</span>
                       <span v-if="p.allIn" class="mini-tag">全下</span>
                       <span v-if="p.handName" class="mini-tag">{{ p.handName }}</span>
                     </span>
@@ -1273,7 +1273,7 @@ onBeforeUnmount(() => {
                         <template v-if="p.seat">{{ p.seat }}号 · </template>{{ p.label }}
                       </strong>
                       <span class="tag-row">
-                        <span v-if="p.folded" class="mini-tag">弃牌</span>
+                        <span v-if="p.folded" class="mini-tag">盖牌</span>
                         <span v-if="p.allIn" class="mini-tag">全下</span>
                         <span v-if="p.handName" class="mini-tag">{{ p.handName }}</span>
                       </span>

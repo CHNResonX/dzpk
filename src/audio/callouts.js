@@ -17,8 +17,8 @@ let current = null
 /** Map Chinese seat action labels to the English table call, spoken phrase, and gloss. */
 export function calloutFor(lastAction) {
   if (!lastAction) return null
-  if (lastAction === '弃牌') {
-    return { word: 'FOLD', zh: '弃牌', explain: '放弃这手牌', say: 'fold', tone: 'fold' }
+  if (lastAction === '盖牌' || lastAction === '弃牌') {
+    return { word: 'FOLD', zh: '盖牌', explain: '放弃这手牌', say: 'fold', tone: 'fold' }
   }
   if (lastAction === '过牌') {
     return { word: 'CHECK', zh: '过牌', explain: '不下注，把行动权交给下家', say: 'check', tone: 'check' }
@@ -32,7 +32,7 @@ export function calloutFor(lastAction) {
   if (lastAction.startsWith('下注')) {
     return { word: 'BET', zh: '下注', explain: '这一轮还没人下注，你先开火', say: 'bet', tone: 'raise' }
   }
-  if (lastAction.startsWith('加注到')) {
+  if (lastAction.startsWith('加注')) {
     return { word: 'RAISE', zh: '加注', explain: '在别人的注上再抬高', say: 'raise', tone: 'raise' }
   }
   if (lastAction.startsWith('小盲')) {
@@ -46,11 +46,11 @@ export function calloutFor(lastAction) {
 
 export function calloutForAction(action, legal = null) {
   if (!action?.type) return null
-  if (action.type === 'fold') return calloutFor('弃牌')
+  if (action.type === 'fold') return calloutFor('盖牌')
   if (action.type === 'check') return calloutFor('过牌')
   if (action.type === 'call') return calloutFor('跟注')
   if (action.type === 'allin') return calloutFor('全下')
-  if (action.type === 'raise') return calloutFor(legal?.isBet ? '下注' : '加注到')
+  if (action.type === 'raise') return calloutFor(legal?.isBet ? '下注' : '加注')
   return null
 }
 
