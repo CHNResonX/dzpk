@@ -82,5 +82,7 @@ export const PrefKey = {
   learnMode: 'dzpk.learnMode',
   /** Show ActionCallout English/中文 gloss flashes. */
   termHints: 'dzpk.termHints',
+  /** Highlight the local HUD hole cards when they make a hand above one pair. */
+  liveHandHint: 'dzpk.liveHandHint',
   panel: (id) => `dzpk.panel.${id}`,
 }

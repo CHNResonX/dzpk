@@ -163,11 +163,11 @@ function createFeltTexture() {
   canvas.height = height
   const ctx = canvas.getContext('2d')
 
-  // Casino baize: warmer mid-green centre, deeper edge — less “flat plastic”.
+  // Light blue felt with a gentle edge falloff so the table stays readable.
   const glow = ctx.createRadialGradient(width / 2, height / 2, 60, width / 2, height / 2, width * 0.58)
-  glow.addColorStop(0, '#1f8a58')
-  glow.addColorStop(0.45, '#146b42')
-  glow.addColorStop(1, '#0b3a24')
+  glow.addColorStop(0, '#4385a5')
+  glow.addColorStop(0.45, '#2c6b8a')
+  glow.addColorStop(1, '#1b4964')
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, width, height)
 
@@ -189,11 +189,12 @@ function createFeltTexture() {
   const { a, b } = TABLE
   const X = (x) => (x / (2 * a) + 0.5) * width
   const Y = (y) => (0.5 - y / (2 * b)) * height
-  ctx.fillStyle = 'rgba(232, 200, 120, 0.2)'
+  ctx.fillStyle = 'rgba(238, 219, 174, 0.7)'
   const suits = ['s', 'h', 'c', 'd']
-  suits.forEach((suit, i) => drawSuit(ctx, suit, X((i - 1.5) * 0.12), Y(-0.28), 26))
+  suits.forEach((suit, i) => drawSuit(ctx, suit, X((i - 1.5) * 0.12), Y(-0.28), 30))
   ctx.font = '600 52px "PingFang SC", "Microsoft YaHei", sans-serif'
   ctx.textAlign = 'center'
+  ctx.fillStyle = 'rgba(238, 219, 174, 0.76)'
   ctx.fillText('德州扑克 · 练习桌', X(0), Y(-0.42))
 
   const texture = new THREE.CanvasTexture(canvas)
@@ -286,9 +287,9 @@ function createBettingLine(height) {
   const mesh = new THREE.Mesh(
     new THREE.ShapeGeometry(ring, 96),
     new THREE.MeshBasicMaterial({
-      color: 0xf0d070,
+      color: 0xe6a957,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.92,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -311,8 +312,9 @@ export const RAIL_PROFILE = {
   bevelSegments: 4,
   /** Extrude origin relative to felt Y (world). */
   yOffset: -0.008,
-  /** Padded leather cushion / skirt color. */
-  color: 0x5c342e,
+  /** Light gray padded rail and table skirt. */
+  color: 0xc8c9ca,
+  skirtColor: 0xc8c9ca,
   /** Thin leather fascia under the cushion (m). 0 = none. */
   skirtDepth: 0.055,
   skirtThickness: 0.045,
@@ -382,6 +384,7 @@ export function createTable(options = {}) {
     bevelSegments,
     yOffset,
     color: railColor,
+    skirtColor,
     skirtDepth = 0.055,
     skirtThickness = 0.045,
   } = RAIL_PROFILE
@@ -435,7 +438,7 @@ export function createTable(options = {}) {
         bevelEnabled: false,
         curveSegments,
       }),
-      leather.clone(),
+      createLeatherMaterial(skirtColor ?? 0x777777),
     )
     skirt.rotation.x = -Math.PI / 2
     skirt.position.y = height + yOffset - skirtDepth

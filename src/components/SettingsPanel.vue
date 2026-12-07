@@ -5,12 +5,14 @@ import { DEFAULT_PLAQUE_VALUE, PLAQUE_VALUE_OPTIONS, formatChipValue } from '../
 const props = defineProps({
   open: { type: Boolean, default: false },
   canEdit: { type: Boolean, default: false },
-  locked: { type: Boolean, default: false },
+  configPending: { type: Boolean, default: false },
   muted: { type: Boolean, default: false },
   /** Client-local: show left practice coach panel. */
   learnMode: { type: Boolean, default: false },
   /** Client-local: show FOLD/CHECK terminology callout flashes. */
   termHints: { type: Boolean, default: false },
+  /** Client-local: highlight the local hole cards for made hands above one pair. */
+  liveHandHint: { type: Boolean, default: true },
   config: { type: Object, required: true },
 })
 
@@ -22,6 +24,7 @@ const emit = defineEmits([
   'toggle-mute',
   'toggle-learn-mode',
   'toggle-term-hints',
+  'toggle-live-hand-hint',
 ])
 
 const draft = reactive({
@@ -36,8 +39,19 @@ const draft = reactive({
 })
 
 watch(
-  () => props.config,
-  (cfg) => {
+  () => [
+    props.config.deckMode,
+    props.config.smallBlind,
+    props.config.bigBlind,
+    props.config.buyIn,
+    props.config.plaqueValue,
+    props.config.actionSeconds,
+    props.config.timeBankSeconds,
+    props.config.showdownPace,
+    props.config.configPending,
+  ],
+  () => {
+    const cfg = props.config
     if (!cfg) return
     draft.deckMode = cfg.deckMode === 'short' ? 'short' : 'long'
     draft.smallBlind = cfg.smallBlind
@@ -48,7 +62,7 @@ watch(
     draft.timeBankSeconds = cfg.timeBankSeconds ?? 60
     draft.showdownPace = cfg.showdownPace ?? 'medium'
   },
-  { immediate: true, deep: true },
+  { immediate: true },
 )
 
 const autoDeal = computed(() => Boolean(props.config?.autoDeal))
@@ -64,7 +78,7 @@ const dirty = computed(
     draft.timeBankSeconds !== (props.config.timeBankSeconds ?? 60) ||
     draft.showdownPace !== (props.config.showdownPace ?? 'medium'),
 )
-const tableLocked = computed(() => !props.canEdit || props.locked)
+const tableLocked = computed(() => !props.canEdit)
 const showdownPaceHint = computed(() => {
   if (draft.showdownPace === 'fast') return '接近参考录像，通常约 5.5 秒后发下一手'
   if (draft.showdownPace === 'slow') return '留足时间读牌，通常约 9.5 秒后发下一手'
@@ -93,10 +107,12 @@ function save() {
       <header class="head">
         <div class="head-text">
           <h2>房间设置</h2>
-          <p v-if="locked" class="head-note">本手结算展示结束后才能修改牌桌参数</p>
+          <p v-if="configPending" class="head-note">参数已保存，本手继续使用原设置，下一手生效</p>
           <p v-else-if="!canEdit" class="head-note">只有房主可以改牌桌参数</p>
         </div>
-        <button type="button" class="ghost close" @click="emit('close')">关闭</button>
+        <button type="button" class="ghost close icon-close" aria-label="关闭设置" title="关闭" @click="emit('close')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
       </header>
 
       <div class="body">
@@ -287,6 +303,21 @@ function save() {
                 {{ termHints ? '开' : '关' }}
               </button>
             </div>
+            <div class="row">
+              <div class="row-text">
+                <p class="row-title">局内牌型高亮</p>
+                <p class="row-hint">{{ liveHandHint ? '两对及以上时高亮自己的 HUD 手牌' : '局内牌型高亮已关闭' }}</p>
+              </div>
+              <button
+                type="button"
+                class="toggle"
+                :class="{ on: liveHandHint }"
+                :aria-pressed="liveHandHint"
+                @click="emit('toggle-live-hand-hint', !liveHandHint)"
+              >
+                {{ liveHandHint ? '开' : '关' }}
+              </button>
+            </div>
           </div>
         </section>
       </div>
@@ -355,6 +386,11 @@ h2 {
 .close {
   flex: none;
   margin-top: -2px;
+  color: #f2f4ef;
+}
+
+.close svg {
+  stroke: #f2f4ef;
 }
 
 .body {
@@ -410,6 +446,16 @@ h2 {
   background: var(--bg);
   color: var(--text);
   font-size: 15px;
+}
+
+.field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 38px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a9c8d7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
+  background-position: right 12px center;
+  background-repeat: no-repeat;
+  background-size: 16px;
 }
 
 .field input:disabled,

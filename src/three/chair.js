@@ -2,14 +2,6 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { applyLowPowerModelRoot, enableSceneShadows } from './graphicsQuality.js'
 
-/**
- * Status tint on the whole armchair leather:
- * empty  — warm oxblood (invite / vacant)
- * taken  — deep espresso (occupied by others)
- * mine   — rice / off-white (own seat)
- */
-const LEATHER_COLORS = { empty: 0x6e3438, taken: 0x2a2420, mine: 0xe8e2d6 }
-
 /** Tuned in seat-layout lab with the enlarged felt. */
 export const CHAIR_SCALE = 1
 
@@ -76,8 +68,6 @@ export function createChair() {
 
   const materials = []
   const hitMeshes = []
-  let status = 'empty'
-  let hovered = false
   let showdownWinner = false
 
   // Invisible proxy so seats stay clickable before the GLB finishes loading.
@@ -90,17 +80,15 @@ export function createChair() {
   hitMeshes.push(proxy)
 
   function applyLeatherTint() {
-    const tint = new THREE.Color(showdownWinner ? 0x9a7428 : LEATHER_COLORS[status] ?? LEATHER_COLORS.empty)
-    const glow = showdownWinner ? 0x8a6418 : hovered && status === 'empty' ? 0x4a181c : 0
     for (const material of materials) {
-      if (material.color) material.color.copy(tint)
-      if (material.emissive) material.emissive.setHex(glow)
-      if (material.roughness != null) {
-        material.roughness = status === 'mine' ? 0.58 : 0.62
-      }
-      if (material.metalness != null) {
-        material.metalness = status === 'mine' ? 0.06 : 0.04
-      }
+      // The chair model carries a brown leather albedo map. Remove it so all
+      // seats render as a uniform gray instead of a gray tint over brown grain.
+      material.map = null
+      material.vertexColors = false
+      if ('emissiveMap' in material) material.emissiveMap = null
+      if (material.color) material.color.setHex(showdownWinner ? 0x9a7428 : 0x080b0e)
+      if (material.emissive) material.emissive.setHex(showdownWinner ? 0x8a6418 : 0x000000)
+      material.needsUpdate = true
     }
   }
 
@@ -122,9 +110,8 @@ export function createChair() {
   return {
     group,
     hitMeshes,
-    setStatus(nextStatus, nextHovered = false) {
-      status = nextStatus ?? 'empty'
-      hovered = Boolean(nextHovered)
+    setStatus(_nextStatus, _nextHovered = false) {
+      // Keep seat appearance identical for empty, occupied and local seats.
       applyLeatherTint()
     },
     setShowdownWinner(active) {

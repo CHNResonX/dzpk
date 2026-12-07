@@ -41,6 +41,17 @@ function audio() {
   return context
 }
 
+/** Shared context for UI speech so Safari can reuse the same gesture-unlocked audio session. */
+export function getAudioContext() {
+  return audio()
+}
+
+export function resumeAudioContext() {
+  const ctx = audio()
+  if (ctx && ctx.state !== 'running') ensureRunning(ctx).catch(() => {})
+  return ctx
+}
+
 function ensureRunning(ctx) {
   if (ctx.state === 'running') return Promise.resolve(ctx)
   return ctx.resume().then(() => ctx)

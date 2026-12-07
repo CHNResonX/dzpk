@@ -45,6 +45,8 @@ const EMPTY_ROOM_TTL_MS = 10 * 60 * 1000
 const BOT_THINK_MS = { min: HAND_PACE.botThinkMinMs, max: HAND_PACE.botThinkMaxMs }
 /** Idle gap between hands when not coming off a showdown tour. */
 const NEXT_HAND_MS = { idle: HAND_PACE.betweenHandsMs }
+/** Let players register a fold win and its chip payout before the next deal starts. */
+const FOLD_RESULT_HOLD_MS = 3200
 const AWAY_ACTION_MS = HAND_PACE.awayActMs
 const HEARTBEAT_MS = 30 * 1000
 const NAME_MAX_LENGTH = 12
@@ -83,6 +85,7 @@ function showdownTourBeatCounts(room) {
 
 /** Follow the client tour duration; only retain a short sync cushion. */
 function showdownNextHandDelay(room) {
+  if (room.hand?.result?.byFold) return FOLD_RESULT_HOLD_MS
   const { interact, rest } = showdownTourBeatCounts(room)
   const tourMs =
     interact + rest > 0
@@ -199,7 +202,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       socket.isAlive = true
     })
 
-    send(socket, { type: 'hello', shareUrls: getShareUrls() })
+    send(socket, { type: 'hello', shareUrls: getShareUrls(request) })
 
     // Run one message at a time. Overlapping presence + join was wiping session:
     // presence started with session=null and finished after join, writing null back.
@@ -655,6 +658,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   function dealNow(room) {
     clearNextHandWait(room)
     room.reconnectRestoreUsed = false
+    if (room.pendingConfig) {
+      room.config = { ...room.config, ...room.pendingConfig }
+      room.pendingConfig = null
+      for (const player of room.players.values()) syncPlayerPlaques(player, room)
+    }
     topUpBots(room)
     startHand(room, (size) => randomInt(size))
     // Hold shot clock until client hole deal + 咪牌 finish.
@@ -743,10 +751,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   function setConfig(room, patch = {}) {
-    if (isHandLive(room.hand) || room.hand.stage === 'showdown') {
-      throw new RoomError('本手结算展示结束后才能改设置')
-    }
-    const next = { ...room.config }
+    const deferUntilNextHand = isHandLive(room.hand) || room.hand.stage === 'showdown'
+    const next = { ...room.config, ...(room.pendingConfig ?? {}) }
     if (patch.deckMode != null) next.deckMode = normalizeDeckMode(patch.deckMode)
     if (patch.smallBlind != null) next.smallBlind = clampInt(patch.smallBlind, 1000, 50000)
     if (patch.bigBlind != null) next.bigBlind = clampInt(patch.bigBlind, next.smallBlind * 2, 100000)
@@ -760,8 +766,22 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (next.bigBlind < next.smallBlind * 2) next.bigBlind = next.smallBlind * 2
     // Plaque face must be buyable from a full buy-in tray.
     if (next.plaqueValue > next.buyIn) next.plaqueValue = normalizePlaqueValue(next.buyIn)
-    room.config = next
-    for (const player of room.players.values()) syncPlayerPlaques(player, room)
+    if (deferUntilNextHand) {
+      room.pendingConfig = {
+        deckMode: next.deckMode,
+        smallBlind: next.smallBlind,
+        bigBlind: next.bigBlind,
+        buyIn: next.buyIn,
+        plaqueValue: next.plaqueValue,
+        actionSeconds: next.actionSeconds,
+        timeBankSeconds: next.timeBankSeconds,
+        showdownPace: next.showdownPace,
+      }
+    } else {
+      room.config = next
+      room.pendingConfig = null
+      for (const player of room.players.values()) syncPlayerPlaques(player, room)
+    }
   }
 
   function clampInt(value, min, max) {
@@ -1061,6 +1081,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       button: -1,
       hand: emptyHand(),
       config: { ...DEFAULT_CONFIG },
+      pendingConfig: null,
       records: [],
       recordedHandId: null,
       cleanupTimer: null,
@@ -1101,7 +1122,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       mode: room.mode === 'bots' ? 'bots' : 'human',
       status: nextStatus,
       title: room.title || '',
-      config: room.config,
+      config: { ...room.config, ...room.pendingConfig },
       ...counts,
       meta: { hostId: room.hostId },
     })
@@ -1528,6 +1549,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       dealOrder: hand.dealOrder,
       game: {
         ...room.config,
+        pendingConfig: room.pendingConfig ? { ...room.pendingConfig } : null,
+        configPending: Boolean(room.pendingConfig),
         pot: potTotal(hand),
         pots: livePots(hand),
         currentBet: linger ? Math.max(...(hand.streetLingerBets ?? [0])) : hand.currentBet,
@@ -1644,7 +1667,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         mode: room.mode === 'bots' ? 'bots' : 'human',
         status: isHandLive(room.hand) ? 'live' : room.hand?.stage === 'showdown' ? 'live' : 'open',
         title: room.title || '',
-        config: room.config,
+        config: { ...room.config, ...room.pendingConfig },
         ...counts,
         meta: { hostId: room.hostId },
       })

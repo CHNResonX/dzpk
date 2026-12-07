@@ -1,4 +1,4 @@
-import { isMuted, unlockAudio } from './sfx.js'
+import { getAudioContext, isMuted, resumeAudioContext, unlockAudio } from './sfx.js'
 
 const FILE = {
   check: '/callouts/check.wav',
@@ -12,7 +12,12 @@ const FILE = {
 }
 
 const cache = new Map()
+const buffers = new Map()
+const bufferLoads = new Map()
 let current = null
+let currentSource = null
+let pendingSay = null
+let resumeListener = null
 
 /** Map Chinese seat action labels to the English table call, spoken phrase, and gloss. */
 export function calloutFor(lastAction) {
@@ -69,13 +74,98 @@ function clip(say) {
 /** Prefetch clips after the first gesture so the next action plays instantly. */
 export function unlockSpeech() {
   unlockAudio()
-  for (const say of Object.keys(FILE)) {
-    const audio = clip(say)
-    audio?.load()
+  const ctx = getAudioContext()
+  if (!ctx) {
+    for (const say of Object.keys(FILE)) clip(say)?.load()
+    return
   }
+  for (const say of Object.keys(FILE)) loadBuffer(say, ctx)
+  resumeAndFlush(ctx)
+}
+
+function resumeAndFlush(ctx) {
+  if (ctx.state === 'running') {
+    playPending(ctx)
+    return
+  }
+  if (!resumeListener) {
+    resumeListener = () => {
+      if (ctx.state !== 'running') return
+      ctx.removeEventListener('statechange', resumeListener)
+      resumeListener = null
+      playPending(ctx)
+    }
+    ctx.addEventListener('statechange', resumeListener)
+  }
+  resumeAudioContext()
+}
+
+function loadBuffer(say, ctx) {
+  if (buffers.has(say)) return Promise.resolve(buffers.get(say))
+  if (bufferLoads.has(say)) return bufferLoads.get(say)
+  const src = FILE[say]
+  if (!src) return Promise.resolve(null)
+  const loading = fetch(src)
+    .then((response) => {
+      if (!response.ok) throw new Error(`callout audio ${response.status}`)
+      return response.arrayBuffer()
+    })
+    .then((data) => ctx.decodeAudioData(data.slice(0)))
+    .then((buffer) => {
+      buffers.set(say, buffer)
+      return buffer
+    })
+    .catch(() => null)
+    .finally(() => bufferLoads.delete(say))
+  bufferLoads.set(say, loading)
+  return loading
+}
+
+function playBuffer(ctx, say, buffer) {
+  if (currentSource) {
+    try { currentSource.stop() } catch { /* already ended */ }
+  }
+  const source = ctx.createBufferSource()
+  const gain = ctx.createGain()
+  source.buffer = buffer
+  gain.gain.value = 1
+  source.connect(gain)
+  gain.connect(ctx.destination)
+  source.onended = () => {
+    if (currentSource === source) currentSource = null
+  }
+  currentSource = source
+  current = null
+  source.start()
+}
+
+function playPending(ctx) {
+  if (!pendingSay || ctx.state !== 'running') return
+  const say = pendingSay
+  const buffer = buffers.get(say)
+  if (!buffer) {
+    loadBuffer(say, ctx).then((loaded) => {
+      if (loaded && pendingSay === say) playPending(ctx)
+    })
+    return
+  }
+  pendingSay = null
+  playBuffer(ctx, say, buffer)
 }
 
 function playClip(say) {
+  const ctx = getAudioContext()
+  if (ctx) {
+    const buffer = buffers.get(say)
+    if (ctx.state === 'running' && buffer) {
+      playBuffer(ctx, say, buffer)
+      return true
+    }
+    pendingSay = say
+    if (ctx.state === 'running') loadBuffer(say, ctx).then(() => playPending(ctx))
+    else resumeAndFlush(ctx)
+    return true
+  }
   const audio = clip(say)
   if (!audio) return false
   try {
@@ -88,7 +178,7 @@ function playClip(say) {
     audio.currentTime = 0
     audio.volume = 1
     const play = audio.play()
-    if (play?.catch) play.catch(() => {})
+    if (play?.catch) play.catch(() => { pendingSay = say })
     return true
   } catch {
     return false
@@ -98,7 +188,7 @@ function playClip(say) {
 /** Speak NOW inside a click/space handler using pre-recorded English clips. */
 export function speakCalloutNow(say) {
   if (isMuted() || !say) return
-  unlockAudio()
+  unlockSpeech()
   playClip(say)
 }
 
@@ -109,6 +199,11 @@ export function speakCallout(say) {
 }
 
 export function stopSpeech() {
+  pendingSay = null
+  if (currentSource) {
+    try { currentSource.stop() } catch { /* already ended */ }
+    currentSource = null
+  }
   if (!current) return
   current.pause()
   current.currentTime = 0

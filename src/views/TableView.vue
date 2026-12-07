@@ -1,173 +1,236 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { SEAT_COUNT } from '../../shared/cards.js'
-import { DEFAULT_PLAQUE_VALUE, formatChipValue, looseChipValue } from '../../shared/chips.js'
-import { stopSpeech, unlockSpeech, speakCalloutNow, calloutForAction } from '../audio/callouts.js'
-import { isMuted, setMuted, unlockAudio } from '../audio/sfx.js'
-import ActionBar from '../components/ActionBar.vue'
-import ActionCallout from '../components/ActionCallout.vue'
-import CharacterPicker from '../components/CharacterPicker.vue'
-import CoachPanel from '../components/CoachPanel.vue'
-import SettingsPanel from '../components/SettingsPanel.vue'
-import { PrefKey, getFlag, setFlag } from '../prefs.js'
-import { useAuthStore } from '../stores/auth'
-import { useRoomStore } from '../stores/room'
-import { PokerScene } from '../three/PokerScene'
-import { usePanelOpen } from '../ui/panelOpen.js'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { SEAT_COUNT } from "../../shared/cards.js";
+import {
+  DEFAULT_PLAQUE_VALUE,
+  formatChipValue,
+  looseChipValue,
+} from "../../shared/chips.js";
+import { bestHand } from "../../shared/handEval.js";
+import {
+  stopSpeech,
+  unlockSpeech,
+  speakCalloutNow,
+  calloutForAction,
+} from "../audio/callouts.js";
+import { isMuted, setMuted, unlockAudio } from "../audio/sfx.js";
+import ActionBar from "../components/ActionBar.vue";
+import ActionCallout from "../components/ActionCallout.vue";
+import CharacterPicker from "../components/CharacterPicker.vue";
+import CoachPanel from "../components/CoachPanel.vue";
+import SettingsPanel from "../components/SettingsPanel.vue";
+import { PrefKey, getFlag, setFlag } from "../prefs.js";
+import { useAuthStore } from "../stores/auth";
+import { useRoomStore } from "../stores/room";
+import { PokerScene } from "../three/PokerScene";
+import { usePanelOpen } from "../ui/panelOpen.js";
 
-const route = useRoute()
-const router = useRouter()
-const auth = useAuthStore()
-const store = useRoomStore()
-const stageEl = ref(null)
-const joinError = ref('')
-const copied = ref(false)
-const leaveConfirmOpen = ref(false)
+const route = useRoute();
+const router = useRouter();
+const auth = useAuthStore();
+const store = useRoomStore();
+const stageEl = ref(null);
+const joinError = ref("");
+const copied = ref(false);
+const leaveConfirmOpen = ref(false);
+const recordDetail = ref(null);
 const showReconnectOverlay = computed(() => {
-  if (joinError.value || store.replaced || store.roomClosedReason || auth.kickNotice) return false
-  return Boolean(store.linkHint) || store.reconnecting || store.connection === 'connecting'
-})
+  if (
+    joinError.value ||
+    store.replaced ||
+    store.roomClosedReason ||
+    auth.kickNotice
+  )
+    return false;
+  return (
+    Boolean(store.linkHint) ||
+    store.reconnecting ||
+    store.connection === "connecting"
+  );
+});
 const reconnectLabel = computed(
-  () => store.linkHint || (store.room ? '正在重连牌桌…' : '正在进入牌桌…'),
-)
+  () => store.linkHint || (store.room ? "正在重连牌桌…" : "正在进入牌桌…")
+);
 // null = closed, { seat } = choosing before sitting, { seat: null } = changing character.
-const picking = ref(null)
-const muted = ref(isMuted())
-const learnMode = ref(getFlag(PrefKey.learnMode, false))
-const termHints = ref(getFlag(PrefKey.termHints, false))
-const rosterOpen = ref(false)
-const settingsOpen = ref(false)
-const exchangeOpen = ref(false)
-const exchangeCount = ref(1)
-const B_LONG_MS = 420
-let bKeyTimer = null
-let bLongFired = false
+const picking = ref(null);
+const muted = ref(isMuted());
+const learnMode = ref(getFlag(PrefKey.learnMode, false));
+const termHints = ref(getFlag(PrefKey.termHints, false));
+const liveHandHint = ref(getFlag(PrefKey.liveHandHint, true));
+const rosterOpen = ref(false);
+const settingsOpen = ref(false);
+const exchangeOpen = ref(false);
+const exchangeCount = ref(1);
+const B_LONG_MS = 420;
+let bKeyTimer = null;
+let bLongFired = false;
 /** Spectator camera seat; null = free bird's-eye. */
-const watchSeat = ref(null)
-const phoneLandscape = ref(false)
+const watchSeat = ref(null);
+const phoneLandscape = ref(false);
 /** Touch / small device that should play the table in landscape. */
-const touchGame = ref(false)
-const portraitPhone = ref(false)
-let landscapeMq = null
-let touchGameMq = null
-let portraitMq = null
-const showRotateGate = computed(() => touchGame.value && portraitPhone.value)
+const touchGame = ref(false);
+const portraitPhone = ref(false);
+let landscapeMq = null;
+let touchGameMq = null;
+let portraitMq = null;
+const showRotateGate = computed(() => touchGame.value && portraitPhone.value);
 /** Desktop roster body; default collapsed so it doesn't cover the table. */
-const { open: rosterPanelOpen, toggle: toggleRosterPanel } = usePanelOpen('roster', false)
-let scene = null
+const { open: rosterPanelOpen, toggle: toggleRosterPanel } = usePanelOpen(
+  "roster",
+  false
+);
+let scene = null;
 
 function setWatchSeat(seat) {
-  watchSeat.value = seat
-  scene?.setWatchSeat(seat)
+  watchSeat.value = seat;
+  scene?.setWatchSeat(seat);
 }
 
 function pct(rate) {
-  return `${Math.round((rate ?? 0) * 100)}%`
+  return `${Math.round((rate ?? 0) * 100)}%`;
 }
 
 function statsLine(stats) {
-  if (!stats?.hands) return ''
-  return `${stats.hands}手 · 入池 ${pct(stats.vpip)} · 加注 ${pct(stats.pfr)} · 赢 ${stats.wins}`
+  if (!stats?.hands) return "";
+  return `${stats.hands}手 · 入池 ${pct(stats.vpip)} · 加注 ${pct(
+    stats.pfr
+  )} · 赢 ${stats.wins}`;
 }
 
 function botStyleLabel(styleId) {
-  const style = botStyles.value.find((s) => s.id === styleId)
-  return style?.short || style?.name || '电脑'
+  const style = botStyles.value.find((s) => s.id === styleId);
+  return style?.short || style?.name || "电脑";
 }
 
 function positionOffset(seatIndex) {
-  const button = room.value?.button ?? -1
-  if (button < 0 || seatIndex == null) return -1
-  const live = new Set((room.value?.seats ?? []).filter((s) => s.inHand).map((s) => s.index))
-  if (!live.has(seatIndex)) return -1
-  let offset = 0
+  const button = room.value?.button ?? -1;
+  if (button < 0 || seatIndex == null) return -1;
+  const live = new Set(
+    (room.value?.seats ?? []).filter((s) => s.inHand).map((s) => s.index)
+  );
+  if (!live.has(seatIndex)) return -1;
+  let offset = 0;
   for (let step = 0; step < SEAT_COUNT; step++) {
-    const index = (button + step) % SEAT_COUNT
-    if (!live.has(index)) continue
-    if (index === seatIndex) return offset
-    offset++
+    const index = (button + step) % SEAT_COUNT;
+    if (!live.has(index)) continue;
+    if (index === seatIndex) return offset;
+    offset++;
   }
-  return -1
+  return -1;
 }
 
 function toggleMute() {
-  muted.value = !muted.value
-  setMuted(muted.value)
-  if (muted.value) stopSpeech()
+  muted.value = !muted.value;
+  setMuted(muted.value);
+  if (muted.value) stopSpeech();
   else {
-    unlockAudio()
-    unlockSpeech()
+    unlockAudio();
+    unlockSpeech();
   }
 }
 
 function setLearnMode(on) {
-  learnMode.value = Boolean(on)
-  setFlag(PrefKey.learnMode, learnMode.value)
+  learnMode.value = Boolean(on);
+  setFlag(PrefKey.learnMode, learnMode.value);
 }
 
 function setTermHints(on) {
-  termHints.value = Boolean(on)
-  setFlag(PrefKey.termHints, termHints.value)
+  termHints.value = Boolean(on);
+  setFlag(PrefKey.termHints, termHints.value);
+}
+
+function setLiveHandHint(on) {
+  liveHandHint.value = Boolean(on);
+  setFlag(PrefKey.liveHandHint, liveHandHint.value);
+  pushToScene();
 }
 
 function act(action) {
-  unlockAudio()
+  unlockAudio();
   // Must speak synchronously in this click/space handler or the browser mutes it.
-  const callout = calloutForAction(action, game.value?.legal)
-  if (callout) speakCalloutNow(callout.say)
-  else unlockSpeech()
-  store.act(action)
+  const callout = calloutForAction(action, game.value?.legal);
+  if (callout) speakCalloutNow(callout.say);
+  else unlockSpeech();
+  store.act(action);
 }
 
 function unlockOnGesture() {
-  unlockAudio()
-  unlockSpeech()
-  if (showRotateGate.value || touchGame.value) lockLandscape()
+  unlockAudio();
+  unlockSpeech();
+  if (showRotateGate.value || touchGame.value) lockLandscape();
 }
 
-const code = computed(() => String(route.params.code))
-const room = computed(() => store.room)
-const stage = computed(() => room.value?.stage ?? 'idle')
-const seated = computed(() => room.value?.seats.filter((s) => s.playerId) ?? [])
-const handLive = computed(() => stage.value !== 'idle' && stage.value !== 'showdown')
-const game = computed(() => room.value?.game ?? null)
+const code = computed(() => String(route.params.code));
+const room = computed(() => store.room);
+const stage = computed(() => room.value?.stage ?? "idle");
+const seated = computed(
+  () => room.value?.seats.filter((s) => s.playerId) ?? []
+);
+const handLive = computed(
+  () => stage.value !== "idle" && stage.value !== "showdown"
+);
+const game = computed(() => room.value?.game ?? null);
+const settingsConfig = computed(() =>
+  game.value
+    ? {
+        ...game.value,
+        ...(game.value.pendingConfig ?? {}),
+        configPending: Boolean(game.value.pendingConfig),
+      }
+    : null
+);
 const streetPauseHint = computed(() => {
-  const pause = game.value?.streetPause
-  if (pause === 'bets') return '看清下注…'
-  if (pause === 'deal') return '即将发牌…'
-  if (pause === 'showdown') return '即将摊牌…'
-  return ''
-})
-const mySeatState = computed(() => (store.mySeat === null ? null : room.value?.seats[store.mySeat]))
-const plaqueValue = computed(() => game.value?.plaqueValue ?? DEFAULT_PLAQUE_VALUE)
+  const pause = game.value?.streetPause;
+  if (pause === "bets") return "看清下注…";
+  if (pause === "deal") return "即将发牌…";
+  if (pause === "showdown") return "即将摊牌…";
+  return "";
+});
+const mySeatState = computed(() =>
+  store.mySeat === null ? null : room.value?.seats[store.mySeat]
+);
+const plaqueValue = computed(
+  () => game.value?.plaqueValue ?? DEFAULT_PLAQUE_VALUE
+);
 const myLoose = computed(() =>
   mySeatState.value
-    ? looseChipValue(mySeatState.value.stack, mySeatState.value.plaques, plaqueValue.value)
-    : 0,
-)
-const myPlaques = computed(() => mySeatState.value?.plaques ?? 0)
-const canBuyPlaques = computed(() => Math.floor(myLoose.value / plaqueValue.value))
+    ? looseChipValue(
+        mySeatState.value.stack,
+        mySeatState.value.plaques,
+        plaqueValue.value
+      )
+    : 0
+);
+const myPlaques = computed(() => mySeatState.value?.plaques ?? 0);
+const canBuyPlaques = computed(() =>
+  Math.floor(myLoose.value / plaqueValue.value)
+);
 const canExchange = computed(() => {
-  if (!mySeatState.value) return false
-  if (handLive.value && mySeatState.value.inHand) return false
-  return true
-})
-const plaqueLabel = computed(() => formatChipValue(plaqueValue.value))
-const legal = computed(() => game.value?.legal ?? null)
+  if (!mySeatState.value) return false;
+  if (handLive.value && mySeatState.value.inHand) return false;
+  return true;
+});
+const plaqueLabel = computed(() => formatChipValue(plaqueValue.value));
+const legal = computed(() => game.value?.legal ?? null);
 const actionTurnToken = computed(
-  () => `${room.value?.handId ?? 0}:${game.value?.actionDeadline ?? game.value?.toAct ?? -1}`,
-)
+  () =>
+    `${room.value?.handId ?? 0}:${
+      game.value?.actionDeadline ?? game.value?.toAct ?? -1
+    }`
+);
 const canRebuy = computed(() => {
-  const seat = mySeatState.value
-  if (!seat || !game.value) return false
-  return seat.stack < game.value.bigBlind && !(handLive.value && seat.inHand)
-})
+  const seat = mySeatState.value;
+  if (!seat || !game.value) return false;
+  return seat.stack < game.value.bigBlind && !(handLive.value && seat.inHand);
+});
 const coach = computed(() => {
-  const seat = mySeatState.value
-  if (!handLive.value || !seat?.inHand || seat.cards.length !== 2) return null
-  const opponents = room.value.seats.filter((s) => s.playerId && s.inHand && s.index !== seat.index).length
-  const seatCount = opponents + 1
+  const seat = mySeatState.value;
+  if (!handLive.value || !seat?.inHand || seat.cards.length !== 2) return null;
+  const opponents = room.value.seats.filter(
+    (s) => s.playerId && s.inHand && s.index !== seat.index
+  ).length;
+  const seatCount = opponents + 1;
   return {
     hole: seat.cards,
     board: room.value.board,
@@ -177,10 +240,12 @@ const coach = computed(() => {
     deckMode: game.value.deckMode,
     positionOffset: positionOffset(seat.index),
     seatCount,
-  }
-})
-const botStyles = computed(() => game.value?.botStyles ?? [])
-const myAvatar = computed(() => (store.me?.avatar?.characterId ? store.me.avatar : null))
+  };
+});
+const botStyles = computed(() => game.value?.botStyles ?? []);
+const myAvatar = computed(() =>
+  store.me?.avatar?.characterId ? store.me.avatar : null
+);
 const showDeal = computed(
   () =>
     !!(
@@ -188,154 +253,216 @@ const showDeal = computed(
       !handLive.value &&
       !game.value?.autoDeal &&
       seated.value.filter((s) => s.stack > 0).length >= 2
-    ),
-)
+    )
+);
 const showSeatSide = computed(
-  () => store.mySeat !== null || watchSeat.value !== null || showDeal.value || canRebuy.value,
-)
-const showChipPlayHud = computed(
-  () => store.mySeat !== null && (mySeatState.value?.stack ?? 0) > 0,
-)
-const shuffleLabel = ref('洗牌')
-const shuffleTitle = ref('两摞交替叠成一摞（F / H）')
-const shuffleDisabled = ref(false)
+  () =>
+    store.mySeat !== null ||
+    watchSeat.value !== null ||
+    showDeal.value ||
+    canRebuy.value
+);
+const showChipPlayHud = computed(() => store.mySeat !== null);
+const shuffleLabel = ref("洗码");
+const shuffleTitle = ref("筹码洗码动画（F / H）");
+const shuffleDisabled = ref(false);
+
+const recordCardLabel = (code) => {
+  if (!code || code.length < 2) return "";
+  const rank = code[0] === "T" ? "10" : code[0];
+  const suit = { s: "♠", h: "♥", d: "♦", c: "♣" }[code[1]] ?? "";
+  return `${rank}${suit}`;
+};
+const recordCardIsRed = (code) => code?.[1] === "h" || code?.[1] === "d";
+
+function recordSummary(entry) {
+  return (entry.pots ?? [])
+    .map(
+      (pot) =>
+        `${(pot.winners ?? [])
+          .map((winner) => winner.name)
+          .join("、")} +${formatChipValue(pot.amount)}`
+    )
+    .join(" · ");
+}
+
+function openRecordDetail(entry) {
+  recordDetail.value = entry;
+}
+
+function recentRecordPlayers(entry) {
+  return (entry.players ?? [])
+    .map((player, index) => {
+      const made =
+        !player.folded && player.holeCards?.length === 2
+          ? bestHand(
+              [...player.holeCards, ...(entry.board ?? [])],
+              room.value?.config?.deckMode
+            )
+          : null;
+      return { player, index, score: made?.score ?? null };
+    })
+    .sort((a, b) => {
+      if (a.player.folded !== b.player.folded) return a.player.folded ? 1 : -1;
+      if (a.score !== null && b.score !== null && a.score !== b.score)
+        return b.score - a.score;
+      if (a.score !== null && b.score === null) return -1;
+      if (a.score === null && b.score !== null) return 1;
+      return a.index - b.index;
+    })
+    .map(({ player }) => player);
+}
 
 function doChipShuffle() {
-  if (store.mySeat === null || !scene) return
-  scene.playChipShuffle(store.mySeat, false)
+  if (store.mySeat === null || !scene) return;
+  scene.playChipShuffle(store.mySeat, false);
 }
 
 function doChipTidy() {
-  if (store.mySeat === null || !scene) return
-  scene.playChipTidy(store.mySeat)
+  if (store.mySeat === null || !scene) return;
+  scene.playChipTidy(store.mySeat);
 }
 
 function pushToScene() {
-  if (!scene || !room.value) return
+  if (!scene || !room.value) return;
   scene.update({
     ...room.value,
+    game: { ...room.value.game, liveHandHint: liveHandHint.value },
     mySeat: store.mySeat,
     clockOffset: store.clockOffset,
-  })
+  });
 }
 
-watch(room, pushToScene)
+watch(room, pushToScene);
 
 watch(
   () => store.chipPlayEvent,
   (event) => {
-    if (!event || !scene) return
-    scene.applyRemoteChipPlay(event)
-  },
-)
+    if (!event || !scene) return;
+    scene.applyRemoteChipPlay(event);
+  }
+);
 
 watch(
   () => store.mySeat,
   (seat) => {
-    if (seat !== null && watchSeat.value !== null) setWatchSeat(null)
-  },
-)
+    if (seat !== null && watchSeat.value !== null) setWatchSeat(null);
+  }
+);
 
 function pickCharacter(characterId) {
-  const { seat } = picking.value
-  picking.value = null
-  if (seat === null) store.chooseCharacter(characterId)
-  else store.sit(seat, characterId)
+  const { seat } = picking.value;
+  picking.value = null;
+  if (seat === null) store.chooseCharacter(characterId);
+  else store.sit(seat, characterId);
 }
 
 function openExchange() {
-  if (store.mySeat === null) return
-  exchangeCount.value = Math.max(1, canBuyPlaques.value || myPlaques.value || 1)
-  exchangeOpen.value = true
+  if (store.mySeat === null) return;
+  exchangeCount.value = Math.max(
+    1,
+    canBuyPlaques.value || myPlaques.value || 1
+  );
+  exchangeOpen.value = true;
 }
 
 function buyPlaques() {
-  const n = Math.max(1, Math.min(exchangeCount.value, canBuyPlaques.value))
-  if (n <= 0) return
-  store.exchangePlaques(n)
+  const n = Math.max(1, Math.min(exchangeCount.value, canBuyPlaques.value));
+  if (n <= 0) return;
+  store.exchangePlaques(n);
 }
 
 function breakPlaques() {
-  const n = Math.max(1, Math.min(exchangeCount.value, myPlaques.value))
-  if (n <= 0) return
-  store.exchangePlaques(-n)
+  const n = Math.max(1, Math.min(exchangeCount.value, myPlaques.value));
+  if (n <= 0) return;
+  store.exchangePlaques(-n);
 }
 
 /** 全部零钱 → 方形大面额 */
 function exchangeAllLarge() {
-  if (!canExchange.value || canBuyPlaques.value < 1) return
-  store.exchangePlaques(canBuyPlaques.value)
+  if (!canExchange.value || canBuyPlaques.value < 1) return;
+  store.exchangePlaques(canBuyPlaques.value);
 }
 
 /** 全部方形 → 圆形小面额 */
 function exchangeAllSmall() {
-  if (!canExchange.value || myPlaques.value < 1) return
-  store.exchangePlaques(-myPlaques.value)
+  if (!canExchange.value || myPlaques.value < 1) return;
+  store.exchangePlaques(-myPlaques.value);
 }
 
 /**
  * 短按 B：有零钱能换大就全部换大；否则有方形就全部拆小。
  */
 function quickExchangeByB() {
-  if (store.mySeat === null || !canExchange.value) return
-  if (canBuyPlaques.value > 0) exchangeAllLarge()
-  else if (myPlaques.value > 0) exchangeAllSmall()
+  if (store.mySeat === null || !canExchange.value) return;
+  if (canBuyPlaques.value > 0) exchangeAllLarge();
+  else if (myPlaques.value > 0) exchangeAllSmall();
 }
 
 function isTypingTarget(target) {
-  const tag = target?.tagName
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable
+  const tag = target?.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target?.isContentEditable
+  );
 }
 
 function onExchangeKeyDown(event) {
-  if (event.key !== 'b' && event.key !== 'B') return
-  if (isTypingTarget(event.target)) return
-  if (store.mySeat === null) return
-  if (event.repeat) return
-  event.preventDefault()
-  bLongFired = false
-  clearTimeout(bKeyTimer)
+  if (event.key !== "b" && event.key !== "B") return;
+  if (isTypingTarget(event.target)) return;
+  if (store.mySeat === null) return;
+  if (event.repeat) return;
+  event.preventDefault();
+  bLongFired = false;
+  clearTimeout(bKeyTimer);
   bKeyTimer = setTimeout(() => {
-    bLongFired = true
-    openExchange()
-  }, B_LONG_MS)
+    bLongFired = true;
+    openExchange();
+  }, B_LONG_MS);
 }
 
 function onExchangeKeyUp(event) {
-  if (event.key !== 'b' && event.key !== 'B') return
-  clearTimeout(bKeyTimer)
-  bKeyTimer = null
+  if (event.key !== "b" && event.key !== "B") return;
+  clearTimeout(bKeyTimer);
+  bKeyTimer = null;
   if (bLongFired) {
-    bLongFired = false
-    return
+    bLongFired = false;
+    return;
   }
-  if (isTypingTarget(event.target)) return
-  if (store.mySeat === null) return
-  event.preventDefault()
-  quickExchangeByB()
+  if (isTypingTarget(event.target)) return;
+  if (store.mySeat === null) return;
+  event.preventDefault();
+  quickExchangeByB();
 }
 
 function syncPhoneLandscape() {
   // Landscape chrome: short landscape, or any landscape on a touch phone/tablet.
   phoneLandscape.value = !!(
     landscapeMq?.matches ||
-    (touchGameMq?.matches && window.matchMedia('(orientation: landscape)').matches)
-  )
+    (touchGameMq?.matches &&
+      window.matchMedia("(orientation: landscape)").matches)
+  );
 }
 
 function syncTouchGame() {
-  touchGame.value = !!touchGameMq?.matches
-  if (touchGame.value) applyMobileFullscreenShell()
-  syncPhoneLandscape()
+  touchGame.value = !!touchGameMq?.matches;
+  document.documentElement.classList.toggle(
+    "mobile-table-lock",
+    touchGame.value
+  );
+  if (touchGame.value) applyMobileFullscreenShell();
+  syncPhoneLandscape();
 }
 
 function syncPortraitPhone() {
-  portraitPhone.value = !!portraitMq?.matches
+  portraitPhone.value = !!portraitMq?.matches;
 }
 
 async function lockLandscape() {
   try {
-    await screen.orientation?.lock?.('landscape')
+    await screen.orientation?.lock?.("landscape");
   } catch {
     // iOS / insecure context: lock unsupported — rotate gate covers this.
   }
@@ -343,195 +470,206 @@ async function lockLandscape() {
 
 function unlockOrientation() {
   try {
-    screen.orientation?.unlock?.()
+    screen.orientation?.unlock?.();
   } catch {
     // ignore
   }
 }
 
 /** True while native FS or our immersive fallback is on. */
-const fullscreen = ref(false)
+const fullscreen = ref(false);
 /** CSS fallback when Fullscreen API is missing (common on iOS Safari). */
-const immersive = ref(false)
-const fullscreenNote = ref('')
-let fullscreenNoteTimer = null
+const immersive = ref(false);
+const fullscreenNote = ref("");
+let fullscreenNoteTimer = null;
 
 function applyMobileFullscreenShell() {
-  if (!touchGame.value) return
-  immersive.value = true
-  fullscreen.value = true
+  if (!touchGame.value) return;
+  immersive.value = true;
+  fullscreen.value = true;
 }
 
 function syncFullscreen() {
-  const native = !!(document.fullscreenElement || document.webkitFullscreenElement)
+  const native = !!(
+    document.fullscreenElement || document.webkitFullscreenElement
+  );
   if (touchGame.value) {
     // Mobile stays immersive even if native FS is unavailable / exits.
-    immersive.value = true
-    fullscreen.value = true
-    return
+    immersive.value = true;
+    fullscreen.value = true;
+    return;
   }
-  if (!native) immersive.value = false
-  fullscreen.value = native || immersive.value
+  if (!native) immersive.value = false;
+  fullscreen.value = native || immersive.value;
 }
 
 function flashFullscreenNote(text) {
-  fullscreenNote.value = text
-  clearTimeout(fullscreenNoteTimer)
+  fullscreenNote.value = text;
+  clearTimeout(fullscreenNoteTimer);
   fullscreenNoteTimer = setTimeout(() => {
-    fullscreenNote.value = ''
-  }, 2600)
+    fullscreenNote.value = "";
+  }, 2600);
 }
 
 async function enterFullscreen() {
-  const el = document.documentElement
-  let nativeOk = false
+  const el = document.documentElement;
+  let nativeOk = false;
   try {
-    const req = el.requestFullscreen || el.webkitRequestFullscreen
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
     if (req) {
-      const result = req.call(el, { navigationUI: 'hide' })
-      if (result?.then) await result
-      nativeOk = !!(document.fullscreenElement || document.webkitFullscreenElement)
+      const result = req.call(el, { navigationUI: "hide" });
+      if (result?.then) await result;
+      nativeOk = !!(
+        document.fullscreenElement || document.webkitFullscreenElement
+      );
     }
   } catch {
-    nativeOk = false
+    nativeOk = false;
   }
   // iOS Safari usually blocks document fullscreen — keep a fixed immersive shell.
-  immersive.value = !nativeOk
-  fullscreen.value = nativeOk || immersive.value
-  await lockLandscape()
+  immersive.value = !nativeOk;
+  fullscreen.value = nativeOk || immersive.value;
+  await lockLandscape();
   if (!nativeOk && touchGame.value) {
-    flashFullscreenNote('已沉浸显示；iPhone 可「分享 → 添加到主屏幕」获得更接近全屏')
+    flashFullscreenNote(
+      "已沉浸显示；iPhone 可「分享 → 添加到主屏幕」获得更接近全屏"
+    );
   }
 }
 
 async function exitFullscreen() {
   try {
     if (document.fullscreenElement || document.webkitFullscreenElement) {
-      const exit = document.exitFullscreen || document.webkitExitFullscreen
-      const result = exit?.call(document)
-      if (result?.then) await result
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      const result = exit?.call(document);
+      if (result?.then) await result;
     }
   } catch {
     // ignore
   }
   if (touchGame.value) {
-    applyMobileFullscreenShell()
-    return
+    applyMobileFullscreenShell();
+    return;
   }
-  immersive.value = false
-  fullscreen.value = false
-  unlockOrientation()
+  immersive.value = false;
+  fullscreen.value = false;
+  unlockOrientation();
 }
 
 /** Rotate-gate CTA: try landscape lock + fullscreen in one tap. */
 async function enterLandscapePlay() {
-  await enterFullscreen()
+  await enterFullscreen();
 }
 
 onMounted(async () => {
-  document.addEventListener('fullscreenchange', syncFullscreen)
-  document.addEventListener('webkitfullscreenchange', syncFullscreen)
-  landscapeMq = window.matchMedia('(orientation: landscape) and (max-height: 600px)')
-  touchGameMq = window.matchMedia('(hover: none) and (max-width: 1100px), (max-width: 720px)')
-  portraitMq = window.matchMedia('(orientation: portrait)')
-  syncTouchGame()
-  syncPortraitPhone()
-  syncPhoneLandscape()
-  landscapeMq.addEventListener?.('change', syncPhoneLandscape)
-  landscapeMq.addListener?.(syncPhoneLandscape)
-  touchGameMq.addEventListener?.('change', syncTouchGame)
-  touchGameMq.addListener?.(syncTouchGame)
-  portraitMq.addEventListener?.('change', syncPortraitPhone)
-  portraitMq.addListener?.(syncPortraitPhone)
-  lockLandscape()
+  document.addEventListener("fullscreenchange", syncFullscreen);
+  document.addEventListener("webkitfullscreenchange", syncFullscreen);
+  landscapeMq = window.matchMedia(
+    "(orientation: landscape) and (max-height: 600px)"
+  );
+  touchGameMq = window.matchMedia(
+    "(hover: none) and (max-width: 1100px), (max-width: 720px)"
+  );
+  portraitMq = window.matchMedia("(orientation: portrait)");
+  syncTouchGame();
+  syncPortraitPhone();
+  syncPhoneLandscape();
+  landscapeMq.addEventListener?.("change", syncPhoneLandscape);
+  landscapeMq.addListener?.(syncPhoneLandscape);
+  touchGameMq.addEventListener?.("change", syncTouchGame);
+  touchGameMq.addListener?.(syncTouchGame);
+  portraitMq.addEventListener?.("change", syncPortraitPhone);
+  portraitMq.addListener?.(syncPortraitPhone);
+  lockLandscape();
 
   scene = new PokerScene(stageEl.value, {
     onSeatClick: (seat) => {
       // Already seated: move to the empty chair (keep character). Stand is only to leave.
       if (store.mySeat !== null) {
-        store.sit(seat)
-        return
+        store.sit(seat);
+        return;
       }
-      picking.value = { seat }
+      picking.value = { seat };
     },
     onWatchSeat: (seat) => {
-      watchSeat.value = seat
+      watchSeat.value = seat;
     },
     onChipPlay: ({ action, reverse, rows, layoutSalt }) =>
       store.chipPlay(action, { reverse, rows, layoutSalt }),
     onShuffleUi: ({ label, title, disabled }) => {
-      shuffleLabel.value = label
-      shuffleTitle.value = title
-      shuffleDisabled.value = disabled
+      shuffleLabel.value = label;
+      shuffleTitle.value = title;
+      shuffleDisabled.value = disabled;
     },
-  })
-  pushToScene()
-  window.addEventListener('keydown', onExchangeKeyDown)
-  window.addEventListener('keyup', onExchangeKeyUp)
+  });
+  pushToScene();
+  window.addEventListener("keydown", onExchangeKeyDown);
+  window.addEventListener("keyup", onExchangeKeyUp);
 
   if (!store.playerName) {
-    router.replace({ name: 'lobby', query: { code: code.value } })
-    return
+    router.replace({ name: "lobby", query: { code: code.value } });
+    return;
   }
   // Always join on mount so the socket session matches this page after refresh.
   try {
-    await store.joinRoom(code.value, store.playerName)
+    await store.joinRoom(code.value, store.playerName);
   } catch (e) {
-    joinError.value = e.message
+    joinError.value = e.message;
   }
-})
+});
 
 onBeforeUnmount(() => {
-  document.removeEventListener('fullscreenchange', syncFullscreen)
-  document.removeEventListener('webkitfullscreenchange', syncFullscreen)
-  landscapeMq?.removeEventListener?.('change', syncPhoneLandscape)
-  landscapeMq?.removeListener?.(syncPhoneLandscape)
-  touchGameMq?.removeEventListener?.('change', syncTouchGame)
-  touchGameMq?.removeListener?.(syncTouchGame)
-  portraitMq?.removeEventListener?.('change', syncPortraitPhone)
-  portraitMq?.removeListener?.(syncPortraitPhone)
-  landscapeMq = null
-  touchGameMq = null
-  portraitMq = null
-  unlockOrientation()
-  clearTimeout(bKeyTimer)
-  window.removeEventListener('keydown', onExchangeKeyDown)
-  window.removeEventListener('keyup', onExchangeKeyUp)
-  clearTimeout(fullscreenNoteTimer)
-  fullscreenNoteTimer = null
-  immersive.value = false
-  scene?.dispose()
-  scene = null
-})
+  document.documentElement.classList.remove("mobile-table-lock");
+  document.removeEventListener("fullscreenchange", syncFullscreen);
+  document.removeEventListener("webkitfullscreenchange", syncFullscreen);
+  landscapeMq?.removeEventListener?.("change", syncPhoneLandscape);
+  landscapeMq?.removeListener?.(syncPhoneLandscape);
+  touchGameMq?.removeEventListener?.("change", syncTouchGame);
+  touchGameMq?.removeListener?.(syncTouchGame);
+  portraitMq?.removeEventListener?.("change", syncPortraitPhone);
+  portraitMq?.removeListener?.(syncPortraitPhone);
+  landscapeMq = null;
+  touchGameMq = null;
+  portraitMq = null;
+  unlockOrientation();
+  clearTimeout(bKeyTimer);
+  window.removeEventListener("keydown", onExchangeKeyDown);
+  window.removeEventListener("keyup", onExchangeKeyUp);
+  clearTimeout(fullscreenNoteTimer);
+  fullscreenNoteTimer = null;
+  immersive.value = false;
+  scene?.dispose();
+  scene = null;
+});
 
 async function copyInvite() {
-  const text = code.value
+  const text = code.value;
   try {
-    await navigator.clipboard.writeText(text)
-    copied.value = true
-    setTimeout(() => (copied.value = false), 1500)
+    await navigator.clipboard.writeText(text);
+    copied.value = true;
+    setTimeout(() => (copied.value = false), 1500);
   } catch {
-    window.prompt('复制牌桌编号', text)
+    window.prompt("复制牌桌编号", text);
   }
 }
 
 function askLeave() {
-  leaveConfirmOpen.value = true
+  leaveConfirmOpen.value = true;
 }
 
 function leave() {
-  leaveConfirmOpen.value = false
-  exitFullscreen()
-  store.leaveRoom()
-  router.push({ name: 'lobby' })
+  leaveConfirmOpen.value = false;
+  exitFullscreen();
+  store.leaveRoom();
+  router.push({ name: "lobby" });
 }
 
 function addRandomBot() {
-  store.addBot()
+  store.addBot();
 }
 
 function dealManual() {
-  store.startHand()
+  store.startHand();
 }
 </script>
 
@@ -549,21 +687,28 @@ function dealManual() {
   >
     <div ref="stageEl" class="stage" />
 
-    <div v-if="showRotateGate" class="rotate-gate" role="dialog" aria-label="请横屏">
+    <div
+      v-if="showRotateGate"
+      class="rotate-gate"
+      role="dialog"
+      aria-label="请横屏"
+    >
       <p class="rotate-icon" aria-hidden="true">↻</p>
       <strong>请横屏游玩</strong>
       <p>牌桌为横屏设计，把手机转过来即可继续。</p>
-      <button type="button" class="primary" @click="enterLandscapePlay">横屏游玩</button>
-      <button type="button" class="ghost" @click="lockLandscape">已横屏 / 再试一次</button>
+      <button type="button" class="primary" @click="enterLandscapePlay">
+        横屏游玩
+      </button>
+      <button type="button" class="ghost" @click="lockLandscape">
+        已横屏 / 再试一次
+      </button>
     </div>
 
-    <p v-if="fullscreenNote" class="toast fullscreen-toast" role="status">{{ fullscreenNote }}</p>
+    <p v-if="fullscreenNote" class="toast fullscreen-toast" role="status">
+      {{ fullscreenNote }}
+    </p>
 
     <header class="hud hud-top">
-      <button v-if="room" type="button" class="ghost roster-toggle" @click="rosterOpen = !rosterOpen">
-        <span class="full">名单 {{ seated.length }}/9</span>
-        <span class="short">名单</span>
-      </button>
       <div class="top-actions">
         <button
           v-if="room"
@@ -581,44 +726,27 @@ function dealManual() {
           title="设置"
           @click="settingsOpen = true"
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-            />
-            <path
-              d="M19.4 13a7.7 7.7 0 0 0 .1-2l2-1.2-2-3.4-2.3.6a7.5 7.5 0 0 0-1.7-1L15 3.5h-4l-.5 2.5a7.5 7.5 0 0 0-1.7 1L6.5 6.4l-2 3.4 2 1.2a7.7 7.7 0 0 0 0 2l-2 1.2 2 3.4 2.3-.6a7.5 7.5 0 0 0 1.7 1l.5 2.5h4l.5-2.5a7.5 7.5 0 0 0 1.7-1l2.3.6 2-3.4-2-1.2Z"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linejoin="round"
-            />
-          </svg>
+          <span
+            class="toolbar-icon toolbar-icon-setting"
+            aria-hidden="true"
+          ></span>
         </button>
-        <button type="button" class="icon-btn" aria-label="离开房间" title="离开房间" @click="askLeave">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M14 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4M14 5v14"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <path
-              d="M11 12H3M6 8.5 2.5 12 6 15.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="离开房间"
+          title="离开房间"
+          @click="askLeave"
+        >
+          <span
+            class="toolbar-icon toolbar-icon-exit"
+            aria-hidden="true"
+          ></span>
         </button>
       </div>
-      <p v-if="streetPauseHint" class="street-pause" aria-live="polite">{{ streetPauseHint }}</p>
+      <p v-if="streetPauseHint" class="street-pause" aria-live="polite">
+        {{ streetPauseHint }}
+      </p>
     </header>
 
     <div class="hud room-chip room-chip-br">
@@ -627,10 +755,25 @@ function dealManual() {
         <span class="short">牌桌:</span>
       </span>
       <strong class="room-code">{{ code }}</strong>
-      <button type="button" class="ghost room-copy" @click="copyInvite">
-        {{ copied ? '已复制' : '复制' }}
+      <button
+        type="button"
+        class="icon-btn room-copy"
+        style="background: none; border: none; padding: 0; margin: 0"
+        aria-label="复制牌桌编号"
+        title="复制牌桌编号"
+        @click="copyInvite"
+      >
+        <span class="toolbar-icon toolbar-icon-copy" aria-hidden="true"></span>
       </button>
     </div>
+    <button
+      v-if="room"
+      type="button"
+      class="ghost roster-toggle"
+      @click="rosterOpen = !rosterOpen"
+    >
+      名单
+    </button>
 
     <button
       v-if="rosterOpen"
@@ -639,38 +782,72 @@ function dealManual() {
       aria-label="关闭名单"
       @click="rosterOpen = false"
     />
-    <aside v-if="room" class="hud roster" :class="{ open: rosterOpen, collapsed: !rosterPanelOpen }">
+    <aside
+      v-if="room"
+      class="hud roster"
+      :class="{ open: rosterOpen, collapsed: !rosterPanelOpen }"
+    >
       <div class="roster-head">
-        <button type="button" class="roster-collapse" @click="toggleRosterPanel">
-          在座 {{ seated.length }} / 9
-          <span class="chev">{{ rosterPanelOpen ? '收起' : '展开' }}</span>
+        <button
+          type="button"
+          class="roster-collapse"
+          :aria-expanded="rosterPanelOpen"
+          :title="rosterPanelOpen ? '收起名单' : '展开在座名单'"
+          @click="toggleRosterPanel"
+        >
+          <span class="roster-heading-desktop">{{ rosterPanelOpen ? "收起名单" : `在座 ${seated.length} / 9` }}</span>
+          <span class="roster-heading-mobile">名单</span>
         </button>
-        <button type="button" class="ghost roster-close" @click="rosterOpen = false">关闭</button>
+        <button
+          type="button"
+          class="ghost roster-close icon-close"
+          aria-label="关闭名单"
+          title="关闭"
+          @click="rosterOpen = false"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
       </div>
       <div v-if="rosterPanelOpen || rosterOpen" class="roster-scroll">
+        <button
+          v-if="room.canControl && seated.length < 9"
+          type="button"
+          class="ghost add-bot"
+          @click="addRandomBot"
+        >
+          + 加电脑
+        </button>
         <ul class="roster-list">
-          <li v-for="seat in seated" :key="seat.playerId" :class="{ offline: !seat.connected }">
+          <li
+            v-for="seat in seated"
+            :key="seat.playerId"
+            :class="{ offline: !seat.connected }"
+          >
             <span class="roster-seat">{{ seat.index + 1 }}</span>
             <span class="roster-body">
               <span class="roster-name">
-                {{ seat.name }}
-                <span v-if="seat.playerId === room.hostId" class="roster-tag">房主</span>
+                <span class="roster-player-name">{{ seat.name }}</span>
+                <span v-if="seat.playerId === room.hostId" class="roster-tag"
+                  >房主</span
+                >
                 <template v-if="seat.bot">
-                  <span class="roster-tag dim is-bot" :title="`电脑 · ${botStyleLabel(seat.botStyle)}`">
-                    <span class="roster-bot-icon" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" width="12" height="12">
-                        <path
-                          fill="currentColor"
-                          d="M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-6.2l.6 2H16a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h1.6l.6-2H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v7h14V7H5z"
-                        />
-                      </svg>
-                    </span>
+                  <span
+                    class="roster-tag dim is-bot"
+                    :title="`电脑 · ${botStyleLabel(seat.botStyle)}`"
+                  >
+                    <span class="roster-bot-icon" aria-hidden="true"></span>
                     <span>{{ botStyleLabel(seat.botStyle) }}</span>
                   </span>
                 </template>
-                <span v-else-if="!seat.connected" class="roster-tag warn">托管</span>
+                <span v-else-if="!seat.connected" class="roster-tag warn"
+                  >托管</span
+                >
               </span>
-              <span v-if="statsLine(seat.stats)" class="roster-stats">{{ statsLine(seat.stats) }}</span>
+              <span v-if="statsLine(seat.stats)" class="roster-stats">{{
+                statsLine(seat.stats)
+              }}</span>
             </span>
             <button
               v-if="seat.bot && room.canControl && !(handLive && seat.inHand)"
@@ -682,7 +859,12 @@ function dealManual() {
               ×
             </button>
             <button
-              v-else-if="!seat.bot && !seat.connected && room.canControl && seat.playerId !== store.playerId"
+              v-else-if="
+                !seat.bot &&
+                !seat.connected &&
+                room.canControl &&
+                seat.playerId !== store.playerId
+              "
               type="button"
               class="roster-remove"
               title="踢掉离线玩家"
@@ -692,27 +874,34 @@ function dealManual() {
             </button>
           </li>
         </ul>
-        <button
-          v-if="room.canControl && seated.length < 9"
-          type="button"
-          class="ghost add-bot"
-          @click="addRandomBot"
-        >
-          + 加电脑
-        </button>
         <template v-if="room.records?.length">
           <p class="roster-title">最近战绩</p>
           <ul class="records">
-            <li v-for="entry in room.records.slice(-5).reverse()" :key="entry.handId">
-              #{{ entry.handId }}
-              {{ entry.pots.map((p) => p.winners.map((w) => w.name).join('、') + ' +' + formatChipValue(p.amount)).join(' · ') }}
+            <li
+              v-for="entry in room.records.slice(-5).reverse()"
+              :key="entry.handId"
+            >
+              <button
+                type="button"
+                class="record-entry"
+                @click="openRecordDetail(entry)"
+              >
+                <span class="record-entry-hand">#{{ entry.handId }}</span>
+                <span class="record-entry-summary">{{
+                  recordSummary(entry) || "结算记录"
+                }}</span>
+              </button>
             </li>
           </ul>
         </template>
         <template v-if="room.spectators.length">
           <p class="roster-title">旁观</p>
           <ul class="roster-list">
-            <li v-for="p in room.spectators" :key="p.playerId" :class="{ offline: !p.connected }">
+            <li
+              v-for="p in room.spectators"
+              :key="p.playerId"
+              :class="{ offline: !p.connected }"
+            >
               <span class="roster-body">
                 <span class="roster-name">
                   {{ p.name }}
@@ -720,7 +909,11 @@ function dealManual() {
                 </span>
               </span>
               <button
-                v-if="!p.connected && room.canControl && p.playerId !== store.playerId"
+                v-if="
+                  !p.connected &&
+                  room.canControl &&
+                  p.playerId !== store.playerId
+                "
                 type="button"
                 class="roster-remove"
                 title="踢掉离线旁观"
@@ -740,11 +933,12 @@ function dealManual() {
       v-if="room && game"
       :open="settingsOpen"
       :can-edit="room.canControl"
-      :locked="handLive || stage === 'showdown'"
-      :config="game"
+      :config-pending="Boolean(game.pendingConfig)"
+      :config="settingsConfig"
       :muted="muted"
       :learn-mode="learnMode"
       :term-hints="termHints"
+      :live-hand-hint="liveHandHint"
       @close="settingsOpen = false"
       @save="store.setConfig($event)"
       @toggle-auto-deal="store.setAutoDeal($event)"
@@ -752,17 +946,34 @@ function dealManual() {
       @toggle-mute="toggleMute"
       @toggle-learn-mode="setLearnMode"
       @toggle-term-hints="setTermHints"
+      @toggle-live-hand-hint="setLiveHandHint"
     />
 
     <div v-if="exchangeOpen" class="exchange-layer">
-      <button type="button" class="exchange-scrim" aria-label="关闭兑换" @click="exchangeOpen = false" />
+      <button
+        type="button"
+        class="exchange-scrim"
+        aria-label="关闭兑换"
+        @click="exchangeOpen = false"
+      />
       <div class="exchange-card" role="dialog" aria-label="荷官兑换">
         <header class="exchange-head">
           <h2>荷官兑换</h2>
-          <button type="button" class="ghost" @click="exchangeOpen = false">关闭</button>
+          <button
+            type="button"
+            class="ghost icon-close"
+            aria-label="关闭兑换"
+            title="关闭"
+            @click="exchangeOpen = false"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
         </header>
         <p class="exchange-note">
-          大面额 = <strong>{{ plaqueLabel }}</strong> 方形牌片；小面额 = 圆形零钱。兑换只改组合，总额不变。
+          大面额 = <strong>{{ plaqueLabel }}</strong> 方形牌片；小面额 =
+          圆形零钱。兑换只改组合，总额不变。
         </p>
         <p v-if="!canExchange" class="exchange-warn">这手牌打完才能兑换</p>
         <dl class="exchange-stats">
@@ -799,7 +1010,12 @@ function dealManual() {
         </div>
         <label class="exchange-count">
           <span>自定义数量</span>
-          <input v-model.number="exchangeCount" type="number" min="1" :max="Math.max(canBuyPlaques, myPlaques, 1)" />
+          <input
+            v-model.number="exchangeCount"
+            type="number"
+            min="1"
+            :max="Math.max(canBuyPlaques, myPlaques, 1)"
+          />
         </label>
         <div class="exchange-actions">
           <button
@@ -819,7 +1035,10 @@ function dealManual() {
             拆 {{ exchangeCount }} 张方形
           </button>
         </div>
-        <p class="exchange-hint">短按 B：有零钱则全部换大，否则全部拆小 · 长按 B 或点「兑换」：打开本面板</p>
+        <p class="exchange-hint">
+          短按 B：有零钱则全部换大，否则全部拆小 · 长按 B
+          或点「兑换」：打开本面板
+        </p>
       </div>
     </div>
 
@@ -831,7 +1050,10 @@ function dealManual() {
       :show-flash="termHints"
     />
 
-    <footer v-if="mySeatState && game && handLive && (legal || game.preAction)" class="hud hud-bottom">
+    <footer
+      v-if="mySeatState && game && handLive && (legal || game.preAction)"
+      class="hud hud-bottom"
+    >
       <ActionBar
         :legal="legal"
         :pre-action="game.preAction"
@@ -843,38 +1065,71 @@ function dealManual() {
       />
     </footer>
 
-    <div v-if="showChipPlayHud" class="chip-play-dock">
-      <button
-        type="button"
-        class="ghost chip-hud-btn"
-        :disabled="shuffleDisabled"
-        :title="shuffleTitle"
-        @click="doChipShuffle"
-      >
-        {{ shuffleLabel }}
-      </button>
-      <button
-        type="button"
-        class="ghost chip-hud-btn"
-        title="整理筹码（G）"
-        @click="doChipTidy"
-      >
-        整理
-      </button>
-    </div>
+    <div v-if="showChipPlayHud || showSeatSide" class="utility-dock">
+      <div v-if="showChipPlayHud" class="chip-play-dock">
+        <button
+          type="button"
+          class="ghost chip-hud-btn"
+          :disabled="shuffleDisabled"
+          :title="shuffleTitle"
+          @click="doChipShuffle"
+        >
+          {{ shuffleLabel }}
+        </button>
+        <button
+          type="button"
+          class="ghost chip-hud-btn"
+          title="整理筹码（G）"
+          @click="doChipTidy"
+        >
+          整理
+        </button>
+      </div>
 
-    <div v-if="showSeatSide" class="seat-side">
-      <div class="seat-tools">
-        <button v-if="store.mySeat !== null" type="button" class="ghost" @click="openExchange">兑换</button>
-        <button v-if="canRebuy" type="button" class="primary" @click="store.rebuy()">补码</button>
-        <button v-if="showDeal" type="button" class="primary" @click="dealManual">发牌</button>
-        <button v-if="store.mySeat !== null" type="button" @click="store.stand()">起身</button>
+      <div v-if="showSeatSide" class="seat-side">
+        <div class="seat-tools">
+          <button
+            v-if="store.mySeat !== null"
+            type="button"
+            class="ghost"
+            @click="openExchange"
+          >
+            兑换
+          </button>
+          <button
+            v-if="canRebuy"
+            type="button"
+            class="primary"
+            @click="store.rebuy()"
+          >
+            补码
+          </button>
+          <button
+            v-if="showDeal"
+            type="button"
+            class="primary"
+            @click="dealManual"
+          >
+            发牌
+          </button>
+          <button
+            v-if="store.mySeat !== null"
+            type="button"
+            @click="store.stand()"
+          >
+            起身
+          </button>
+        </div>
       </div>
     </div>
 
     <CharacterPicker
       v-if="picking && room"
-      :title="picking.seat === null ? '换个角色' : `入座 ${picking.seat + 1} 号位 · 选择你的角色`"
+      :title="
+        picking.seat === null
+          ? '换个角色'
+          : `入座 ${picking.seat + 1} 号位 · 选择你的角色`
+      "
       :taken-characters="room.takenCharacters"
       :player-id="store.playerId"
       :current-id="myAvatar?.characterId ?? null"
@@ -883,6 +1138,125 @@ function dealManual() {
     />
 
     <p v-if="store.lastError" class="toast">{{ store.lastError }}</p>
+
+    <div
+      v-if="recordDetail"
+      class="record-detail-layer"
+      role="dialog"
+      aria-modal="true"
+      aria-label="单局战绩详情"
+      @click.self="recordDetail = null"
+    >
+      <div class="record-detail-card">
+        <header class="record-detail-head">
+          <div>
+            <h2>第 {{ recordDetail.handId }} 手</h2>
+            <p>
+              {{
+                recordDetail.at
+                  ? new Date(recordDetail.at).toLocaleString("zh-CN")
+                  : ""
+              }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="ghost record-detail-close icon-close"
+            aria-label="关闭战绩详情"
+            title="关闭"
+            @click="recordDetail = null"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </header>
+        <section class="record-detail-board">
+          <h3>公共牌</h3>
+          <div class="record-cards">
+            <span
+              v-for="card in recordDetail.board"
+              :key="card"
+              class="record-card"
+              :class="{ red: recordCardIsRed(card) }"
+              >{{ recordCardLabel(card) }}</span
+            >
+            <span v-if="!recordDetail.board?.length" class="record-detail-muted"
+              >无公共牌</span
+            >
+          </div>
+        </section>
+        <div v-if="recordDetail.players?.length" class="record-player-list">
+          <article
+            v-for="player in recentRecordPlayers(recordDetail)"
+            :key="`${player.seat}-${player.name}`"
+            class="record-player"
+          >
+            <div class="record-player-head">
+              <span class="roster-seat">{{
+                player.seat == null ? "—" : player.seat + 1
+              }}</span>
+              <strong>{{ player.name }}</strong>
+              <span class="record-hand-name">{{
+                player.handName || (player.folded ? "已弃牌" : "未摊牌")
+              }}</span>
+            </div>
+            <div
+              v-if="player.holeCards?.length"
+              class="record-cards record-hole-cards"
+            >
+              <span
+                v-for="card in player.holeCards"
+                :key="`hole-${card}`"
+                class="record-card"
+                :class="{
+                  red: recordCardIsRed(card),
+                  highlight: player.keyCards?.includes(card),
+                }"
+                >{{ recordCardLabel(card) }}</span
+              >
+            </div>
+            <div v-if="player.bestCards?.length" class="record-best-hand">
+              <span class="record-detail-muted">最佳组合</span>
+              <div class="record-cards">
+                <span
+                  v-for="card in player.bestCards"
+                  :key="`best-${card}`"
+                  class="record-card"
+                  :class="{
+                    red: recordCardIsRed(card),
+                    highlight: player.keyCards?.includes(card),
+                  }"
+                  >{{ recordCardLabel(card) }}</span
+                >
+              </div>
+            </div>
+            <div class="record-chip-result">
+              <span
+                >投入
+                <strong>{{ formatChipValue(player.invested) }}</strong></span
+              >
+              <span
+                >获得 <strong>{{ formatChipValue(player.won) }}</strong></span
+              >
+              <span
+                v-if="player.net != null"
+                :class="player.net >= 0 ? 'positive' : 'negative'"
+              >
+                {{ player.net >= 0 ? "净赢" : "净输" }}
+                <strong>{{ formatChipValue(Math.abs(player.net)) }}</strong>
+              </span>
+            </div>
+          </article>
+        </div>
+        <p v-else class="record-detail-muted record-legacy-note">
+          这条较早的战绩没有保存玩家手牌明细。
+        </p>
+        <p v-if="recordDetail.byFold" class="record-fold-note">
+          本手由弃牌结束，未摊牌的玩家手牌不会公开。
+        </p>
+      </div>
+    </div>
 
     <div
       v-if="showReconnectOverlay"
@@ -906,16 +1280,22 @@ function dealManual() {
     >
       <div class="leave-confirm-card">
         <p>确定要退出这张牌桌吗？</p>
-        <p class="leave-confirm-hint">退出后将离开座位；若牌局进行中，可能被记为弃牌。</p>
+        <p class="leave-confirm-hint">
+          退出后将离开座位；若牌局进行中，可能被记为弃牌。
+        </p>
         <div class="leave-confirm-actions">
-          <button type="button" class="ghost" @click="leaveConfirmOpen = false">再想想</button>
+          <button type="button" class="ghost" @click="leaveConfirmOpen = false">
+            再想想
+          </button>
           <button type="button" class="primary" @click="leave">退出房间</button>
         </div>
       </div>
     </div>
 
     <div
-      v-if="joinError || store.replaced || store.roomClosedReason || auth.kickNotice"
+      v-if="
+        joinError || store.replaced || store.roomClosedReason || auth.kickNotice
+      "
       class="blocker"
     >
       <div class="blocker-card">
@@ -924,10 +1304,10 @@ function dealManual() {
             auth.kickNotice
               ? auth.kickNotice
               : store.roomClosedReason
-                ? store.roomClosedReason
-                : store.replaced
-                  ? '你在另一个窗口进入了这张牌桌'
-                  : `进不去这张牌桌：${joinError}`
+              ? store.roomClosedReason
+              : store.replaced
+              ? "你在另一个窗口进入了这张牌桌"
+              : `进不去这张牌桌：${joinError}`
           }}
         </p>
         <button type="button" class="primary" @click="leave">回到大厅</button>
@@ -937,6 +1317,21 @@ function dealManual() {
 </template>
 
 <style scoped>
+:global(html.mobile-table-lock),
+:global(html.mobile-table-lock body),
+:global(html.mobile-table-lock #app) {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+:global(html.mobile-table-lock body) {
+  position: fixed;
+  inset: 0;
+}
+
 .table-page {
   position: fixed;
   inset: 0;
@@ -1039,8 +1434,10 @@ function dealManual() {
 }
 
 .room-chip-br {
-  right: 16px;
-  bottom: 16px;
+  top: 16px;
+  left: 16px;
+  right: auto;
+  bottom: auto;
   z-index: 2;
 }
 
@@ -1113,11 +1510,41 @@ function dealManual() {
   color: var(--gold);
 }
 
-.icon-btn svg {
+.toolbar-icon {
   display: block;
   width: 18px;
   height: 18px;
   flex: none;
+  background: currentColor;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+}
+
+.toolbar-icon-setting {
+  -webkit-mask-image: url("/svgs/setting.svg");
+  mask-image: url("/svgs/setting.svg");
+}
+
+.toolbar-icon-exit {
+  -webkit-mask-image: url("/svgs/back.svg");
+  mask-image: url("/svgs/back.svg");
+}
+
+.toolbar-icon-copy {
+  -webkit-mask-image: url("/svgs/copy.svg");
+  mask-image: url("/svgs/copy.svg");
+}
+
+.room-copy {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
 }
 
 .board-pip {
@@ -1195,15 +1622,27 @@ function dealManual() {
 }
 
 .roster-toggle {
-  display: none;
+  position: absolute;
+  top: 62px;
+  left: 16px;
+  z-index: 3;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 0;
+  min-width: 76px;
+  min-height: 36px;
   margin: 0;
-  padding: 2px 8px;
+  padding: 3px 5px;
   border-radius: 4px;
   font-size: 12px;
   line-height: 1;
+}
+
+/* Desktop has one roster control in the panel header; the separate toggle is for phones. */
+@media (min-width: 761px) {
+  .roster-toggle {
+    display: none;
+  }
 }
 
 .roster-scrim {
@@ -1215,14 +1654,14 @@ function dealManual() {
 }
 
 .roster {
-  top: 16px;
+  top: 62px;
   left: 16px;
   right: auto;
   display: flex;
   flex-direction: column;
   min-width: 220px;
-  max-height: calc(100vh - 40px);
-  max-height: calc(100dvh - 40px);
+  max-height: calc(100vh - 124px);
+  max-height: calc(100dvh - 124px);
   overflow: hidden;
   padding: 12px 14px;
   border: 1px solid var(--line);
@@ -1235,7 +1674,10 @@ function dealManual() {
 .roster.collapsed {
   min-width: 0;
   max-height: none;
-  padding: 8px 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
 }
 
 .roster-head {
@@ -1249,24 +1691,27 @@ function dealManual() {
 }
 
 .roster-collapse {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  width: 100%;
+  gap: 8px;
+  width: auto;
   min-width: 0;
-  padding: 0;
-  border: none;
-  background: none;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: var(--radius-btn, 12px);
+  background: rgba(14, 20, 17, 0.72);
   color: var(--gold);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 
-.roster-collapse .chev {
-  color: var(--text-dim);
-  font-weight: 400;
+.roster-heading-mobile {
+  display: none;
 }
 
 .roster-scroll {
@@ -1339,11 +1784,20 @@ function dealManual() {
 
 .roster-name {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px 6px;
   font-size: inherit;
   line-height: inherit;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.roster-player-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .roster-stats {
@@ -1372,17 +1826,20 @@ function dealManual() {
   align-items: center;
   gap: 4px;
   color: #cfe0ff;
+  flex: none;
+  white-space: nowrap;
+  font-size: inherit;
 }
 
 .roster-bot-icon {
-  display: inline-flex;
-  align-items: center;
-  color: #9ec8ff;
-  line-height: 0;
-}
-
-.roster-bot-icon svg {
-  display: block;
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  background: currentColor;
+  color: #cfe0ff;
+  -webkit-mask: url("/svgs/bot.svg") center / contain no-repeat;
+  mask: url("/svgs/bot.svg") center / contain no-repeat;
 }
 
 .roster-tag.warn {
@@ -1406,27 +1863,73 @@ function dealManual() {
 
 .add-bot {
   width: 100%;
-  margin-top: 8px;
-  padding: 5px 0;
+  margin: 0 0 10px;
+  min-height: 36px;
+  padding: 4px 8px;
   font-size: 12px;
 }
 
 .records {
-  max-width: 180px;
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  max-width: none;
+}
+
+.records > li {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.record-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.record-entry:hover {
+  border-color: rgba(230, 195, 90, 0.45);
+  background: rgba(230, 195, 90, 0.07);
+}
+
+.record-entry-hand {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.record-entry-summary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .records li {
-  display: block;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
   color: var(--text-dim);
   font-size: 11px;
   line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.roster-list > li {
+  gap: 9px;
+  margin-bottom: 5px;
+  padding: 7px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.2);
 }
 
 .camera-tune {
@@ -1520,9 +2023,9 @@ function dealManual() {
 .hud-bottom {
   z-index: 20;
   left: 50%;
-  bottom: 14px;
+  bottom: 20px;
   width: max-content;
-  max-width: min(640px, calc(100vw - 24px));
+  max-width: min(320px, calc(100vw - 16px));
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -1538,46 +2041,80 @@ function dealManual() {
   pointer-events: auto;
 }
 
-.chip-play-dock {
+.hud-bottom :deep(.action-bar) {
+  width: min(320px, calc(100vw - 16px));
+  max-width: 100%;
+}
+
+.hud-bottom :deep(.actions-row) {
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.hud-bottom :deep(.action-choice) {
+  width: auto;
+}
+
+.hud-bottom :deep(.action-choice-row > button) {
+  height: 38px;
+  min-height: 38px;
+  padding-right: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.utility-dock {
   position: absolute;
-  z-index: 3;
+  z-index: 25;
   left: 16px;
   bottom: 20px;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
-  max-width: min(320px, calc(100vw - 32px));
+  gap: 6px;
+  max-width: calc(100vw - 32px);
   pointer-events: auto;
 }
 
+.chip-play-dock,
 .seat-side {
-  position: absolute;
-  z-index: 2;
-  left: 16px;
-  bottom: 64px;
+  position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  max-width: min(320px, calc(100vw - 32px));
+  flex-direction: row;
+  align-items: center;
+}
+
+.chip-play-dock {
+  gap: 6px;
 }
 
 .seat-tools {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
 }
 
+.seat-tools button,
+.chip-hud-btn {
+  box-sizing: border-box;
+  width: 56px;
+  min-width: 56px;
+  height: 42px;
+  min-height: 42px;
+  padding: 4px;
+  justify-content: center;
+  border-radius: 8px;
+}
+
 .seat-tools button {
-  padding: 6px 12px;
-  border-color: rgba(255, 255, 255, 0.22);
-  background: rgba(0, 0, 0, 0.72);
+  border-color: var(--brand-outline);
+  background: var(--brand-info-surface);
   font-size: 13px;
 }
 
 .seat-tools button:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.84);
+  background: var(--brand-info-hover);
 }
 
 .seat-tools button.primary,
@@ -1587,7 +2124,7 @@ function dealManual() {
 }
 
 .seat-tools button.primary:hover:not(:disabled) {
-  background: #26905f;
+  background: var(--brand-navy-light);
 }
 
 .seat-tools button.active {
@@ -1598,20 +2135,16 @@ function dealManual() {
 .chip-hud-btn {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 6px 14px;
-  font-size: 14px;
+  justify-content: center;
+  font-size: 13px;
   font-weight: 600;
 }
 
 /* Portrait / narrow phone — tokens from style.css; PC unchanged. */
 @media (max-width: 760px) {
   .table-page {
-    padding:
-      env(safe-area-inset-top, 0)
-      env(safe-area-inset-right, 0)
-      env(safe-area-inset-bottom, 0)
-      env(safe-area-inset-left, 0);
+    padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0)
+      env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
   }
 
   .full {
@@ -1639,8 +2172,10 @@ function dealManual() {
   }
 
   .room-chip-br {
-    right: max(4px, env(safe-area-inset-right, 0px));
-    bottom: max(4px, env(safe-area-inset-bottom, 0px));
+    top: max(8px, env(safe-area-inset-top, 0px));
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: auto;
+    bottom: auto;
   }
 
   .room-label {
@@ -1654,10 +2189,10 @@ function dealManual() {
   }
 
   .room-copy {
-    min-height: 26px;
-    padding: 3px 8px;
-    border-radius: 4px;
-    font-size: 12px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
   }
 
   .top-actions {
@@ -1676,12 +2211,15 @@ function dealManual() {
   }
 
   .roster-toggle {
+    top: max(46px, calc(env(safe-area-inset-top, 0px) + 40px));
+    left: max(8px, env(safe-area-inset-left, 0px));
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 26px;
-    padding: 3px 8px;
-    border-radius: 4px;
+    min-width: 64px;
+    min-height: 44px;
+    padding: 3px 6px;
+    border-radius: var(--radius-btn, 12px);
     font-size: 12px;
     line-height: 1;
   }
@@ -1708,7 +2246,7 @@ function dealManual() {
     border-radius: 9px;
   }
 
-  .icon-btn svg {
+  .icon-btn .toolbar-icon {
     width: 17px;
     height: 17px;
   }
@@ -1716,73 +2254,73 @@ function dealManual() {
   .roster-scrim {
     display: block;
     position: absolute;
-    z-index: 5;
+    z-index: 7;
     inset: 0;
     border: none;
     border-radius: 0;
-    background: rgba(4, 6, 8, 0.55);
+    background: rgba(4, 6, 8, 0.62);
   }
 
   .roster {
-    top: 0;
+    top: 50%;
+    left: 50%;
     right: auto;
-    bottom: 0;
-    left: 0;
-    z-index: 6;
-    width: min(300px, 86vw);
+    bottom: auto;
+    z-index: 8;
+    width: min(360px, calc(100vw - 24px));
     min-width: 0;
     max-width: none;
-    max-height: none;
-    height: 100%;
-    padding: 0;
-    border-radius: 0 14px 14px 0;
-    transform: translateX(-105%);
-    transition: transform 0.2s ease-out;
+    max-height: calc(100dvh - max(24px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) + 24px));
+    height: auto;
+    padding: 12px;
+    border-radius: 14px;
+    opacity: 0;
+    visibility: hidden;
+    transform: translate(-50%, -48%) scale(0.98);
+    transition: opacity 0.16s ease-out, transform 0.16s ease-out, visibility 0.16s;
     pointer-events: none;
     font-size: 13px;
   }
 
   .roster.open {
-    transform: translateX(0);
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, -50%) scale(1);
     pointer-events: auto;
   }
 
   .roster-head {
-    padding:
-      max(12px, env(safe-area-inset-top, 0px))
-      12px
-      10px
-      max(12px, env(safe-area-inset-left, 0px));
-    margin-bottom: 0;
+    padding: 0 0 10px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--line);
   }
 
   .roster-scroll {
     gap: 8px;
-    padding:
-      10px
-      12px
-      max(12px, env(safe-area-inset-bottom, 0px))
-      max(12px, env(safe-area-inset-left, 0px));
+    max-height: min(68dvh, 620px);
+    padding: 0 2px 2px;
   }
 
   .roster-close {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 28px;
-    padding: 4px 10px;
-    border-radius: 6px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 10px;
     font-size: 12px;
     line-height: 1;
   }
 
-  /* Mobile drawer always shows the full list; collapse is desktop-only.
-     Must override PC `.roster.collapsed .roster-scroll { display: none }` —
-     otherwise open+collapsed hides 加电脑 / 移除 / 战绩等. */
+  /* The mobile modal always shows the full roster regardless of the saved PC collapse state. */
   .roster.collapsed {
     min-width: 0;
     max-height: none;
-    padding: 0;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    backdrop-filter: blur(10px);
   }
 
   .roster.collapsed .roster-scroll,
@@ -1793,6 +2331,14 @@ function dealManual() {
   .roster-collapse {
     pointer-events: none;
     font-size: 14px;
+  }
+
+  .roster-heading-desktop {
+    display: none;
+  }
+
+  .roster-heading-mobile {
+    display: inline;
   }
 
   .roster-collapse .chev {
@@ -1813,62 +2359,44 @@ function dealManual() {
     font-size: 12px;
   }
 
-  .chip-play-dock {
-    left: 8px;
-    bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    gap: 5px;
-  }
-
-  .seat-side {
-    left: 8px;
-    bottom: max(48px, calc(env(safe-area-inset-bottom, 0px) + 40px));
-  }
-
-  .seat-tools {
+  .utility-dock {
+    display: flex;
+    left: max(8px, env(safe-area-inset-left, 0px));
+    bottom: max(82px, calc(env(safe-area-inset-bottom, 0px) + 78px));
     flex-direction: column;
-    flex-wrap: nowrap;
     align-items: stretch;
     gap: 5px;
   }
 
-  .seat-tools button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 26px;
-    padding: 3px 8px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.06);
-    font-size: 12px;
-    line-height: 1;
-    width: 100%;
+  .chip-play-dock,
+  .seat-side {
+    flex-direction: column;
+    align-items: stretch;
   }
 
-  .seat-tools button:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.12);
+  .seat-tools {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
   }
 
-  .seat-tools button.primary,
-  .seat-tools button.primary:hover:not(:disabled) {
-    border: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.06);
-  }
-
-  .seat-tools button.primary:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.12);
-  }
-
+  .seat-tools button,
   .chip-hud-btn {
-    display: inline-flex;
-    min-height: 26px;
-    padding: 3px 8px;
-    font-size: 12px;
+    height: 44px;
+    min-height: 44px;
   }
 
   .hud-bottom {
     bottom: max(8px, env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 16px);
+  }
+
+  .hud-bottom :deep(.action-choice-row > button) {
+    height: 32px;
+    min-height: 32px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    font-size: 11px;
   }
 
   .street-pause {
@@ -1920,11 +2448,13 @@ function dealManual() {
 
 /* Phone landscape: keep the felt open; chrome stays as chips / drawers. */
 .table-page.phone-landscape {
-  padding:
-    env(safe-area-inset-top, 0)
-    env(safe-area-inset-right, 0)
-    env(safe-area-inset-bottom, 0)
-    env(safe-area-inset-left, 0);
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overscroll-behavior: none;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0)
+    env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
 }
 
 .table-page.phone-landscape .full {
@@ -1936,10 +2466,9 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .hud-top {
-  top: max(6px, env(safe-area-inset-top, 0px));
-  left: max(8px, env(safe-area-inset-left, 0px));
-  right: max(8px, env(safe-area-inset-right, 0px));
-  gap: 6px;
+  inset: 0;
+  display: block;
+  pointer-events: none;
 }
 
 .table-page.phone-landscape .room-label {
@@ -1957,31 +2486,52 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .room-chip-br {
-  right: max(2px, env(safe-area-inset-right, 0px));
-  bottom: max(2px, env(safe-area-inset-bottom, 0px));
+  top: max(6px, env(safe-area-inset-top, 0px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  right: auto;
+  bottom: auto;
+  width: auto;
+  flex-direction: row;
+  gap: 6px;
+  transform: none;
 }
 
 .table-page.phone-landscape .room-code {
   font-size: var(--font-min, 14px);
   letter-spacing: 0.08em;
+  writing-mode: horizontal-tb;
 }
 
-.table-page.phone-landscape .room-copy {
-  min-height: 24px;
-  padding: 2px 8px;
-  border-radius: 4px;
+.table-page.phone-landscape .room-label {
+  writing-mode: horizontal-tb;
   font-size: 12px;
 }
 
+.table-page.phone-landscape .room-copy {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
 .table-page.phone-landscape .top-actions .ghost {
-  min-height: var(--touch-min, 44px);
-  padding: 8px 12px;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px;
   border-radius: var(--radius-btn, 12px);
   font-size: var(--font-label, 14px);
 }
 
 .table-page.phone-landscape .top-actions {
-  gap: var(--touch-gap, 8px);
+  position: absolute;
+  top: max(6px, env(safe-area-inset-top, 0px));
+  right: max(6px, env(safe-area-inset-right, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
 }
 
 /* Decorative card faces — exception to font-min; match mobile board readability. */
@@ -1999,25 +2549,32 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .icon-btn {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 8px;
 }
 
-.table-page.phone-landscape .icon-btn svg {
+.table-page.phone-landscape .icon-btn .toolbar-icon {
   width: 16px;
   height: 16px;
 }
 
 .table-page.phone-landscape .roster-toggle {
+  position: absolute;
+  top: max(50px, calc(env(safe-area-inset-top, 0px) + 44px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  right: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 24px;
+  width: auto;
+  min-width: 76px;
+  height: 44px;
+  min-height: 44px;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-btn, 12px);
   font-size: 12px;
   line-height: 1;
 }
@@ -2025,7 +2582,7 @@ function dealManual() {
 .table-page.phone-landscape .roster-scrim {
   display: block;
   position: absolute;
-  z-index: 5;
+  z-index: 7;
   inset: 0;
   border: none;
   border-radius: 0;
@@ -2033,51 +2590,50 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .roster {
-  top: 0;
+  top: 50%;
+  left: 50%;
   right: auto;
-  bottom: 0;
-  left: 0;
-  z-index: 6;
-  width: min(260px, 44vw);
+  bottom: auto;
+  z-index: 8;
+  width: min(360px, calc(100vw - 24px));
   min-width: 0;
   max-width: none;
-  max-height: none;
-  height: 100%;
-  padding: 0;
-  border-radius: 0 12px 12px 0;
-  transform: translateX(-105%);
-  transition: transform 0.2s ease-out;
+  max-height: calc(100dvh - 32px);
+  height: auto;
+  padding: 10px;
+  border-radius: 14px;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -48%) scale(0.98);
+  transition: opacity 0.16s ease-out, transform 0.16s ease-out, visibility 0.16s;
   pointer-events: none;
   font-size: 12px;
 }
 
 .table-page.phone-landscape .roster.open {
-  transform: translateX(0);
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, -50%) scale(1);
   pointer-events: auto;
 }
 
 .table-page.phone-landscape .roster-head {
-  padding:
-    max(8px, env(safe-area-inset-top, 0px))
-    10px
-    8px
-    max(10px, env(safe-area-inset-left, 0px));
+  padding: 0 0 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
 }
 
 .table-page.phone-landscape .roster-scroll {
   gap: 8px;
-  padding:
-    8px
-    10px
-    max(8px, env(safe-area-inset-bottom, 0px))
-    max(10px, env(safe-area-inset-left, 0px));
+  max-height: min(60dvh, 440px);
+  padding: 0 2px 2px;
 }
 
 .table-page.phone-landscape .roster-close {
   display: inline-flex;
-  min-height: 24px;
-  padding: 2px 8px;
-  border-radius: 4px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 10px;
   font-size: 12px;
 }
 
@@ -2086,13 +2642,25 @@ function dealManual() {
   display: block;
 }
 
+.table-page.phone-landscape .roster.collapsed {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  backdrop-filter: blur(10px);
+}
+
 .table-page.phone-landscape .roster-collapse {
   pointer-events: none;
   font-size: 13px;
 }
 
-.table-page.phone-landscape .roster-collapse .chev {
+.table-page.phone-landscape .roster-heading-desktop {
   display: none;
+}
+
+.table-page.phone-landscape .roster-heading-mobile {
+  display: inline;
 }
 
 .table-page.phone-landscape .roster li {
@@ -2126,58 +2694,62 @@ function dealManual() {
   display: none;
 }
 
-.table-page.phone-landscape .chip-play-dock {
+.table-page.phone-landscape .utility-dock {
+  display: flex;
   left: max(8px, env(safe-area-inset-left, 0px));
-  bottom: max(6px, env(safe-area-inset-bottom, 0px));
-  gap: 4px;
+  bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
 }
 
+.table-page.phone-landscape .chip-play-dock,
 .table-page.phone-landscape .seat-side {
-  left: max(8px, env(safe-area-inset-left, 0px));
-  bottom: max(42px, calc(env(safe-area-inset-bottom, 0px) + 36px));
+  flex-direction: column;
+  align-items: stretch;
 }
 
 .table-page.phone-landscape .seat-tools {
   flex-direction: column;
-  flex-wrap: nowrap;
   align-items: stretch;
-  gap: 4px;
-}
-
-.table-page.phone-landscape .seat-tools button {
-  min-height: 24px;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 12px;
-  width: 100%;
-}
-
-.table-page.phone-landscape .seat-tools button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.table-page.phone-landscape .seat-tools button.primary,
-.table-page.phone-landscape .seat-tools button.primary:hover:not(:disabled) {
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.table-page.phone-landscape .seat-tools button.primary:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.table-page.phone-landscape .chip-hud-btn {
-  display: inline-flex;
-  min-height: 24px;
-  padding: 2px 8px;
-  font-size: 12px;
+  gap: 5px;
 }
 
 .table-page.phone-landscape .hud-bottom {
-  bottom: max(6px, env(safe-area-inset-bottom, 0px));
-  max-width: calc(100vw - 16px);
+  bottom: max(0px, calc(env(safe-area-inset-bottom, 0px) - 8px));
+  left: 50%;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  transform: translateX(-50%);
+}
+
+.table-page.phone-landscape .mobile-switch {
+  display: none;
+}
+
+.table-page.phone-landscape .hud-bottom :deep(.action-bar) {
+  width: min(320px, calc(100vw - 16px));
+  max-width: 100%;
+}
+
+.table-page.phone-landscape .hud-bottom :deep(.actions-row) {
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.table-page.phone-landscape .hud-bottom :deep(.action-choice) {
+  width: auto;
+}
+
+.table-page.phone-landscape .hud-bottom :deep(.action-choice-row > button) {
+  height: 32px;
+  min-height: 32px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-right: 4px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .table-page.phone-landscape .street-pause {
@@ -2216,6 +2788,175 @@ function dealManual() {
   display: grid;
   place-items: center;
   padding: 20px;
+}
+
+.record-detail-layer {
+  position: absolute;
+  z-index: 38;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 7, 6, 0.72);
+}
+
+.record-detail-card {
+  width: min(680px, 100%);
+  max-height: min(82vh, 760px);
+  max-height: min(82dvh, 760px);
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid rgba(230, 195, 90, 0.24);
+  border-radius: 14px;
+  background: rgba(16, 22, 19, 0.98);
+  color: #f2ebe0;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+}
+
+.record-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.record-detail-head h2,
+.record-detail-head p,
+.record-detail-board h3 {
+  margin: 0;
+}
+
+.record-detail-head h2 {
+  font-size: 18px;
+}
+
+.record-detail-head p,
+.record-detail-muted {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.record-detail-close {
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 4px;
+}
+
+.record-detail-board {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.record-detail-board h3 {
+  flex: none;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.record-player-list {
+  display: grid;
+  gap: 8px;
+}
+
+.record-player {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.record-player-head,
+.record-chip-result {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.record-hand-name {
+  margin-left: auto;
+  color: #f0d48a;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.record-cards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.record-card {
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  height: 44px;
+  padding: 0 5px;
+  border: 1px solid rgba(20, 24, 22, 0.18);
+  border-radius: 5px;
+  background: #f7f5ed;
+  color: #202522;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.record-card.red {
+  color: #c53b3b;
+}
+
+.record-card.highlight {
+  border-color: #e6c35a;
+  box-shadow: inset 0 0 0 2px #e6c35a, 0 0 10px rgba(230, 195, 90, 0.42);
+}
+
+.record-best-hand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.record-chip-result {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.record-chip-result strong {
+  color: #f3eee3;
+  font-variant-numeric: tabular-nums;
+}
+
+.record-chip-result .positive,
+.record-chip-result .positive strong {
+  color: #92d5a6;
+}
+
+.record-chip-result .negative,
+.record-chip-result .negative strong {
+  color: #e69686;
+}
+
+.record-legacy-note {
+  margin: 16px 0 0;
+}
+
+.record-fold-note {
+  margin: 12px 0 0;
+  color: var(--text-dim);
+  font-size: 12px;
 }
 
 .exchange-scrim {

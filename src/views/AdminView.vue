@@ -1039,7 +1039,9 @@ onBeforeUnmount(() => {
             </div>
             <div class="modal-head-actions">
               <button v-if="canGoBack" type="button" class="ghost" @click="goBackModal">返回上一级</button>
-              <button type="button" class="ghost" @click="closeDrawer">关闭</button>
+              <button type="button" class="ghost icon-close" aria-label="关闭详情" title="关闭" @click="closeDrawer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+              </button>
             </div>
           </header>
 

@@ -516,7 +516,7 @@ export function createZoneDividers(height = TABLE.height) {
   const material = new THREE.MeshBasicMaterial({
     color: 0xe8c878,
     transparent: true,
-    opacity: 0.45,
+    opacity: 0.68,
     depthWrite: false,
   })
   const inner = getBettingLineOutline()

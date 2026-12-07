@@ -8,14 +8,22 @@
 }
 
 :root {
-  --bg: #0b0f0d;
-  --surface: rgba(16, 22, 19, 0.82);
+  /* Shared table brand palette: DOM UI and the Three.js scene read these tokens. */
+  --brand-navy: #173d59;
+  --brand-navy-light: #2a6485;
+  --brand-floor: #1b354a;
+  --brand-floor-mark: #2b4c63;
+  --brand-info-surface: rgba(10, 29, 44, 0.9);
+  --brand-info-hover: rgba(18, 48, 69, 0.94);
+  --brand-outline: rgba(111, 162, 190, 0.32);
+  --bg: #0b1117;
+  --surface: rgba(13, 25, 34, 0.88);
   --line: rgba(255, 255, 255, 0.12);
   --text: #f2f4ef;
   --text-dim: #a3ada3;
   --text-placeholder: rgba(163, 173, 163, 0.55);
   --gold: #e2bf72;
-  --felt: #1f7a50;
+  --felt: var(--brand-navy);
   --danger: #c23a3a;
   /* Tiny chip icons: pink fill. SVG keeps a fixed 6-dash ring at every size. */
   --chip-ico-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%23ff6bab'/%3E%3Ccircle cx='12' cy='12' r='10' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-dasharray='5.6 4.872'/%3E%3Ccircle cx='12' cy='12' r='6.4' fill='%23ffffff'/%3E%3C/svg%3E");
@@ -102,13 +110,45 @@ button:disabled {
   cursor: not-allowed;
 }
 
+button.icon-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  line-height: 0;
+}
+
+button.icon-close svg {
+  display: block;
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+@media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
+  button.icon-close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 button.primary {
   border-color: transparent;
   background: var(--felt);
 }
 
 button.primary:hover:not(:disabled) {
-  background: #26905f;
+  background: var(--brand-navy-light);
 }
 
 button.ghost {
@@ -126,7 +166,7 @@ button.ghost {
   padding: 9px 12px 10px;
   border: 0;
   border-radius: 6px;
-  background: rgba(8, 12, 10, 0.58);
+  background: var(--brand-info-surface);
   color: #ffffff;
   font-size: 15px;
   line-height: 1.25;
@@ -144,7 +184,7 @@ button.ghost {
 
 .seat-label.is-empty:hover {
   color: var(--text);
-  background: rgba(8, 12, 10, 0.72);
+  background: var(--brand-info-hover);
 }
 
 .seat-label.is-offline {
@@ -266,6 +306,12 @@ button.ghost {
   box-shadow: inset 0 0 0 2px #e6c35a;
 }
 
+.seat-hud-hole.is-live-made {
+  box-shadow:
+    inset 0 0 0 2px rgba(230, 195, 90, 0.92),
+    0 0 10px rgba(230, 195, 90, 0.48);
+}
+
 .seat-hud-hole.is-win::after,
 .board-hud-card.is-win::after {
   content: '';
@@ -343,11 +389,12 @@ button.ghost {
 
 .seat-name-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: center;
   gap: 5px;
   min-width: 0;
   max-width: 100%;
+  flex-wrap: nowrap;
 }
 
 .seat-name {
@@ -378,7 +425,7 @@ button.ghost {
 }
 
 .seat-label.is-folded {
-  background: rgba(8, 12, 10, 0.28);
+  background: rgba(7, 19, 29, 0.58);
   color: rgba(236, 240, 236, 0.88);
 }
 
@@ -394,14 +441,13 @@ button.ghost {
   opacity: 1;
 }
 
-/* Acting seat: felt-green plate (not a darker/higher-opacity slate). Ring still counts down. */
+/* Acting seat: brighter navy plate; ring still counts down. */
 .seat-label.is-turn {
   --turn-ring: #00ff66;
   --turn-glow: rgba(0, 255, 102, 0.4);
   --turn-ring-dim: rgba(255, 255, 255, 0.14);
   --turn-ring-width: 3.5px;
-  /* Match baize mid-green (#1f7a50 / table felt), slightly see-through. */
-  background: rgba(31, 122, 80, 0.72);
+  background: color-mix(in srgb, var(--brand-navy-light) 82%, transparent);
   box-shadow: 0 0 14px var(--turn-glow);
   isolation: isolate;
 }
@@ -450,7 +496,7 @@ button.ghost {
   --turn-ring-dim: rgba(20, 6, 10, 0.55);
   --turn-glow: rgba(255, 72, 110, 0.95);
   --turn-ring-width: 5px;
-  background: rgba(10, 36, 26, 0.9);
+  background: rgba(7, 24, 37, 0.96);
   box-shadow:
     0 0 18px var(--turn-glow),
     0 0 0 1px rgba(255, 210, 220, 0.45);
@@ -718,24 +764,45 @@ button.ghost {
   align-items: center;
   gap: 4px;
   opacity: 1;
+  flex: none;
+  white-space: nowrap;
+  font-size: inherit;
+  line-height: 1;
 }
 
 .seat-bot-icon {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  background: currentColor;
+  -webkit-mask: url('/svgs/bot.svg') center / contain no-repeat;
+  mask: url('/svgs/bot.svg') center / contain no-repeat;
+}
+
+.seat-bot-icon { color: #cfe0ff; }
+
+.seat-sit-icon {
+  display: block;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  -webkit-mask: url('/svgs/%E5%9D%90%E4%B8%8B.svg') center / contain no-repeat;
+  mask: url('/svgs/%E5%9D%90%E4%B8%8B.svg') center / contain no-repeat;
+}
+
+.seat-tag.is-sit {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #9ec8ff;
-  line-height: 0;
-}
-
-.seat-bot-icon svg {
-  display: block;
+  color: #f3e6c8;
+  opacity: 1;
 }
 
 .seat-bot-style {
   color: #cfe0ff;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: inherit;
+  font-weight: inherit;
   letter-spacing: 0.02em;
 }
 

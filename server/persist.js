@@ -2,6 +2,9 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isPresetId } from '../shared/avatars.js'
+import { SEAT_COUNT } from '../shared/cards.js'
+import { bestHand } from '../shared/handEval.js'
+import { splitIntegerPot } from '../shared/potSplit.js'
 import { emptyStats } from '../shared/stats.js'
 import { DEFAULT_CONFIG, emptyHand, isHandLive } from './holdem.js'
 
@@ -107,6 +110,7 @@ export function serializeRoom(room) {
     hostUserId: room.hostUserId ?? null,
     button: room.button,
     config: { ...room.config },
+    pendingConfig: room.pendingConfig ? { ...room.pendingConfig } : null,
     handId: room.hand.id,
     seats: [...room.seats],
     records: room.records ?? [],
@@ -142,6 +146,7 @@ export function restoreRoom(snapshot) {
     hostUserId: snapshot.hostUserId ?? null,
     button: snapshot.button ?? -1,
     config: { ...DEFAULT_CONFIG, ...(snapshot.config ?? {}) },
+    pendingConfig: snapshot.pendingConfig ? { ...snapshot.pendingConfig } : null,
     hand: emptyHand(snapshot.handId ?? 0),
     seats: Array.isArray(snapshot.seats) ? snapshot.seats.map((id) => id ?? null) : Array(9).fill(null),
     players: new Map(),
@@ -191,11 +196,48 @@ export function recordHand(room) {
   const { hand } = room
   if (!hand.result) return
   if (!room.records) room.records = []
+  const wonById = new Map()
+  for (const pot of hand.result.pots ?? []) {
+    const ordered = [...pot.winners].sort((a, b) => {
+      const seatA = hand.players.get(a)?.seat
+      const seatB = hand.players.get(b)?.seat
+      const distanceA = seatA == null ? Number.MAX_SAFE_INTEGER : (seatA - hand.button + SEAT_COUNT - 1) % SEAT_COUNT
+      const distanceB = seatB == null ? Number.MAX_SAFE_INTEGER : (seatB - hand.button + SEAT_COUNT - 1) % SEAT_COUNT
+      return distanceA - distanceB
+    })
+    for (const [id, amount] of splitIntegerPot(pot.amount, ordered)) {
+      wonById.set(id, (wonById.get(id) ?? 0) + amount)
+    }
+  }
+  const players = [...hand.players.entries()]
+    .map(([id, state]) => {
+      const user = room.players.get(id)
+      const folded = Boolean(state.folded)
+      const mayReveal = !hand.result.byFold && !folded
+      const holeCards = mayReveal ? [...(hand.holes.get(id) ?? [])] : []
+      const made = holeCards.length === 2 ? bestHand([...holeCards, ...hand.board], room.config?.deckMode) : null
+      const won = wonById.get(id) ?? 0
+      return {
+        id,
+        name: user?.name ?? '已离开',
+        seat: state.seat ?? null,
+        folded,
+        handName: made?.name ?? (hand.result.byFold && !folded ? '弃牌赢池 · 未摊牌' : null),
+        holeCards,
+        bestCards: made?.cards ?? [],
+        keyCards: made?.keyCards ?? [],
+        invested: state.total ?? 0,
+        won,
+        net: won - (state.total ?? 0),
+      }
+    })
+    .sort((a, b) => (a.seat ?? Number.MAX_SAFE_INTEGER) - (b.seat ?? Number.MAX_SAFE_INTEGER))
   room.records.push({
     handId: hand.id,
     at: Date.now(),
     board: [...hand.board],
     byFold: hand.result.byFold,
+    players,
     pots: hand.result.pots.map((pot) => ({
       amount: pot.amount,
       handName: pot.handName,

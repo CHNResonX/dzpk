@@ -35,7 +35,13 @@ async function resolveFile(urlPath) {
 
 await bootDatabase()
 
-const hub = createRoomHub({ getShareUrls: () => lanUrls(PORT) })
+const publicHosts = new Set(['xczdz.top', 'chndzpk.ccwu.cc'])
+const hub = createRoomHub({
+  getShareUrls: (request) => {
+    const host = String(request?.headers?.host ?? '').split(':')[0].toLowerCase()
+    return publicHosts.has(host) ? [`https://${host}`] : lanUrls(PORT)
+  },
+})
 
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url ?? '/', 'http://localhost')
@@ -55,6 +61,11 @@ const server = createServer(async (request, response) => {
   }
   response.writeHead(200, {
     'Content-Type': CONTENT_TYPES[extname(file)] ?? 'application/octet-stream',
+    'Cache-Control': /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/.test(pathname)
+      ? 'public, max-age=31536000, immutable'
+      : extname(file) === '.html'
+        ? 'no-cache'
+        : 'public, max-age=3600',
   })
   createReadStream(file).pipe(response)
 })

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { HIDDEN_CARD, SEAT_COUNT } from '../../shared/cards.js'
-import { bestHand, formatShowdownHandLabel } from '../../shared/handEval.js'
+import { bestHand, formatShowdownHandLabel, playsTheBoard } from '../../shared/handEval.js'
 import {
   armShowdownPendingFromResult,
   buildHudShowdownStops,
@@ -29,6 +29,7 @@ import {
 } from './hudHoleOffsets.js'
 import { createBackdrop } from './backdrop.js'
 import { createSky } from './sky.js'
+import { themeColor } from './theme.js'
 import {
   CARD_SIZE,
   CARD_THICKNESS,
@@ -68,9 +69,6 @@ import {
   collectRoundPieces,
 } from './chipPlay.js'
 
-/** Chip-shuffle (F/H): 10 charges, then +1 every 30s until full again. */
-const SHUFFLE_MAX_CHARGES = 10
-const SHUFFLE_REFILL_MS = 30_000
 import { createChair } from './chair.js'
 import { createDealer } from './dealer.js'
 import {
@@ -171,26 +169,6 @@ function rollRailLayout() {
   }
 }
 
-function loadShufflePref(playerId) {
-  if (!playerId) return null
-  const map = getJson(PrefKey.shuffleCharges, {})
-  const entry = map?.[playerId]
-  if (!entry || typeof entry !== 'object') return null
-  return {
-    charges: Math.max(0, Math.min(SHUFFLE_MAX_CHARGES, Math.floor(Number(entry.charges) || 0))),
-    refillAt: Math.max(0, Math.floor(Number(entry.refillAt) || 0)),
-  }
-}
-
-function saveShufflePref(playerId, charges, refillAt) {
-  if (!playerId) return
-  const map = getJson(PrefKey.shuffleCharges, {}) || {}
-  map[playerId] = {
-    charges: Math.max(0, Math.min(SHUFFLE_MAX_CHARGES, Math.floor(charges))),
-    refillAt: Math.max(0, Math.floor(refillAt) || 0),
-  }
-  setJson(PrefKey.shuffleCharges, map)
-}
 const BOARD_SCALE = BOARD.scale
 /** Keep in sync with `.board-hud-card` / `.board-hud-strip` in style.css (PC / mobile). */
 const BOARD_HUD_CARD_PX = 50
@@ -561,11 +539,6 @@ export class PokerScene {
     this.chipState = null
     this.heardTurn = null
     this.liveSeats = []
-    /** F/H shuffle charges — restored from local prefs per playerId. */
-    this.shuffleCharges = SHUFFLE_MAX_CHARGES
-    /** `Date.now()` when the next charge lands; 0 if full. */
-    this.shuffleRefillAt = 0
-    this.shufflePrefPlayerId = null
     this.shuffleUiKey = ''
     this.raycaster = new THREE.Raycaster()
     /** Manual per-seat camera poses from the in-table tuner. */
@@ -659,11 +632,12 @@ export class PokerScene {
     this.boardDetached = false
 
     this.scene = new THREE.Scene()
-    this.scene.background = new THREE.Color(0x07090b)
+    const floorColor = themeColor('--brand-floor', '#0b1c2a')
+    this.scene.background = new THREE.Color(floorColor)
     // Locked overview only frames the table — tight fog / far plane culls the rest.
     this.scene.fog = LOCK_PUBLIC_VIEW
-      ? new THREE.Fog(0x07090b, 5, 12)
-      : new THREE.Fog(0x07090b, 12, 26)
+      ? new THREE.Fog(floorColor, 5, 12)
+      : new THREE.Fog(floorColor, 12, 26)
 
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, LOCK_PUBLIC_VIEW ? 14 : 80)
     this.camera.position.copy(this.overviewEye)
@@ -696,7 +670,12 @@ export class PokerScene {
 
   buildWorld() {
     const { scene } = this
-    this.hemi = new THREE.HemisphereLight(0x8899aa, 0x0a0806, 0.5)
+    const floorColor = themeColor('--brand-floor', '#0b1c2a')
+    this.hemi = new THREE.HemisphereLight(
+      themeColor('--brand-navy-light', '#2a6485'),
+      floorColor,
+      0.5,
+    )
     scene.add(this.hemi)
 
     const spot = new THREE.SpotLight(0xfff1d6, 68, 0, 0.72, 0.6, 2)
@@ -1062,6 +1041,7 @@ export class PokerScene {
   }
 
   update(state) {
+    const firstSnapshot = this.handId === undefined
     if (state.mySeat !== this.mySeat) {
       this.mySeat = state.mySeat
       if (this.mySeat !== null) this.watchSeat = null
@@ -1104,7 +1084,7 @@ export class PokerScene {
     // Clear showdown nameplate chrome BEFORE renderSeat — otherwise a new deal
     // paints the previous yellow / 牌型, then clears state and leaves the DOM stale.
     const newHand = state.handId !== this.handId && this.handId !== undefined
-    const enteringShowdown = state.stage === 'showdown' && this.stage !== 'showdown'
+    const enteringShowdown = !firstSnapshot && state.stage === 'showdown' && this.stage !== 'showdown'
     if (state.stage !== 'showdown' || newHand) this.endShowdownTour()
     this.showdownState = state.stage === 'showdown' ? state : null
     state.seats.forEach((seat) => {
@@ -1129,7 +1109,7 @@ export class PokerScene {
     // so clearCards cannot wipe a freshly armed pending map (lab idle→showdown).
     this.animateChips(state)
     this.updateCards(state)
-    this.ensureShowdownChipPayouts(state)
+    if (!firstSnapshot) this.ensureShowdownChipPayouts(state)
     if (enteringShowdown) {
       this.revealAllShowdownParticipantHuds(state)
       // Let the cards appear normally first, then leave a short quiet beat before focus.
@@ -1142,7 +1122,7 @@ export class PokerScene {
     // Showdown flies the lens itself; don't yaw-follow over that move.
     if (this.showdownFocus == null) {
       const lookSeat = state.game?.lookSeat ?? toAct
-      this.syncActorCamera(state.handId, lookSeat, toAct)
+      this.syncActorCamera(state.handId, lookSeat, toAct, { silent: firstSnapshot })
     }
   }
 
@@ -1455,99 +1435,19 @@ export class PokerScene {
     }
   }
 
-  /** Load / bind shuffle charges for the current local player (localStorage). */
-  syncShufflePrefsFromState(state) {
-    const seat = state.mySeat !== null ? state.seats?.[state.mySeat] : null
-    const playerId = seat?.playerId || null
-    if (playerId === this.shufflePrefPlayerId) {
-      this.tickShuffleCharges()
-      return
-    }
-    this.persistShuffleCharges()
-    this.shufflePrefPlayerId = playerId
-    const pref = loadShufflePref(playerId)
-    if (pref) {
-      this.shuffleCharges = pref.charges
-      this.shuffleRefillAt = pref.refillAt
-    } else {
-      this.shuffleCharges = SHUFFLE_MAX_CHARGES
-      this.shuffleRefillAt = 0
-    }
-    this.tickShuffleCharges()
-    this.persistShuffleCharges()
+  /** Refresh the stable unlimited-use shuffle button label. */
+  syncShufflePrefsFromState() {
     this.syncShuffleButton()
   }
 
-  persistShuffleCharges() {
-    if (!this.shufflePrefPlayerId) return
-    saveShufflePref(this.shufflePrefPlayerId, this.shuffleCharges, this.shuffleRefillAt)
-  }
-
-  /** Apply pending shuffle refills (+1 / 30s while below max). */
-  tickShuffleCharges(now = Date.now()) {
-    if (this.shuffleCharges >= SHUFFLE_MAX_CHARGES) {
-      if (this.shuffleRefillAt) {
-        this.shuffleRefillAt = 0
-        this.persistShuffleCharges()
-      }
-      return
-    }
-    if (!this.shuffleRefillAt) return
-    let changed = false
-    while (
-      this.shuffleRefillAt &&
-      now >= this.shuffleRefillAt &&
-      this.shuffleCharges < SHUFFLE_MAX_CHARGES
-    ) {
-      this.shuffleCharges += 1
-      changed = true
-      if (this.shuffleCharges >= SHUFFLE_MAX_CHARGES) {
-        this.shuffleRefillAt = 0
-      } else {
-        this.shuffleRefillAt += SHUFFLE_REFILL_MS
-      }
-    }
-    if (changed) this.persistShuffleCharges()
-  }
-
-  /** Spend one shuffle charge; start 30s refill if below max. */
-  consumeShuffleCharge() {
-    this.tickShuffleCharges()
-    if (this.shuffleCharges <= 0) return false
-    this.shuffleCharges -= 1
-    // After any spend below max, keep a refill ticking (one charge / 30s).
-    if (this.shuffleCharges < SHUFFLE_MAX_CHARGES && !this.shuffleRefillAt) {
-      this.shuffleRefillAt = Date.now() + SHUFFLE_REFILL_MS
-    }
-    this.persistShuffleCharges()
-    this.syncShuffleButton()
-    return true
-  }
-
-  /** Update F/H button label: charges left, or cooldown seconds when empty. */
+  /** Keep the chip-shuffle button label stable; the animation has no usage limit. */
   syncShuffleButton() {
-    this.tickShuffleCharges()
-    const now = Date.now()
-    const charges = this.shuffleCharges
-    const waitSec =
-      charges <= 0 && this.shuffleRefillAt
-        ? Math.max(1, Math.ceil((this.shuffleRefillAt - now) / 1000))
-        : 0
-    const key = `${charges}:${waitSec}:${this.mySeat}`
+    const key = `${this.mySeat}`
     if (key === this.shuffleUiKey) return
     this.shuffleUiKey = key
-
-    let label = `洗 ${charges}/${SHUFFLE_MAX_CHARGES}`
-    let title = `两摞交替叠成一摞（F / H）· 剩余 ${charges} 次`
-    let disabled = false
-    if (charges <= 0) {
-      label = waitSec > 0 ? `洗 ${waitSec}s` : `洗 0/${SHUFFLE_MAX_CHARGES}`
-      title =
-        waitSec > 0
-          ? `${waitSec} 秒后恢复 1 次（最多 ${SHUFFLE_MAX_CHARGES} 次）`
-          : `次数已用完，每 ${SHUFFLE_REFILL_MS / 1000} 秒恢复 1 次`
-      disabled = true
-    }
+    const label = '洗码'
+    const title = '筹码洗码动画（F / H）'
+    const disabled = false
 
     for (const view of this.seatViews) {
       const btn = view.shuffleBtn
@@ -1556,7 +1456,7 @@ export class PokerScene {
       btn.title = title
       btn.disabled = disabled
     }
-    this.onShuffleUi?.({ label, title, disabled, charges, waitSec })
+    this.onShuffleUi?.({ label, title, disabled })
   }
 
   /**
@@ -1567,16 +1467,8 @@ export class PokerScene {
     const view = this.seatViews[seatIndex]
     if (!view || view.chipPlayBusy) return
     if (!remote && seatIndex !== this.mySeat) return
-    if (!remote) {
-      this.tickShuffleCharges()
-      if (this.shuffleCharges <= 0) {
-        this.syncShuffleButton()
-        return
-      }
-    }
     const pieces = collectRoundPieces(view.railStack)
     if (pieces.length < 2) return
-    if (!remote && !this.consumeShuffleCharge()) return
     view.chipPlayBusy = true
     let settled = false
     const release = (keepPlayPile = true) => {
@@ -1897,10 +1789,7 @@ export class PokerScene {
       const short = botStyleShort(seat.botStyle)
       tagEl.className = 'seat-tag is-bot'
       tagEl.innerHTML =
-        `<span class="seat-bot-icon" title="电脑玩家" aria-label="电脑玩家">` +
-        `<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">` +
-        `<path fill="currentColor" d="M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-6.2l.6 2H16a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h1.6l.6-2H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v7h14V7H5z"/>` +
-        `</svg></span>` +
+        `<span class="seat-bot-icon" title="电脑玩家" aria-label="电脑玩家"></span>` +
         `<span class="seat-bot-style">${short}</span>`
       return
     }
@@ -1910,7 +1799,16 @@ export class PokerScene {
     else if (!taken && this.mySeat === null) tag = '点击入座'
     else if (!taken && this.mySeat !== null) tag = '点击换座'
     tagEl.className = 'seat-tag'
-    tagEl.textContent = tag
+    if (!taken && tag) {
+      tagEl.classList.add('is-sit')
+      tagEl.setAttribute('aria-label', tag)
+      tagEl.title = tag
+      tagEl.innerHTML = '<span class="seat-sit-icon" aria-hidden="true"></span>'
+    } else {
+      tagEl.removeAttribute('aria-label')
+      tagEl.removeAttribute('title')
+      tagEl.textContent = tag
+    }
   }
 
   renderSeat(view, seat, hostId, toAct, showBets = true) {
@@ -2615,7 +2513,7 @@ export class PokerScene {
    * Stay on own hole cards while they animate; after that, soft-follow `toAct`.
    * Called after `updateCards` so `myHolePose` is current.
    */
-  syncActorCamera(handId, lookSeat, toAct = lookSeat) {
+  syncActorCamera(handId, lookSeat, toAct = lookSeat, { silent = false } = {}) {
     const holding = this.isHoleAnimHoldingCamera()
     const view = this.viewSeat()
     // Seats 1/2/8/9: one shared peek for the whole far-notch bank (no per-player cuts).
@@ -2636,7 +2534,7 @@ export class PokerScene {
     }
     if (holding) return
     const hearKey = toAct === null ? null : `${handId}:${toAct}`
-    if (hearKey && hearKey !== this.heardTurn && toAct === this.mySeat) playSound('turn')
+    if (!silent && hearKey && hearKey !== this.heardTurn && toAct === this.mySeat) playSound('turn')
     this.heardTurn = hearKey
   }
 
@@ -3523,12 +3421,12 @@ export class PokerScene {
   updateCards(state) {
     const booting = this.handId === undefined
     const newHand = state.handId !== this.handId
-    // Only skip deal animation when joining an already-in-progress hand mid-way.
+    // A fresh scene has no animation history. Treat any live hand, including
+    // preflop, as a snapshot so refreshing never replays the deal or its audio.
     const midHandJoin =
       booting &&
       state.handId != null &&
-      state.stage !== 'idle' &&
-      state.stage !== 'preflop'
+      state.stage !== 'idle'
     const instant = midHandJoin || Boolean(state.instantCards)
     const reachedShowdown = state.stage === 'showdown' && this.stage !== 'showdown' && !newHand
     this.stage = state.stage
@@ -3540,9 +3438,33 @@ export class PokerScene {
     }
     this.syncHoleCards(state.seats, instant)
     this.syncBoard(state.board, instant)
+    this.updateLiveMadeHandHint(state)
     if (reachedShowdown && state.game?.result?.byFold) this.raiseShowdownCards(instant)
     if (state.stage === 'showdown' && state.game?.result?.byFold) this.applyShowdownHighlights(state.game?.result)
     else if (state.stage !== 'showdown' && this.cardHighlightsOn) this.clearCardHighlights()
+  }
+
+  /** Gold hint on our HUD hole cards for a made hand above one pair; never during showdown. */
+  updateLiveMadeHandHint(state) {
+    for (const view of this.seatViews) {
+      for (const el of view.hudHoleEls ?? []) el?.classList.remove('is-live-made')
+    }
+    if (state?.stage === 'showdown' || state?.game?.liveHandHint === false || this.mySeat == null) return
+    const board = (state?.board ?? []).filter((code) => code && code !== HIDDEN_CARD)
+    const holes = (state?.seats?.[this.mySeat]?.cards ?? []).filter(
+      (code) => code && code !== HIDDEN_CARD,
+    )
+    if (board.length < 3 || holes.length !== 2) return
+
+    const made = bestHand([...holes, ...board], state?.game?.deckMode)
+    if (made.category < 2 || playsTheBoard(made, board)) return
+    const keyCards = new Set(made.keyCards ?? [])
+    if (![...keyCards].some((code) => holes.includes(code))) return
+
+    const view = this.seatViews[this.mySeat]
+    for (let slot = 0; slot < holes.length; slot += 1) {
+      if (keyCards.has(holes[slot])) view?.hudHoleEls?.[slot]?.classList.add('is-live-made')
+    }
   }
 
   /**

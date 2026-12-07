@@ -50,6 +50,7 @@ let codeTimer = null
 
 const labLinks = [
   { name: 'pose-lab', label: '手牌姿态' },
+  { name: 'suit-size-lab', label: '花色尺寸' },
   { name: 'seat-lab', label: '座位布局' },
   { name: 'char-pose-lab', label: '角色坐姿' },
   { name: 'table-lab', label: '牌桌' },
@@ -471,7 +472,7 @@ async function savePassword() {
                 <h2>{{ authTab === 'login' ? '登录' : '邀请码注册' }}</h2>
                 <button
                   type="button"
-                  class="terms-close"
+                  class="terms-close icon-close"
                   aria-label="关闭"
                   @click="closeAuthModal"
                 >
@@ -598,7 +599,7 @@ async function savePassword() {
             <h2>免责声明</h2>
             <button
               type="button"
-              class="terms-close"
+              class="terms-close icon-close"
               aria-label="关闭"
               @click="disclaimerModalOpen = false"
             >
@@ -643,7 +644,7 @@ async function savePassword() {
             <h2 id="terms-title">使用须知</h2>
             <button
               type="button"
-              class="terms-close"
+              class="terms-close icon-close"
               aria-label="关闭"
               @click="termsModalOpen = false"
             >
@@ -680,7 +681,9 @@ async function savePassword() {
               <p class="eyebrow">账号</p>
               <h2>修改资料</h2>
             </div>
-            <button type="button" class="ghost" @click="closeAccountSettings">关闭</button>
+            <button type="button" class="ghost icon-close" aria-label="关闭账号设置" title="关闭" @click="closeAccountSettings">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </button>
           </header>
 
           <p class="account-meta">

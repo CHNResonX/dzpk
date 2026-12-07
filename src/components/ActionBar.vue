@@ -25,16 +25,20 @@ let raisePanelTimer = 0
 let raiseBlinkTimer = 0
 let actionPendingTimer = 0
 let lastActionAt = 0
+let lastQuickPreset = { id: '', at: 0 }
 const ACTION_THROTTLE_MS = 500
+const QUICK_PRESET_TAP_MS = 480
 
 function formatRaiseAmount(value) {
   const amount = Math.max(0, Math.floor(Number(value) || 0))
-  const compact = (unit) => {
+  const compact = (unit, label) => {
     const scaled = amount / unit
-    return `${Number.isInteger(scaled) ? scaled : Number(scaled.toFixed(2))}${unit === 10000 ? '万' : '千'}`
+    const value = Number.isInteger(scaled) ? scaled : Number(scaled.toFixed(2))
+    return `${value}${label}`
   }
-  if (amount >= 10000) return compact(10000)
-  if (amount >= 1000) return compact(1000)
+  if (amount >= 1000000) return compact(1000000, '百万')
+  if (amount >= 10000) return compact(10000, '万')
+  if (amount >= 1000) return compact(1000, '千')
   return formatChipValue(amount)
 }
 
@@ -123,8 +127,26 @@ function choosePreset(id) {
   resetRaisePanelTimer()
 }
 
+function activatePreset(id) {
+  const now = Date.now()
+  const quickConfirm = lastQuickPreset.id === id && now - lastQuickPreset.at <= QUICK_PRESET_TAP_MS
+  lastQuickPreset = { id, at: now }
+  choosePreset(id)
+  if (!quickConfirm) return
+
+  lastQuickPreset = { id: '', at: 0 }
+  if (props.canAct) {
+    sendAction('raise')
+    return
+  }
+  armedAction.value = 'raise'
+  raiseTouched.value = true
+  closeRaisePanel()
+}
+
 function openRaisePanel() {
   if (!preview.value.canRaise) return
+  lastQuickPreset = { id: '', at: 0 }
   setRaise(preview.value.minRaiseTo, false)
   raiseTouched.value = false
   raisePanelOpen.value = true
@@ -158,7 +180,7 @@ const actions = computed(() => {
   if (!preview.value.canCheck && (preview.value.toCall ?? 0) > 0) {
     cells.push({
       id: 'call',
-      label: `跟注 ${formatChipValue(toCall)}`,
+      label: `跟注 ${formatRaiseAmount(toCall)}`,
       kind: 'call',
       className: 'call',
     })
@@ -348,7 +370,7 @@ onBeforeUnmount(() => {
           :key="item.id"
           type="button"
           :class="{ selected: raiseTo === item.amount }"
-          @click="choosePreset(item.id)"
+          @click="activatePreset(item.id)"
         >
           {{ item.label }}
         </button>
@@ -417,21 +439,21 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  width: max-content;
+  width: min(calc(100vw - 16px), 320px);
   max-width: calc(100vw - 16px);
   pointer-events: auto;
 }
 
 .actions-row {
   display: grid;
-  grid-template-columns: repeat(3, 132px);
-  gap: 18px;
-  width: max-content;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
 }
 
 .action-choice {
   display: flex;
-  width: 132px;
+  width: auto;
   min-width: 0;
   flex-direction: column;
   align-items: center;
@@ -448,21 +470,21 @@ onBeforeUnmount(() => {
 .raise-shortcuts button,
 .nudge-buttons button {
   width: 100%;
-  height: 40px;
-  min-height: 40px;
-  padding: 4px 7px;
+  height: 38px;
+  min-height: 38px;
+  padding: 3px 4px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 8px;
   background:
     repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.13) 0 1px, transparent 1px 9px),
     repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 9px),
-    linear-gradient(180deg, rgba(31, 138, 88, 1) 0%, rgba(11, 58, 36, 1) 52%, rgba(31, 138, 88, 1) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--brand-navy-light) 96%, white) 0%, var(--brand-navy) 52%, color-mix(in srgb, var(--brand-navy-light) 96%, white) 100%),
     linear-gradient(180deg, #fff 0%, #e4e9e5 38%, #9ba69f 72%, #59665e 100%);
   background-clip: padding-box, padding-box, padding-box, border-box;
   background-origin: padding-box, padding-box, padding-box, border-box;
   background-size: 14px 14px, 14px 14px, auto, auto;
   color: #fff;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1.1;
   white-space: normal;
@@ -470,7 +492,7 @@ onBeforeUnmount(() => {
   box-shadow:
     inset 0 2px 1px rgba(255, 255, 255, 0.25),
     inset 0 -3px 4px rgba(0, 0, 0, 0.72),
-    0 4px 0 #07130c,
+    0 4px 0 #07131c,
     0 6px 10px rgba(0, 0, 0, 0.38);
   transition: filter 120ms ease, transform 100ms ease, box-shadow 100ms ease;
 }
@@ -479,7 +501,7 @@ onBeforeUnmount(() => {
   flex: 1;
   width: 100%;
   min-width: 0;
-  padding-left: 12px;
+  padding-left: 6px;
   text-align: left;
 }
 
@@ -495,7 +517,7 @@ onBeforeUnmount(() => {
 .raise-shortcuts button:active:not(:disabled),
 .nudge-buttons button:active:not(:disabled) {
   transform: translateY(2px);
-  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.72), 0 1px 0 #07130c;
+  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.72), 0 1px 0 #07131c;
 }
 
 .action-choice-row > button.fold,
@@ -517,7 +539,7 @@ onBeforeUnmount(() => {
   background:
     repeating-linear-gradient(45deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 9px) padding-box,
     repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.12) 0 1px, transparent 1px 9px) padding-box,
-    linear-gradient(180deg, rgba(31, 138, 88, 1) 0%, rgba(11, 58, 36, 1) 52%, rgba(31, 138, 88, 1) 100%) padding-box,
+    linear-gradient(180deg, color-mix(in srgb, var(--brand-navy-light) 96%, white) 0%, var(--brand-navy) 52%, color-mix(in srgb, var(--brand-navy-light) 96%, white) 100%) padding-box,
     linear-gradient(180deg, #fff 0%, #e4e9e5 38%, #9ba69f 72%, #59665e 100%) border-box;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), inset 0 -2px 3px rgba(0, 0, 0, 0.7);
   filter: none;
@@ -535,7 +557,7 @@ onBeforeUnmount(() => {
 
 .action-choice-row > button.is-confirming-bright {
   filter: brightness(1.8);
-  box-shadow: 0 0 14px rgba(72, 214, 133, 0.9), 0 0 25px rgba(39, 165, 94, 0.62);
+  box-shadow: 0 0 14px rgba(112, 187, 224, 0.9), 0 0 25px rgba(41, 115, 157, 0.62);
 }
 
 .preselect {
@@ -561,7 +583,7 @@ onBeforeUnmount(() => {
   margin: 0;
   border: 0;
   border-radius: 4px;
-  background: #0b3a24;
+  background: var(--brand-info-surface);
   box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.72), inset 0 -1px 0 rgba(255, 255, 255, 0.12);
   cursor: pointer;
 }
@@ -577,7 +599,7 @@ onBeforeUnmount(() => {
 }
 
 .preselect input:checked {
-  background: #0b3a24;
+  background: var(--brand-navy);
 }
 
 .preselect input:checked::after {
@@ -610,7 +632,7 @@ onBeforeUnmount(() => {
   background:
     repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.13) 0 1px, transparent 1px 9px),
     repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 9px),
-    linear-gradient(180deg, rgba(31, 138, 88, 1) 0%, rgba(11, 58, 36, 1) 52%, rgba(31, 138, 88, 1) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--brand-navy-light) 96%, white) 0%, var(--brand-navy) 52%, color-mix(in srgb, var(--brand-navy-light) 96%, white) 100%),
     linear-gradient(180deg, #fff 0%, #e4e9e5 38%, #9ba69f 72%, #59665e 100%);
   background-clip: padding-box, padding-box, padding-box, border-box;
   background-origin: padding-box, padding-box, padding-box, border-box;
@@ -623,7 +645,7 @@ onBeforeUnmount(() => {
   background:
     repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.13) 0 1px, transparent 1px 9px),
     repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 9px),
-    linear-gradient(180deg, rgba(39, 148, 94, 1) 0%, rgba(11, 58, 36, 1) 52%, rgba(39, 148, 94, 1) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--brand-navy-light) 78%, white) 0%, var(--brand-navy) 52%, color-mix(in srgb, var(--brand-navy-light) 78%, white) 100%),
     linear-gradient(180deg, #fff 0%, #e4e9e5 38%, #9ba69f 72%, #59665e 100%);
   background-clip: padding-box, padding-box, padding-box, border-box;
   background-origin: padding-box, padding-box, padding-box, border-box;
@@ -673,7 +695,7 @@ onBeforeUnmount(() => {
   background:
     repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.13) 0 1px, transparent 1px 9px),
     repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 9px),
-    linear-gradient(180deg, rgba(31, 138, 88, 1) 0%, rgba(11, 58, 36, 1) 52%, rgba(31, 138, 88, 1) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--brand-navy-light) 96%, white) 0%, var(--brand-navy) 52%, color-mix(in srgb, var(--brand-navy-light) 96%, white) 100%),
     linear-gradient(180deg, #fff 0%, #e4e9e5 38%, #9ba69f 72%, #59665e 100%);
   background-clip: padding-box, padding-box, padding-box, border-box;
   background-origin: padding-box, padding-box, padding-box, border-box;
@@ -735,7 +757,7 @@ onBeforeUnmount(() => {
 
   .actions-row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+    gap: 8px;
     width: 100%;
   }
 
