@@ -19,6 +19,7 @@ import {
   estimateShowdownTourMs,
   serverShowdownWaitMs,
 } from '../shared/showdownTour.js'
+import { splitIntegerPot } from '../shared/potSplit.js'
 import { SHOWDOWN_SCENARIOS, scenarioById } from '../src/showdownLab/scenarios.js'
 
 const floor = DEFAULT_HAND_PACE.showdownReadMs
@@ -128,6 +129,9 @@ function stopSig(stops) {
 // --- pot fallback floor + remainder (no lineup amounts) ---
 {
   const shares = allocateIntegerPotShares(101, [0, 4])
+assert.equal(shares.get(0), 51)
+assert.equal(shares.get(4), 50)
+assert.deepEqual([...splitIntegerPot(101, ['button-left', 'next'])], [['button-left', 51], ['next', 50]])
   assert.equal(shares.get(0) + shares.get(4), 101)
   assert.equal(shares.get(0), 51)
   assert.equal(shares.get(4), 50)

@@ -1,0 +1,21 @@
+{
+  "id": "/mobile/table",
+  "name": "德州扑克",
+  "short_name": "德州扑克",
+  "description": "轻装上桌，随时加入德州扑克牌局",
+  "lang": "zh-CN",
+  "start_url": "/mobile/table",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101c16",
+  "theme_color": "#101c16",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/chn.png",
+      "sizes": "1254x1254",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

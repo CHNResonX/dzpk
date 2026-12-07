@@ -78,6 +78,7 @@ export function createChair() {
   const hitMeshes = []
   let status = 'empty'
   let hovered = false
+  let showdownWinner = false
 
   // Invisible proxy so seats stay clickable before the GLB finishes loading.
   const proxy = new THREE.Mesh(
@@ -89,8 +90,8 @@ export function createChair() {
   hitMeshes.push(proxy)
 
   function applyLeatherTint() {
-    const tint = new THREE.Color(LEATHER_COLORS[status] ?? LEATHER_COLORS.empty)
-    const glow = hovered && status === 'empty' ? 0x4a181c : 0
+    const tint = new THREE.Color(showdownWinner ? 0x9a7428 : LEATHER_COLORS[status] ?? LEATHER_COLORS.empty)
+    const glow = showdownWinner ? 0x8a6418 : hovered && status === 'empty' ? 0x4a181c : 0
     for (const material of materials) {
       if (material.color) material.color.copy(tint)
       if (material.emissive) material.emissive.setHex(glow)
@@ -124,6 +125,10 @@ export function createChair() {
     setStatus(nextStatus, nextHovered = false) {
       status = nextStatus ?? 'empty'
       hovered = Boolean(nextHovered)
+      applyLeatherTint()
+    },
+    setShowdownWinner(active) {
+      showdownWinner = Boolean(active)
       applyLeatherTint()
     },
   }

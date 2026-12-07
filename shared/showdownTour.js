@@ -10,6 +10,7 @@ import {
   normalizeShowdownPace,
   estimateShowdownTourMs,
 } from './handPace.js'
+import { splitIntegerPot } from './potSplit.js'
 
 export {
   SHOWDOWN_INTERACT_STOP_MS,
@@ -27,19 +28,7 @@ export {
  * @returns {Map<number, number>}
  */
 export function allocateIntegerPotShares(amount, seats) {
-  const list = [...(seats ?? [])]
-  const out = new Map()
-  const n = list.length
-  if (!n) return out
-  const total = Math.max(0, Math.floor(Number(amount) || 0))
-  const share = Math.floor(total / n)
-  let remainder = total - share * n
-  for (const seat of list) {
-    const extra = remainder > 0 ? 1 : 0
-    remainder -= extra
-    out.set(seat, share + extra)
-  }
-  return out
+  return splitIntegerPot(amount, seats)
 }
 
 /**

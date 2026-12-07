@@ -86,10 +86,11 @@ export function formatShowdownHandLabel(made, { board = [], split = false } = {}
 }
 
 /** Highest card of the best straight in a descending unique value list, or 0. A-2-3-4-5 counts as 5-high. */
-function straightHigh(values) {
+function straightHigh(values, deckMode = 'long') {
   const set = new Set(values)
   if (set.has(14)) set.add(1)
-  for (let high = 14; high >= 5; high--) {
+  const lowestHigh = deckMode === 'short' ? 9 : 5
+  for (let high = 14; high >= lowestHigh; high--) {
     let run = true
     for (let v = high; v > high - 5; v--) {
       if (!set.has(v)) {
@@ -102,15 +103,17 @@ function straightHigh(values) {
   return 0
 }
 
-function result(category, ranks) {
-  let score = category
+function result(category, ranks, deckMode = 'long') {
+  const scoreCategory =
+    deckMode === 'short' ? (category === 5 ? 6 : category === 6 ? 5 : category) : category
+  let score = scoreCategory
   for (let i = 0; i < 5; i++) score = score * SCORE_BASE + (ranks[i] ?? 0)
   const name = category === 8 && ranks[0] === 14 ? '皇家同花顺' : HAND_CATEGORIES[category]
   return { category, ranks, score, name }
 }
 
 /** Best poker hand from 1–7 cards like 'As'. Higher `score` wins; equal scores split. */
-export function evaluateHand(cards) {
+export function evaluateHand(cards, deckMode = 'long') {
   const values = cards.map((card) => RANK_VALUE[card[0]])
   const bySuit = new Map()
   const counts = new Map()
@@ -123,8 +126,8 @@ export function evaluateHand(cards) {
 
   const flushValues = [...bySuit.values()].find((list) => list.length >= 5)?.sort((a, b) => b - a)
   if (flushValues) {
-    const high = straightHigh(flushValues)
-    if (high) return result(8, [high])
+    const high = straightHigh(flushValues, deckMode)
+    if (high) return result(8, [high], deckMode)
   }
 
   const groups = [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])
@@ -132,17 +135,17 @@ export function evaluateHand(cards) {
   const kickers = (exclude, n) => unique.filter((v) => !exclude.includes(v)).slice(0, n)
 
   const [top, second] = groups
-  if (top[1] === 4) return result(7, [top[0], ...kickers([top[0]], 1)])
-  if (top[1] === 3 && second && second[1] >= 2) return result(6, [top[0], second[0]])
-  if (flushValues) return result(5, flushValues.slice(0, 5))
-  const straight = straightHigh(unique)
-  if (straight) return result(4, [straight])
-  if (top[1] === 3) return result(3, [top[0], ...kickers([top[0]], 2)])
+  if (top[1] === 4) return result(7, [top[0], ...kickers([top[0]], 1)], deckMode)
+  if (top[1] === 3 && second && second[1] >= 2) return result(6, [top[0], second[0]], deckMode)
+  if (flushValues) return result(5, flushValues.slice(0, 5), deckMode)
+  const straight = straightHigh(unique, deckMode)
+  if (straight) return result(4, [straight], deckMode)
+  if (top[1] === 3) return result(3, [top[0], ...kickers([top[0]], 2)], deckMode)
   if (top[1] === 2 && second && second[1] === 2) {
-    return result(2, [top[0], second[0], ...kickers([top[0], second[0]], 1)])
+    return result(2, [top[0], second[0], ...kickers([top[0], second[0]], 1)], deckMode)
   }
-  if (top[1] === 2) return result(1, [top[0], ...kickers([top[0]], 3)])
-  return result(0, unique.slice(0, 5))
+  if (top[1] === 2) return result(1, [top[0], ...kickers([top[0]], 3)], deckMode)
+  return result(0, unique.slice(0, 5), deckMode)
 }
 
 /**
@@ -184,7 +187,7 @@ export function keyCardsForHand(five, category, ranks) {
  * Best 5-card hand from up to 7 cards, including the concrete card codes used
  * and the subset that defines the category (for gold rim highlights).
  */
-export function bestHand(cards) {
+export function bestHand(cards, deckMode = 'long') {
   const list = cards.filter(Boolean)
   const finish = (ev, five) => ({
     ...ev,
@@ -192,7 +195,7 @@ export function bestHand(cards) {
     keyCards: keyCardsForHand(five, ev.category, ev.ranks),
   })
   if (list.length <= 5) {
-    return finish(evaluateHand(list), list)
+    return finish(evaluateHand(list, deckMode), list)
   }
   let best = null
   const n = list.length
@@ -202,7 +205,7 @@ export function bestHand(cards) {
         for (let d = c + 1; d < n - 1; d++) {
           for (let e = d + 1; e < n; e++) {
             const five = [list[a], list[b], list[c], list[d], list[e]]
-            const ev = evaluateHand(five)
+            const ev = evaluateHand(five, deckMode)
             if (!best || ev.score > best.score) best = finish(ev, five)
           }
         }

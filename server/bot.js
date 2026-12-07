@@ -30,7 +30,14 @@ export function chooseBotAction(room, playerId, random = Math.random) {
   const styleId = room.players.get(playerId)?.botStyle ?? 'tag'
   const style = STYLE[styleId] ?? STYLE.tag
   const opponents = [...hand.players.entries()].filter(([id, s]) => id !== playerId && !s.folded).length
-  const { equity } = estimateEquity(hole, hand.board, opponents, BOT_ITERATIONS)
+  const { equity } = estimateEquity(
+    hole,
+    hand.board,
+    opponents,
+    BOT_ITERATIONS,
+    (size) => Math.floor(random() * size),
+    room.config?.deckMode,
+  )
   const pot = [...hand.players.values()].reduce((sum, s) => sum + s.total, 0)
   const mood = (random() - 0.5) * style.mood
   const strength = equity + mood
@@ -72,10 +79,15 @@ export function chooseBotAction(room, playerId, random = Math.random) {
   // —— Preflop: sticky. See the flop unless the price is huge and the hand is trash.
   if (preflop) {
     const stickyPad = style.callPad - 0.14
-    if (callBb <= 2.5 && strength > fairShare * 0.32) return { type: 'call' }
-    if (callBb <= 4 && strength >= needed + stickyPad) return { type: 'call' }
+    // Keep every style in the hand for ordinary opens (up to 3.25 BB).
+    // Tight profiles should not fold out of these affordable preflop calls.
+    if (callBb <= 3.25) return { type: 'call' }
+    // Continue frequently against a moderate raise; hand strength still gets the
+    // final say against larger prices and the later streets.
+    if (callBb <= 5 && (strength >= needed + stickyPad || random() < 0.72)) {
+      return { type: 'call' }
+    }
     if (strength >= needed + stickyPad) return { type: 'call' }
-    if (callBb <= 3.5 && strength > fairShare * 0.4) return { type: 'call' }
     // Big open / 3-bet: only then lean toward fold, still sometimes continue.
     if (callBb > 5 && strength < needed + style.callPad && strength < fairShare * 0.72) {
       if (random() > 0.22) return { type: 'fold' }

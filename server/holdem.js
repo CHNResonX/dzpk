@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SEAT_COUNT, createDeck, shuffle } from '../shared/cards.js'
+import { SEAT_COUNT, createDeck, normalizeDeckMode, shuffle } from '../shared/cards.js'
 import { DEFAULT_PLAQUE_VALUE } from '../shared/chips.js'
 import { bestHand } from '../shared/handEval.js'
+import { splitIntegerPot } from '../shared/potSplit.js'
 import {
   DEFAULT_HAND_PACE,
   DEFAULT_SHOWDOWN_PACE,
@@ -42,6 +43,8 @@ function loadHandPace() {
 export const HAND_PACE = loadHandPace()
 
 export const DEFAULT_CONFIG = {
+  /** Long deck by default; short = 6+ deck and hand-ranking rules. */
+  deckMode: 'long',
   smallBlind: 1000,
   bigBlind: 2000,
   /** 50 BB — mixed tray with several 1k / 5k plus larger rounds. */
@@ -176,7 +179,7 @@ export function startHand(room, randomIndex) {
   const dealOrder = seatsAfter(room, button, hasChips)
   const hand = emptyHand(room.hand.id + 1)
   hand.stage = 'preflop'
-  hand.deck = shuffle(createDeck(), randomIndex)
+  hand.deck = shuffle(createDeck(room.config?.deckMode), randomIndex)
   hand.dealOrder = dealOrder
   hand.button = button
   room.button = button
@@ -458,13 +461,9 @@ function byPosition(hand, playerIds) {
 
 function payout(room, pot, winners) {
   const ordered = byPosition(room.hand, winners)
-  const share = Math.floor(pot.amount / ordered.length)
-  let remainder = pot.amount - share * ordered.length
-  for (const playerId of ordered) {
-    const extra = remainder > 0 ? 1 : 0
-    remainder -= extra
+  for (const [playerId, amount] of splitIntegerPot(pot.amount, ordered)) {
     const player = room.players.get(playerId)
-    player.stack += share + extra
+    player.stack += amount
     if (player.bot) {
       player.railRows = Math.random() < 0.5 ? 1 : 2
       player.railSalt = 1 + Math.floor(Math.random() * 90000)
@@ -478,7 +477,13 @@ function showdown(room) {
   hand.toAct = null
   const hands = new Map()
   for (const p of contenders(hand)) {
-    hands.set(p.playerId, bestHand([...(hand.holes.get(p.playerId) ?? []), ...hand.board]))
+    hands.set(
+      p.playerId,
+      bestHand(
+        [...(hand.holes.get(p.playerId) ?? []), ...hand.board],
+        normalizeDeckMode(room.config?.deckMode),
+      ),
+    )
   }
 
   const pots = buildPots(hand).map((pot) => {

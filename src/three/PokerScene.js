@@ -2,13 +2,15 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { HIDDEN_CARD, SEAT_COUNT } from '../../shared/cards.js'
-import { bestHand, formatShowdownHandLabel, topKickerCards } from '../../shared/handEval.js'
+import { bestHand, formatShowdownHandLabel } from '../../shared/handEval.js'
 import {
   armShowdownPendingFromResult,
   buildHudShowdownStops,
   collectChipWinnerSeats,
   collectOpenShowdownSeats as collectOpenSeatsFromResult,
   flattenShowdownStopSeats,
+  SHOWDOWN_PACE_PROFILES,
+  normalizeShowdownPace,
   showdownStopDurationMs,
   showdownStopKeyOf,
 } from '../../shared/showdownTour.js'
@@ -214,6 +216,12 @@ function isMobileTableView() {
 /** Rest-group 3D toss stagger (ms). HUD still peels together; span capped so tour length is unchanged. */
 const SHOWDOWN_REST_TOSS_STAGGER_MS = 140
 const SHOWDOWN_REST_TOSS_STAGGER_MAX_MS = 560
+const SHOWDOWN_WINNER_RESET_MS = 360
+const SHOWDOWN_OUTRO_NEUTRAL_MS = 180
+const SHOWDOWN_OUTRO_HOLES_MS = 240
+const SHOWDOWN_OUTRO_BOARD_MS = 360
+const SHOWDOWN_OUTRO_TOTAL_MS =
+  SHOWDOWN_OUTRO_NEUTRAL_MS + SHOWDOWN_OUTRO_HOLES_MS + SHOWDOWN_OUTRO_BOARD_MS
 
 /** Which stop index the elapsed tour time is in (variable interact/rest lengths). */
 function showdownStopIndexAt(elapsedMs, stops, pace) {
@@ -620,8 +628,7 @@ export class PokerScene {
     this.showdownBanner = document.createElement('div')
     this.showdownBanner.className = 'showdown-banner'
     this.showdownBanner.hidden = true
-    this.showdownBanner.innerHTML =
-      '<span class="showdown-banner-name"></span><span class="showdown-banner-hand"></span>'
+    this.showdownBanner.innerHTML = '<span class="showdown-banner-hand"></span>'
     container.appendChild(this.showdownBanner)
     this.potFloat = document.createElement('div')
     this.potFloat.className = 'pot-pill pot-float'
@@ -643,6 +650,8 @@ export class PokerScene {
     this.showdownTourDone = false
     /** Wait for staggered board HUD reveal before the seat tour (lab / burst deal). */
     this.showdownTourHoldUntil = 0
+    this.showdownOutroStart = 0
+    this.showdownOutroStage = 0
     /** performance.now() when the live tour finished (0 = not yet). */
     this.showdownTourEndedAt = 0
     this.showdownState = null
@@ -1123,8 +1132,9 @@ export class PokerScene {
     this.ensureShowdownChipPayouts(state)
     if (enteringShowdown) {
       this.revealAllShowdownParticipantHuds(state)
-      // Let the simultaneous HUD reveal complete before the first winner focus.
-      this.showdownTourHoldUntil = performance.now() + HUD_HOLES_APPEAR_MS
+      // Let the cards appear normally first, then leave a short quiet beat before focus.
+      const profile = SHOWDOWN_PACE_PROFILES[normalizeShowdownPace(state.game?.showdownPace)]
+      this.showdownTourHoldUntil = performance.now() + profile.tailMs
     }
     this.syncAllHudHoles(state.seats)
     // Camera follow actor only after hole-card anim (deal + 咪牌) is done.
@@ -1265,6 +1275,8 @@ export class PokerScene {
     this.showdownStopKey = ''
     this.showdownFocusStopKey = ''
     this.showdownFocus = null
+    this.showdownOutroStart = 0
+    this.showdownOutroStage = 0
     this.updatePot(state)
     this.refreshRailsForPendingWins(state)
     // HUD showdown: chips fly when the tour lands on each winner (sequential).
@@ -1925,14 +1937,16 @@ export class PokerScene {
     view.lastAction = lastAction
     // Title slot: showdown hand → last action → name when idle.
     const handLabel = this.showdownHandLabels.get(seat.index) || ''
-    const title = handLabel || lastAction || (taken ? seat.name : '空位')
-    const tone = handLabel ? '' : lastAction ? actionTone(lastAction) : ''
+    const inShowdown = this.showdownState?.stage === 'showdown'
+    const title = handLabel || (inShowdown ? (taken ? seat.name : '空位') : lastAction || (taken ? seat.name : '空位'))
+    const tone = handLabel || inShowdown ? '' : lastAction ? actionTone(lastAction) : ''
     view.nameEl.textContent = title
     view.nameEl.className = [
       'seat-name',
       tone,
       handLabel ? 'is-hand-type' : '',
-      lastAction || handLabel ? 'is-status' : '',
+      handLabel && this.isShowdownChipWinner(seat.index) ? 'is-showdown-winner' : '',
+      !inShowdown && (lastAction || handLabel) ? 'is-status' : '',
     ]
       .filter(Boolean)
       .join(' ')
@@ -2112,6 +2126,11 @@ export class PokerScene {
 
   paintBoardHudPip(el, code) {
     if (!el) return
+    // Board pips may have inline opacity from the ordered showdown outro.
+    // A reused face/back slot must start from its CSS opacity on the next street/hand.
+    el.style.removeProperty('opacity')
+    el.style.removeProperty('transition')
+    el.style.removeProperty('animation')
     if (!code) {
       el.className = 'board-hud-card is-empty'
       el.style.removeProperty('background-image')
@@ -2138,101 +2157,37 @@ export class PokerScene {
       const el = this.boardHudSlots[k]?.el
       if (!el) continue
       el.style.animation = 'none'
+      el.style.removeProperty('opacity')
+      el.style.removeProperty('transition')
       this.paintBoardHudPip(el, this.boardCardCodes[k] || null)
       el.style.removeProperty('animation')
     }
   }
 
-  /**
-   * Union of best-five marks from revealed Interact chip-winners.
-   * `gold` = keyCards ∪ topKickers (static is-win); other five → is-hand.
-   * @param {{ excludeSeat?: number|null }} [opts]
-   */
-  collectStaticShowdownBoardMarks({ excludeSeat = null } = {}) {
-    const five = new Set()
-    const gold = new Set()
-    for (const seat of this.hudShowdownRevealed) {
-      if (excludeSeat != null && seat === excludeSeat) continue
-      if (!this.isShowdownChipWinner(seat)) continue
-      const made = this.showdownHudMade.get(seat)
-      if (!made?.cards?.length) continue
-      const keySet = new Set(made.keyCards ?? [])
-      const kickSet = new Set(topKickerCards(made))
-      for (const code of made.cards) {
-        if (!code || code === HIDDEN_CARD) continue
-        five.add(code)
-        if (keySet.has(code) || kickSet.has(code)) gold.add(code)
-      }
-    }
-    return { five, gold }
-  }
-
-  /** Gold / dim community HUD pips for the focused made hand. Top kicker = gold + pulse. */
-  applyBoardHudHighlights(made, fade) {
-    const five = made?.cards?.length ? new Set(made.cards) : null
+  /** Focus gets gold on category cards; every other public card dims. */
+  applyBoardHudHighlights(made) {
     const keys = made?.keyCards?.length ? new Set(made.keyCards) : null
-    const topKick = new Set(topKickerCards(made))
     for (let k = 0; k < this.boardHudSlots.length; k += 1) {
       const el = this.boardHudSlots[k]?.el
       if (!el) continue
       el.classList.remove('is-win', 'is-hand', 'is-dim', 'is-kicker', 'is-reveal')
       el.style.animation = ''
       const code = this.boardCardCodes[k]
-      if (!code || code === HIDDEN_CARD || !five) continue
-      if (!five.has(code)) {
-        if (fade) el.classList.add('is-dim')
-        continue
-      }
-      if (keys?.has(code)) el.classList.add('is-win')
-      else if (topKick.has(code)) el.classList.add('is-win', 'is-kicker')
-      else el.classList.add('is-hand')
+      if (!code || code === HIDDEN_CARD) continue
+      el.classList.add(keys?.has(code) ? 'is-win' : 'is-dim')
     }
   }
 
-  /**
-   * Board HUD: Focus dynamic (kicker/dim) + static gold from other Interact winners'
-   * full bestHand. When Focus is null (Rest / tour end), only static union remains.
-   * showdownFocus=null must not wipe confirmed Interact board gold.
-   */
+  /** Board HUD only marks the active winner. A null focus restores all cards. */
   paintShowdownBoardHud() {
     if (!this.usesHudBoard()) return
     const focus = this.showdownFocus
     const focusMade = focus != null ? this.showdownHudMade.get(focus) : null
     const hasFocusMade = Boolean(focusMade?.cards?.length)
 
-    for (let k = 0; k < this.boardHudSlots.length; k += 1) {
-      const el = this.boardHudSlots[k]?.el
-      if (!el) continue
-      el.classList.remove('is-win', 'is-hand', 'is-dim', 'is-kicker', 'is-reveal')
-      el.style.animation = ''
-    }
-
-    if (hasFocusMade) this.applyBoardHudHighlights(focusMade, true)
-
-    const { five: staticFive, gold: staticGold } = this.collectStaticShowdownBoardMarks({
-      excludeSeat: hasFocusMade ? focus : null,
-    })
-    for (let k = 0; k < this.boardHudSlots.length; k += 1) {
-      const el = this.boardHudSlots[k]?.el
-      const code = this.boardCardCodes[k]
-      if (!el || !code || code === HIDDEN_CARD) continue
-      if (!staticFive.has(code)) continue
-      // Focus already owns dynamic treatment on this pip — leave it.
-      if (
-        el.classList.contains('is-win') ||
-        el.classList.contains('is-hand') ||
-        el.classList.contains('is-kicker')
-      ) {
-        continue
-      }
-      // Past winner's board card was dimmed/plain — restore static made-hand mark.
-      el.classList.remove('is-dim')
-      el.style.animation = 'none'
-      if (staticGold.has(code)) el.classList.add('is-win')
-      else el.classList.add('is-hand')
-    }
-
-    this.cardHighlightsOn = hasFocusMade || staticFive.size > 0
+    if (hasFocusMade) this.applyBoardHudHighlights(focusMade)
+    else this.clearBoardHudHighlights()
+    this.cardHighlightsOn = hasFocusMade
   }
 
   /**
@@ -2442,58 +2397,25 @@ export class PokerScene {
     return false
   }
 
-  /**
-   * HUD hole 组牌描边:
-   * - Focus chip-winner: dynamic gold + kicker pulse + unused dim.
-   * - Already-revealed chip-winner: static gold on made cards only (no pulse / no dim).
-   * - Rest / non-winners: plain faces.
-   */
+  /** Focused winner gets gold on category cards; every other shown hole card dims. */
   applyHudHoleHighlights(view, seat) {
-    const focused = this.showdownFocus != null && seat.index === this.showdownFocus
     for (const el of view.hudHoleEls ?? []) {
       if (!el) continue
       el.classList.remove('is-win', 'is-hand', 'is-dim', 'is-kicker')
       el.style.animation = ''
     }
-    const made = this.showdownHudMade.get(seat.index)
-    const five = made?.cards?.length ? new Set(made.cards) : null
+    const focus = this.showdownFocus
+    const made = focus == null ? null : this.showdownHudMade.get(focus)
     const keys = made?.keyCards?.length ? new Set(made.keyCards) : null
-    const topKick = new Set(topKickerCards(made))
-    if (!five) return
+    if (!keys?.size) return
 
-    if (focused) {
-      for (let slot = 0; slot < 2; slot += 1) {
-        const el = view.hudHoleEls?.[slot]
-        if (!el) continue
-        const code = seat.cards?.[slot]
-        if (!code || code === HIDDEN_CARD || el.classList.contains('is-empty')) continue
-        if (five.has(code)) {
-          if (keys?.has(code)) el.classList.add('is-win')
-          else if (topKick.has(code)) el.classList.add('is-win', 'is-kicker')
-          else el.classList.add('is-hand')
-          continue
-        }
-        el.classList.add('is-dim')
-      }
-      return
-    }
-
-    // Past chip winners keep static made-hand gold (no kicker loop, unused holes normal).
-    if (
-      this.hudShowdownRevealed.has(seat.index) &&
-      this.isShowdownChipWinner(seat.index)
-    ) {
-      for (let slot = 0; slot < 2; slot += 1) {
-        const el = view.hudHoleEls?.[slot]
-        if (!el) continue
-        const code = seat.cards?.[slot]
-        if (!code || code === HIDDEN_CARD || el.classList.contains('is-empty')) continue
-        if (!five.has(code)) continue
-        // Kill any leftover Focus pulse before static gold (摊牌1 §6.3 / §7.2).
-        el.style.animation = 'none'
-        if (keys?.has(code) || topKick.has(code)) el.classList.add('is-win')
-        else el.classList.add('is-hand')
-      }
+    for (let slot = 0; slot < 2; slot += 1) {
+      const el = view.hudHoleEls?.[slot]
+      if (!el) continue
+      const code = seat.cards?.[slot]
+      if (!code || code === HIDDEN_CARD || el.classList.contains('is-empty')) continue
+      if (seat.index === focus && keys.has(code)) el.classList.add('is-win')
+      else el.classList.add('is-dim')
     }
   }
 
@@ -2519,10 +2441,11 @@ export class PokerScene {
           el.style.animation = 'none'
         }
       }
-      // Focus→static: never leave kicker pulse / dim on settled seats.
+      // Remove stale kicker animation. Dim stays during a winner focus and clears at reset.
       for (const el of view.hudHoleEls ?? []) {
         if (!el) continue
-        el.classList.remove('is-kicker', 'is-dim')
+        el.classList.remove('is-kicker')
+        if (this.showdownFocus == null) el.classList.remove('is-dim')
         if (el.classList.contains('is-win') || el.classList.contains('is-hand')) {
           el.style.animation = 'none'
         }
@@ -2544,10 +2467,14 @@ export class PokerScene {
       const view = this.seatViews[index]
       if (!view?.element) continue
       view.element.classList.toggle('is-showdown-focus', this.showdownFocus === index)
+      view.chair?.setShowdownWinner?.(this.showdownFocus === index)
       const handLabel = this.showdownHandLabels.get(index)
       if (!handLabel) continue
       view.nameEl.textContent = handLabel
-      view.nameEl.className = 'seat-name is-status is-hand-type'
+      view.nameEl.className = [
+        'seat-name is-status is-hand-type',
+        this.isShowdownChipWinner(index) ? 'is-showdown-winner' : '',
+      ].filter(Boolean).join(' ')
       // Same as renderSeat: 牌型 replaces the title — clear bot icon / style.
       if (view.tagEl) {
         view.tagEl.textContent = ''
@@ -2564,6 +2491,7 @@ export class PokerScene {
     for (const view of this.seatViews) {
       if (!view?.element) continue
       view.element.classList.remove('is-showdown-focus')
+      view.chair?.setShowdownWinner?.(false)
       if (view.nameEl?.classList.contains('is-hand-type')) {
         view.nameEl.className = 'seat-name'
       }
@@ -3654,23 +3582,8 @@ export class PokerScene {
         else setCardHighlight(card, 'dim')
       }
     }
-    // Overview showdown reads HUD holes — don't choreograph felt hole cards.
-    if (this.usesHudShowdown()) {
-      for (const card of this.holeCards.values()) setCardHighlight(card, null)
-      return
-    }
-    for (const [key, card] of this.holeCards) {
-      const code = card.userData.code
-      if (!code || code === HIDDEN_CARD) continue
-      const owner = Number(String(key).split('-')[0])
-      if (owner === this.mySeat) {
-        setCardHighlight(card, null)
-        continue
-      }
-      if (keyCodes.has(code)) setCardHighlight(card, 'win')
-      else if (handCodes.has(code)) setCardHighlight(card, 'hand')
-      else setCardHighlight(card, 'dim')
-    }
+    // Keep the felt hole cards plain; category highlights belong to the HUD holes.
+    for (const card of this.holeCards.values()) setCardHighlight(card, null)
   }
 
   /** Open showdown hands (reached the end) — everyone who should show HUD. */
@@ -3703,7 +3616,9 @@ export class PokerScene {
     const handRanks = new Map()
     for (const seat of open) {
       const holes = [0, 1].map((slot) => state.seats?.[seat]?.cards?.[slot]).filter((code) => code && code !== HIDDEN_CARD)
-      if (holes.length && board.length) handRanks.set(seat, bestHand([...holes, ...board]).score)
+      if (holes.length && board.length) {
+        handRanks.set(seat, bestHand([...holes, ...board], state.game?.deckMode).score)
+      }
     }
     if (!this.usesHudShowdown()) {
       if (winners.length) return winners.map((seat) => ({ seats: [seat], boardInteract: true }))
@@ -3751,33 +3666,52 @@ export class PokerScene {
     )
   }
 
-  /** Show every open hand’s HUD up front; only chip-winners keep made-hand marks. */
+  /** Reveal every open hand together in its ordinary state before the winner tour. */
   revealAllShowdownParticipantHuds(state) {
-    if (!this.usesHudShowdown()) return
     const open = this.collectOpenShowdownSeats(state)
-    const board = this.showdownBoardCodes(state)
+    const winners = new Set(collectChipWinnerSeats(state?.game?.result, this.showdownPendingWin))
+    this.showdownHandLabels.clear()
     for (const seat of open) {
       this.hudShowdownRevealed.add(seat)
-      const seatState = state.seats?.[seat]
-      const holes = [0, 1]
-        .map((slot) => seatState?.cards?.[slot])
-        .filter((code) => code && code !== HIDDEN_CARD)
-      const made = holes.length && board.length ? bestHand([...holes, ...board]) : null
-      // Rest / non-winners: reveal HUD only — no static 成牌 record.
-      if (made && this.isShowdownChipWinner(seat)) this.showdownHudMade.set(seat, made)
-      const label = this.captionForShowdownSeat(state, seat, made, holes, board)
-      if (label) this.showdownHandLabels.set(seat, label)
+      // Losing hands also get their own evaluated nameplate during the shared reveal.
+      // Paid winners keep their nickname until their sequential spotlight.
+      if (winners.has(seat)) continue
+      const seatState = state?.seats?.[seat]
+      const holes = (seatState?.cards ?? []).filter((code) => code && code !== HIDDEN_CARD)
+      const board = this.showdownBoardCodes(state)
+      const made = holes.length && board.length ? bestHand([...holes, ...board], state.game?.deckMode) : null
+      const caption = this.captionForShowdownSeat(state, seat, made, holes, board)
+      if (caption) this.showdownHandLabels.set(seat, caption)
     }
+    this.showdownHudMade.clear()
     this.refreshShowdownSeatChrome()
-    // Arm HUD at opacity 0, then fade + toss on the same frame (no felt flip-first).
-    this.syncHudHolesFromShowdown({ deferAppear: true })
-    this.kickShowdownHudReveal(open)
+    if (this.usesHudShowdown()) {
+      // Arm all HUDs at opacity 0, then reveal every hand on the same frame.
+      this.syncHudHolesFromShowdown({ deferAppear: true })
+      this.kickShowdownHudReveal(open)
+    } else {
+      // The felt view lays out every showdown hand normally before adding focus marks.
+      this.layoutShowdownHoles()
+    }
   }
 
   hideShowdownBanner() {
     if (!this.showdownBanner) return
     this.showdownBanner.classList.remove('is-on')
     this.showdownBanner.hidden = true
+  }
+
+  showShowdownWinnerBanner(made) {
+    if (!this.showdownBanner) return
+    const handEl = this.showdownBanner.querySelector('.showdown-banner-hand')
+    if (handEl) {
+      handEl.textContent = made?.name || ''
+      handEl.hidden = !made?.name
+    }
+    this.showdownBanner.classList.remove('is-on')
+    this.showdownBanner.hidden = false
+    void this.showdownBanner.offsetWidth
+    this.showdownBanner.classList.add('is-on')
   }
 
   endShowdownTour() {
@@ -3805,6 +3739,8 @@ export class PokerScene {
     this.showdownStops = []
     this.showdownStopKey = ''
     this.showdownFocusStopKey = ''
+    this.showdownOutroStart = 0
+    this.showdownOutroStage = 0
     this.showdownTourHoldUntil = 0
     for (const view of this.seatViews) this.clearHudHolesAppear(view)
     if (!active) {
@@ -3840,6 +3776,93 @@ export class PokerScene {
     this.hideShowdownBanner()
   }
 
+  neutralizeShowdownFocus({ keepLabels = false } = {}) {
+    this.showdownFocus = null
+    if (!keepLabels) this.showdownHandLabels.clear()
+    this.showdownHudMade.clear()
+    this.showdownPendingFade = null
+    this.showdownFadeReady = false
+    this.hideShowdownBanner()
+    this.clearCardHighlights({ force: true })
+    this.restoreShowdownHoles()
+    if (this.boardDetached) this.restoreBoardHome()
+    for (const view of this.seatViews) {
+      view?.element?.classList.remove('is-showdown-focus')
+      view?.chair?.setShowdownWinner?.(false)
+      view?.hudHolesEl?.classList.remove('is-showdown-focus')
+    }
+    const state = this.showdownState
+    for (const seat of state?.seats ?? []) {
+      const view = this.seatViews[seat.index]
+      if (!view) continue
+      this.renderSeat(view, seat, state.hostId, state.game?.toAct ?? null, false)
+    }
+    this.syncAllHudHoles(this.showdownState?.seats)
+  }
+
+  beginShowdownOutro() {
+    if (this.showdownOutroStart) return
+    this.showdownOutroStart = performance.now()
+    this.showdownOutroStage = 0
+    this.neutralizeShowdownFocus()
+  }
+
+  fadeShowdownMesh(card, durationMs) {
+    if (!card?.visible) return
+    const from = card.userData.front?.material?.opacity ?? 1
+    this.tweens = this.tweens.filter((tween) => tween.target !== card)
+    this.addTween({
+      target: card,
+      kind: 'showdown-card-fade',
+      duration: durationMs / 1000,
+      update: (t) => setCardOpacity(card, from * (1 - easeInOutCubic(t))),
+      done: () => {
+        setCardOpacity(card, 0)
+        card.visible = false
+      },
+    })
+  }
+
+  /** Ordered outro: restore, fade all exposed holes, then fade the community cards. */
+  advanceShowdownOutro(elapsedMs) {
+    const holesEnd = SHOWDOWN_OUTRO_NEUTRAL_MS + SHOWDOWN_OUTRO_HOLES_MS
+    if (this.showdownOutroStage === 0 && elapsedMs >= SHOWDOWN_OUTRO_NEUTRAL_MS) {
+      this.showdownOutroStage = 1
+      for (const seat of this.hudShowdownRevealed) {
+        const view = this.seatViews[seat]
+        const root = view?.hudHolesEl
+        if (!root) continue
+        root.style.transition = `opacity ${SHOWDOWN_OUTRO_HOLES_MS}ms ease-out`
+        root.style.opacity = '0'
+        for (const el of view.hudHoleEls ?? []) {
+          if (el) el.style.transition = `opacity ${SHOWDOWN_OUTRO_HOLES_MS}ms ease-out`
+        }
+      }
+      for (const card of this.holeCards.values()) this.fadeShowdownMesh(card, SHOWDOWN_OUTRO_HOLES_MS)
+      for (const card of this.muckPile) this.fadeShowdownMesh(card, SHOWDOWN_OUTRO_HOLES_MS)
+    }
+    if (this.showdownOutroStage === 1 && elapsedMs >= holesEnd) {
+      this.showdownOutroStage = 2
+      this.hudShowdownRevealed.clear()
+      this.refreshShowdownSeatChrome()
+      this.syncAllHudHoles(this.showdownState?.seats)
+      for (const slot of this.boardHudSlots) {
+        const el = slot?.el
+        if (!el) continue
+        el.style.transition = `opacity ${SHOWDOWN_OUTRO_BOARD_MS}ms ease-out`
+        el.style.opacity = '0'
+      }
+      for (const card of this.boardCards) this.fadeShowdownMesh(card, SHOWDOWN_OUTRO_BOARD_MS)
+    }
+    if (this.showdownOutroStage === 2 && elapsedMs >= SHOWDOWN_OUTRO_TOTAL_MS) {
+      this.showdownOutroStage = 3
+      for (const card of [...this.holeCards.values(), ...this.muckPile, ...this.boardCards]) {
+        card.visible = false
+      }
+      if (this.boardHudStrip) this.boardHudStrip.visible = false
+    }
+  }
+
   /**
    * Tour finished every seat: put cards away from the read layout and
    * fly home (own seat, or bird's-eye when not seated).
@@ -3850,31 +3873,16 @@ export class PokerScene {
       this.hideShowdownBanner()
       return
     }
+    if (!this.showdownOutroStart) this.beginShowdownOutro()
+    this.advanceShowdownOutro(performance.now() - this.showdownOutroStart)
+    if (this.showdownOutroStage < 3) return
     this.showdownTourDone = true
     this.showdownTourEndedAt = performance.now()
     this.flushRemainingShowdownPayouts()
-    // Kill leftover rest-toss delays; drop focus → past winners keep static gold.
-    this.bumpShowdownTourEpoch()
-    this.showdownFocus = null
     this.showdownFocusStopKey = ''
-    for (const view of this.seatViews) {
-      view?.element?.classList.remove('is-showdown-focus')
-      view?.hudHolesEl?.classList.remove('is-showdown-focus')
-    }
     this.showdownHold = false
     this.showdownPose = null
-    this.showdownFadeReady = false
-    this.showdownPendingFade = null
     this.cameraGoal = null
-    this.hideShowdownBanner()
-    this.clearCardHighlights({ force: true })
-    // After board clear, re-apply static made-hand gold on holes + board.
-    this.settleRevealedShowdownHudHoles([])
-    this.syncHudHolesFromShowdown()
-    this.stripShowdownDynamicPulse()
-    this.paintShowdownBoardHud()
-    this.restoreShowdownHoles()
-    if (this.boardDetached) this.restoreBoardHome()
     this.focusRegionKey = null
     this.look.yaw = 0
     this.look.pitch = 0
@@ -4067,13 +4075,42 @@ export class PokerScene {
   presentShowdownTourStop(stop) {
     const state = this.showdownState
     const seats = [...(stop?.seats ?? [])]
-    if (!seats.length) return
     const boardInteract = Boolean(stop.boardInteract)
     const board = this.showdownBoardCodes(state)
-    // Focus chrome / 组牌描边 only for a single board-interact seat.
+    const priorLabels = new Map(this.showdownHandLabels)
+    this.showdownHandLabels.clear()
+    this.showdownHudMade.clear()
+    // Focus one paid seat at a time; the rest beat starts the ordered cleanup.
     this.showdownFocus = boardInteract && seats.length === 1 ? seats[0] : null
 
+    if (!boardInteract) {
+      this.refreshShowdownSeatChrome()
+      this.beginShowdownOutro()
+      return
+    }
+    if (!seats.length) return
+
     const madeBySeat = new Map()
+    const winnerSeats = new Set(collectChipWinnerSeats(state?.game?.result, this.showdownPendingWin))
+    // Keep non-winner classifications visible throughout every winner's turn.
+    for (const candidate of this.collectOpenShowdownSeats(state)) {
+      if (winnerSeats.has(candidate) && !priorLabels.has(candidate)) continue
+      const candidateState = state?.seats?.[candidate]
+      const candidateHoles = (candidateState?.cards ?? []).filter(
+        (code) => code && code !== HIDDEN_CARD,
+      )
+      const candidateMade = candidateHoles.length && board.length
+        ? bestHand([...candidateHoles, ...board], state?.game?.deckMode)
+        : null
+      const candidateCaption = this.captionForShowdownSeat(
+        state,
+        candidate,
+        candidateMade,
+        candidateHoles,
+        board,
+      )
+      if (candidateCaption) this.showdownHandLabels.set(candidate, candidateCaption)
+    }
     for (const seat of seats) {
       const seatState = state?.seats?.[seat]
       const holes = [0, 1]
@@ -4082,20 +4119,22 @@ export class PokerScene {
             seatState?.cards?.[slot] ?? this.holeCards.get(`${seat}-${slot}`)?.userData.code,
         )
         .filter((code) => code && code !== HIDDEN_CARD)
-      const made = holes.length && board.length ? bestHand([...holes, ...board]) : null
+      const made = holes.length && board.length ? bestHand([...holes, ...board], state?.game?.deckMode) : null
       if (made) madeBySeat.set(seat, made)
       const caption = this.captionForShowdownSeat(state, seat, made, holes, board)
       if (caption) this.showdownHandLabels.set(seat, caption)
       this.hudShowdownRevealed.add(seat)
-      // Static bestHand only for Interact chip-winners — Rest must not record 成牌.
-      if (made && boardInteract) this.showdownHudMade.set(seat, made)
+      if (made) this.showdownHudMade.set(seat, made)
       // Pay as the beat lands — winners get chips, others shake.
       this.payoutShowdownSeat(seat)
     }
     this.refreshShowdownSeatChrome()
+    if (boardInteract && seats.length === 1) {
+      if (this.showdownDirector) this.hideShowdownBanner()
+      else this.showShowdownWinnerBanner(madeBySeat.get(seats[0]) ?? null)
+    }
 
     if (this.usesHudShowdown()) {
-      this.hideShowdownBanner()
       if (this.boardDetached) this.restoreBoardHome()
       // Past winners → static gold; rest plain. Active beat seats keep focus painting.
       if (boardInteract && seats.length === 1) {
@@ -4129,24 +4168,7 @@ export class PokerScene {
     const seat = seats[0]
     const made = madeBySeat.get(seat) ?? null
     const name = state?.seats?.[seat]?.name || `${seat + 1} 号`
-    if (this.showdownBanner) {
-      if (this.showdownDirector) {
-        this.hideShowdownBanner()
-      } else {
-        const nameEl = this.showdownBanner.querySelector('.showdown-banner-name')
-        const handEl = this.showdownBanner.querySelector('.showdown-banner-hand')
-        if (nameEl) nameEl.textContent = name
-        if (handEl) {
-          handEl.textContent = made?.name || ''
-          handEl.hidden = !made?.name
-        }
-        // Retrigger enter motion when the focus seat changes.
-        this.showdownBanner.classList.remove('is-on')
-        this.showdownBanner.hidden = false
-        void this.showdownBanner.offsetWidth
-        this.showdownBanner.classList.add('is-on')
-      }
-    }
+    if (this.showdownDirector) this.hideShowdownBanner()
     this.showdownPendingFade = made ? { seat, five: made.cards, keys: made.keyCards } : null
     this.highlightShowdownSeat(seat, made, true)
     this.showdownFadeReady = Boolean(made)
@@ -4322,51 +4344,30 @@ export class PokerScene {
   }
 
   highlightShowdownSeat(seat, made, fade) {
-    const five = new Set(made?.cards ?? [])
     const keys = new Set(made?.keyCards ?? [])
-    if (!five.size) {
-      // Still keep past Interact winners' static board gold when Focus has no five.
-      if (this.usesHudBoard()) this.paintShowdownBoardHud()
-      else this.clearCardHighlights()
+    if (!keys.size) {
+      this.showdownHudMade.clear()
+      this.paintShowdownBoardHud()
+      this.clearHudHoleHighlights()
       return
     }
     this.cardHighlightsOn = true
+    this.showdownHudMade.clear()
+    this.showdownHudMade.set(seat, made)
     if (this.usesHudBoard()) {
-      // Focus dynamic + overlay other Interact winners' static board marks.
+      // Focus gold; unused community cards dim.
       this.paintShowdownBoardHud()
     } else {
       const paintBoard = (card) => {
         const code = card?.userData.code
         if (!code || code === HIDDEN_CARD) return
-        if (!five.has(code)) {
-          if (fade) setCardHighlight(card, 'dim')
-          else setCardHighlight(card, null)
-          return
-        }
-        setCardHighlight(card, keys.has(code) ? 'win' : 'hand')
+        setCardHighlight(card, keys.has(code) ? 'win' : 'dim')
       }
       this.boardCards.forEach((card) => paintBoard(card))
     }
-    // Overview: hole read is HUD-only — leave felt hole cards unhighlighted.
-    if (this.usesHudShowdown()) {
-      for (const card of this.holeCards.values()) setCardHighlight(card, null)
-      // Re-paint HUD holes — only the focused seat dims unused cards.
-      this.syncHudHolesFromShowdown()
-      return
-    }
-    const paintHole = (card, owner) => {
-      const code = card?.userData.code
-      if (!code || code === HIDDEN_CARD) return
-      // Never dim apron hole cards — opacity 0.18 reads as "手牌消失".
-      if (owner === seat && five.has(code)) {
-        setCardHighlight(card, keys.has(code) ? 'win' : 'hand')
-      } else {
-        setCardHighlight(card, null)
-      }
-    }
-    for (const [key, card] of this.holeCards) {
-      paintHole(card, Number(String(key).split('-')[0]))
-    }
+    for (const card of this.holeCards.values()) setCardHighlight(card, null)
+    // The HUD carries all revealed hands in overview mode; repaint it after the felt cards.
+    this.syncHudHolesFromShowdown()
   }
 
   tickShowdownTour() {
@@ -4405,7 +4406,47 @@ export class PokerScene {
     }
     const stop = stops[index]
     const stopKey = this.showdownStopKeyOf(stop)
+    const stopStartMs = stops
+      .slice(0, index)
+      .reduce((sum, item) => sum + showdownStopDurationMs(item, state.game?.showdownPace), 0)
+    const stopDurationMs = showdownStopDurationMs(stop, state.game?.showdownPace)
+    const stopElapsedMs = Math.max(0, elapsed - stopStartMs)
+
+    if (!stop.boardInteract) {
+      if (this.showdownFocusStopKey !== stopKey) {
+        this.showdownFocusStopKey = stopKey
+        this.presentShowdownTourStop(stop)
+      }
+      if (this.showdownOutroStart) {
+        this.advanceShowdownOutro(performance.now() - this.showdownOutroStart)
+      }
+      return
+    }
+
+    const hasRestAfter = stops.slice(index + 1).some((item) => !item.boardInteract)
+    const lastWinner = !stops.slice(index + 1).some((item) => item.boardInteract)
+    if (lastWinner && !hasRestAfter && stopElapsedMs >= stopDurationMs - SHOWDOWN_OUTRO_TOTAL_MS) {
+      const outroKey = `${stopKey}:outro`
+      if (this.showdownFocusStopKey !== outroKey) {
+        this.showdownFocusStopKey = outroKey
+        this.beginShowdownOutro()
+      }
+      this.advanceShowdownOutro(stopElapsedMs - (stopDurationMs - SHOWDOWN_OUTRO_TOTAL_MS))
+      return
+    }
+
+    if (stopElapsedMs >= stopDurationMs - SHOWDOWN_WINNER_RESET_MS) {
+      const neutralKey = `${stopKey}:neutral`
+      if (this.showdownFocusStopKey !== neutralKey) {
+        this.showdownFocusStopKey = neutralKey
+        this.neutralizeShowdownFocus({ keepLabels: true })
+      }
+      return
+    }
+
     if (stopKey === this.showdownFocusStopKey) return
+    this.showdownOutroStart = 0
+    this.showdownOutroStage = 0
     this.showdownFocusStopKey = stopKey
     this.presentShowdownTourStop(stop)
     // Camera nudge for interact seats; shared overview path no-ops inside.
@@ -4561,6 +4602,10 @@ export class PokerScene {
           this.placeCard(card, this.holePlacement(seat.index, slot))
         }
         card.userData.code = code
+        if (this.showdownOutroStage >= 1) {
+          if (this.showdownOutroStage >= 3) card.visible = false
+          continue
+        }
         // Own cards: keep face-down only while landing flat. During 咪牌/settle the
         // peek tweens own flip/quaternion — forcing flip.z=π on every sync was
         // fighting the settle and made the hand look like it vanished mid-street.
@@ -4939,6 +4984,7 @@ export class PokerScene {
         tween.kind !== 'showdown-face-hold' &&
         tween.kind !== 'showdown-toss' &&
         tween.kind !== 'showdown-toss-delay' &&
+        tween.kind !== 'showdown-card-fade' &&
         tween.kind !== 'hole-peek',
     )
     for (const card of this.holeCards.values()) this.removeCard(card, this.scene)
@@ -4953,6 +4999,8 @@ export class PokerScene {
     this.showdownStops = []
     this.showdownStopKey = ''
     this.showdownFocusStopKey = ''
+    this.showdownOutroStart = 0
+    this.showdownOutroStage = 0
     this.showdownTourHoldUntil = 0
     this.showdownTourDone = false
     this.showdownTourEndedAt = 0

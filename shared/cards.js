@@ -3,13 +3,18 @@ export const HIDDEN_CARD = '??'
 
 export const SUITS = ['s', 'h', 'd', 'c']
 export const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A']
+export const DECK_MODES = ['long', 'short']
+export function normalizeDeckMode(mode) {
+  return mode === 'short' ? 'short' : 'long'
+}
 export const RED_SUITS = new Set(['h', 'd'])
 export const SUIT_SYMBOLS = { s: '♠', h: '♥', d: '♦', c: '♣' }
 
-export function createDeck() {
+export function createDeck(mode = 'long') {
   const deck = []
+  const ranks = normalizeDeckMode(mode) === 'short' ? RANKS.slice(4) : RANKS
   for (const suit of SUITS) {
-    for (const rank of RANKS) deck.push(rank + suit)
+    for (const rank of ranks) deck.push(rank + suit)
   }
   return deck
 }

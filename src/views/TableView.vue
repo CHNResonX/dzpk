@@ -155,6 +155,9 @@ const canExchange = computed(() => {
 })
 const plaqueLabel = computed(() => formatChipValue(plaqueValue.value))
 const legal = computed(() => game.value?.legal ?? null)
+const actionTurnToken = computed(
+  () => `${room.value?.handId ?? 0}:${game.value?.actionDeadline ?? game.value?.toAct ?? -1}`,
+)
 const canRebuy = computed(() => {
   const seat = mySeatState.value
   if (!seat || !game.value) return false
@@ -171,6 +174,7 @@ const coach = computed(() => {
     opponents,
     toCall: legal.value?.toCall ?? 0,
     pot: game.value.pot,
+    deckMode: game.value.deckMode,
     positionOffset: positionOffset(seat.index),
     seatCount,
   }
@@ -564,6 +568,14 @@ function dealManual() {
         <button
           v-if="room"
           type="button"
+          class="ghost mobile-switch"
+          @click="router.push({ name: 'mobile-table', params: { code: code } })"
+        >
+          手机端
+        </button>
+        <button
+          v-if="room"
+          type="button"
           class="icon-btn"
           aria-label="设置"
           title="设置"
@@ -819,9 +831,12 @@ function dealManual() {
       :show-flash="termHints"
     />
 
-    <footer v-if="mySeatState && game && legal" class="hud hud-bottom">
+    <footer v-if="mySeatState && game && handLive && (legal || game.preAction)" class="hud hud-bottom">
       <ActionBar
         :legal="legal"
+        :pre-action="game.preAction"
+        :can-act="Boolean(legal)"
+        :turn-token="actionTurnToken"
         :pot="game.pot"
         :stack="mySeatState.stack"
         @act="act"
@@ -1084,6 +1099,13 @@ function dealManual() {
   line-height: 0;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+}
+
+.mobile-switch {
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  font-size: 12px;
 }
 
 .icon-btn:hover:not(:disabled) {
@@ -1496,6 +1518,7 @@ function dealManual() {
 }
 
 .hud-bottom {
+  z-index: 20;
   left: 50%;
   bottom: 14px;
   width: max-content;

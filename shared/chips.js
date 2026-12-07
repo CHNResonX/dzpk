@@ -12,29 +12,21 @@ export const ROUND_CHIP_VALUES = [100000, 50000, 10000, 5000, 1000]
 export const DEFAULT_PLAQUE_VALUE = 100000
 
 export const PLAQUE_VALUE_OPTIONS = [
-  { value: 50000, label: '50K' },
-  { value: 100000, label: '100K' },
-  { value: 200000, label: '200K' },
-  { value: 500000, label: '500K' },
+  { value: 50000, label: '5万' },
+  { value: 100000, label: '10万' },
+  { value: 200000, label: '20万' },
+  { value: 500000, label: '50万' },
 ]
 
 /** @deprecated use DEFAULT_PLAQUE_VALUE — kept for older imports */
 export const PLAQUE_VALUE = DEFAULT_PLAQUE_VALUE
 
 /**
- * American chip units: 1,500 → 1.5K, 10,000 → 10K, 2,500,000 → 2.5M.
- * Never 万 / 千万.
+ * Display chip values with digits and grouping commas, never shorthand units.
  */
 export function formatChipValue(value) {
   const n = Math.max(0, Math.floor(Number(value) || 0))
-  const compact = (amount, suffix) => {
-    const text = Number.isInteger(amount) ? String(amount) : amount.toFixed(1).replace(/\.0$/, '')
-    return `${text}${suffix}`
-  }
-  if (n >= 1000000000) return compact(n / 1000000000, 'B')
-  if (n >= 1000000) return compact(n / 1000000, 'M')
-  if (n >= 1000) return compact(n / 1000, 'K')
-  return String(n)
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
 export function normalizePlaqueValue(value) {

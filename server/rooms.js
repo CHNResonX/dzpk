@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import { PRESET_AVATARS, isPresetId } from '../shared/avatars.js'
-import { HIDDEN_CARD, SEAT_COUNT } from '../shared/cards.js'
+import { HIDDEN_CARD, normalizeDeckMode, SEAT_COUNT } from '../shared/cards.js'
 import {
   DEFAULT_PLAQUE_VALUE,
   clampPlaques,
@@ -32,6 +32,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PEEK_ANIM, holeLookUntilMs } from '../shared/holeAnimBudget.js'
+import { splitIntegerPot } from '../shared/potSplit.js'
 import { authFromToken, listRecentSessionPresence } from './auth/users.js'
 import { bearerToken } from './http/util.js'
 import { BOT_STYLES, chooseBotAction, pickBotNickname } from './bot.js'
@@ -746,6 +747,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       throw new RoomError('本手结算展示结束后才能改设置')
     }
     const next = { ...room.config }
+    if (patch.deckMode != null) next.deckMode = normalizeDeckMode(patch.deckMode)
     if (patch.smallBlind != null) next.smallBlind = clampInt(patch.smallBlind, 1000, 50000)
     if (patch.bigBlind != null) next.bigBlind = clampInt(patch.bigBlind, next.smallBlind * 2, 100000)
     if (patch.buyIn != null) next.buyIn = clampInt(patch.buyIn, next.bigBlind * 20, 5000000)
@@ -1424,6 +1426,35 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return shown ? cards : cards.map(() => HIDDEN_CARD)
   }
 
+  /** Preview-only options used to arm an action while another player is acting. */
+  function preActionFor(room, playerId) {
+    const hand = room.hand
+    const state = hand.players.get(playerId)
+    const player = room.players.get(playerId)
+    if (!isHandLive(hand) || !state || !player || state.folded || state.allIn) return null
+    const toCall = Math.max(0, hand.currentBet - state.bet)
+    const maxRaiseTo = state.bet + player.stack
+    return {
+      canFold: true,
+      canCheck: toCall === 0,
+      canCall: toCall > 0 && player.stack > 0,
+      canRaise: maxRaiseTo > hand.currentBet,
+      toCall: Math.min(toCall, player.stack),
+      minRaiseTo: Math.min(hand.currentBet + hand.minRaise, maxRaiseTo),
+      maxRaiseTo,
+      currentBet: hand.currentBet,
+      isBet: hand.currentBet === 0,
+    }
+  }
+
+  function orderedWinnerIds(hand, ids) {
+    const distance = (id) => {
+      const seat = hand.players.get(id)?.seat
+      return seat == null ? Number.MAX_SAFE_INTEGER : (seat - hand.button + SEAT_COUNT - 1) % SEAT_COUNT
+    }
+    return [...ids].sort((a, b) => distance(a) - distance(b))
+  }
+
   function resultView(room) {
     const { result, players } = room.hand
     if (!result) return null
@@ -1433,14 +1464,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     // Seat → chips won this hand (side pots may split differently).
     const wonAmount = new Map()
     for (const pot of result.pots) {
-      const ordered = pot.winners.filter((id) => seatOf(id) != null)
-      if (!ordered.length) continue
-      const share = Math.floor(pot.amount / ordered.length)
-      let remainder = pot.amount - share * ordered.length
-      for (const id of ordered) {
-        const extra = remainder > 0 ? 1 : 0
-        remainder -= extra
-        wonAmount.set(id, (wonAmount.get(id) || 0) + share + extra)
+      const ordered = orderedWinnerIds(room.hand, pot.winners.filter((id) => seatOf(id) != null))
+      for (const [id, amount] of splitIntegerPot(pot.amount, ordered)) {
+        wonAmount.set(id, (wonAmount.get(id) || 0) + amount)
       }
     }
 
@@ -1472,7 +1498,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         handName: pot.handName,
         cards: Array.isArray(pot.cards) ? pot.cards.slice() : [],
         keyCards: Array.isArray(pot.keyCards) ? pot.keyCards.slice() : [],
-        winners: pot.winners.map((id) => ({ seat: seatOf(id), name: nameOf(id) })),
+        winners: orderedWinnerIds(room.hand, pot.winners).map((id) => ({ seat: seatOf(id), name: nameOf(id) })),
       })),
       hands: Object.fromEntries(Object.entries(result.hands).map(([id, name]) => [seatOf(id), name])),
     }
@@ -1527,6 +1553,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         bbSeat: hand.bbSeat,
         result: linger ? null : resultView(room),
         legal: legalActions(room, viewerId),
+        preAction: preActionFor(room, viewerId),
         botStyles: BOT_STYLES,
       },
       seats: room.seats.map((playerId, index) => {
@@ -1595,9 +1622,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       const player = room.players.get(playerId)
       if (!player) continue
       const won = hand.result.pots.reduce((sum, pot) => {
-        const winners = potWinnerIds(pot)
-        if (!winners.includes(playerId)) return sum
-        return sum + Math.floor(pot.amount / winners.length)
+        const winners = orderedWinnerIds(hand, potWinnerIds(pot))
+        return sum + (splitIntegerPot(pot.amount, winners).get(playerId) || 0)
       }, 0)
       player.stats = noteHandResult(player.stats, {
         voluntary: Boolean(state.vpip),
@@ -1736,12 +1762,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     for (const pot of potsRaw) {
       const winnerIds = (pot.winners || []).map((w) => (typeof w === 'string' ? w : w?.id)).filter(Boolean)
       if (!winnerIds.length) continue
-      const share = Math.floor(pot.amount / winnerIds.length)
-      let remainder = pot.amount - share * winnerIds.length
-      for (const id of winnerIds) {
-        const extra = remainder > 0 ? 1 : 0
-        remainder -= extra
-        wonAmount.set(id, (wonAmount.get(id) || 0) + share + extra)
+      for (const [id, amount] of splitIntegerPot(pot.amount, orderedWinnerIds(hand, winnerIds))) {
+        wonAmount.set(id, (wonAmount.get(id) || 0) + amount)
       }
     }
 

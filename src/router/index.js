@@ -1,6 +1,4 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import LobbyView from '../views/LobbyView.vue'
-
 const labRoutes = [
   {
     path: '/pose-lab',
@@ -55,12 +53,22 @@ const router = createRouter({
     {
       path: '/',
       name: 'lobby',
-      component: LobbyView,
+      component: () => import('../views/LobbyView.vue'),
     },
     {
       path: '/table/:code(\\d{6})',
       name: 'table',
       component: () => import('../views/TableView.vue'),
+    },
+    {
+      path: '/mobile/table',
+      name: 'mobile-home',
+      component: () => import('../views/MobileTableView.vue'),
+    },
+    {
+      path: '/mobile/table/:code(\\d{6})',
+      name: 'mobile-table',
+      component: () => import('../views/MobileTableView.vue'),
     },
     {
       path: '/admin',

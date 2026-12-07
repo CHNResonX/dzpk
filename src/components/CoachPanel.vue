@@ -20,6 +20,7 @@ const props = defineProps({
   pot: { type: Number, default: 0 },
   positionOffset: { type: Number, default: -1 },
   seatCount: { type: Number, default: 0 },
+  deckMode: { type: String, default: 'long' },
 })
 
 // Default open when learning mode is on; localStorage still remembers collapse.
@@ -47,7 +48,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => [props.hole.join(), props.board.join(), props.opponents],
+  () => [props.hole.join(), props.board.join(), props.opponents, props.deckMode],
   () => {
     clearTimeout(job)
     equity.value = null
@@ -61,18 +62,19 @@ watch(
           board: props.board,
           opponents: props.opponents,
           iterations: 2500,
+          deckMode: props.deckMode,
         })
         return
       }
-      equity.value = estimateEquity(props.hole, props.board, props.opponents, 2000)
+      equity.value = estimateEquity(props.hole, props.board, props.opponents, 2000, undefined, props.deckMode)
     }, 30)
   },
   { immediate: true },
 )
 
-const handName = computed(() => currentHandName(props.hole, props.board))
-const outs = computed(() => findOuts(props.hole, props.board))
-const outsChance = computed(() => outsOdds(outs.value.count, props.board.length))
+const handName = computed(() => currentHandName(props.hole, props.board, props.deckMode))
+const outs = computed(() => findOuts(props.hole, props.board, props.deckMode))
+const outsChance = computed(() => outsOdds(outs.value.count, props.board.length, props.deckMode))
 const needed = computed(() => potOdds(props.toCall, props.pot))
 const preflop = computed(() =>
   props.board.length === 0 ? preflopAdvice(props.hole, props.positionOffset, props.seatCount) : null,

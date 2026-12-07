@@ -25,6 +25,7 @@ const emit = defineEmits([
 ])
 
 const draft = reactive({
+  deckMode: 'long',
   smallBlind: 1000,
   bigBlind: 2000,
   buyIn: 100000,
@@ -38,6 +39,7 @@ watch(
   () => props.config,
   (cfg) => {
     if (!cfg) return
+    draft.deckMode = cfg.deckMode === 'short' ? 'short' : 'long'
     draft.smallBlind = cfg.smallBlind
     draft.bigBlind = cfg.bigBlind
     draft.buyIn = cfg.buyIn
@@ -53,6 +55,7 @@ const autoDeal = computed(() => Boolean(props.config?.autoDeal))
 const autoReady = computed(() => props.config?.autoReady !== false)
 const dirty = computed(
   () =>
+    draft.deckMode !== (props.config.deckMode === 'short' ? 'short' : 'long') ||
     draft.smallBlind !== props.config.smallBlind ||
     draft.bigBlind !== props.config.bigBlind ||
     draft.buyIn !== props.config.buyIn ||
@@ -71,6 +74,7 @@ const showdownPaceHint = computed(() => {
 function save() {
   if (tableLocked.value || !dirty.value) return
   emit('save', {
+    deckMode: draft.deckMode,
     smallBlind: Number(draft.smallBlind),
     bigBlind: Number(draft.bigBlind),
     buyIn: Number(draft.buyIn),
@@ -99,6 +103,18 @@ function save() {
         <section class="block">
           <h3 class="block-title">牌桌参数</h3>
           <div class="fields">
+            <label class="field field-wide">
+              <span>牌组</span>
+              <select v-model="draft.deckMode" :disabled="tableLocked">
+                <option value="long">长牌 · 52 张</option>
+                <option value="short">短牌 · 36 张（6+）</option>
+              </select>
+              <small class="pace-hint">
+                {{ draft.deckMode === 'short'
+                  ? '移除 2–5；A 可组成 A-6-7-8-9；同花大于葫芦。盲注结构沿用当前设置。'
+                  : '使用完整 52 张牌组和标准德州牌型顺序。' }}
+              </small>
+            </label>
             <label class="field">
               <span>小盲 {{ formatChipValue(draft.smallBlind) }}</span>
               <input
@@ -121,7 +137,7 @@ function save() {
                 :disabled="tableLocked"
               />
             </label>
-            <label class="field">
+            <label class="field field-wide">
               <span>买入 {{ formatChipValue(draft.buyIn) }}</span>
               <input
                 v-model.number="draft.buyIn"
@@ -132,7 +148,7 @@ function save() {
                 :disabled="tableLocked"
               />
             </label>
-            <label class="field">
+            <label class="field field-wide">
               <span>方形牌片面额</span>
               <select v-model.number="draft.plaqueValue" :disabled="tableLocked">
                 <option v-for="opt in PLAQUE_VALUE_OPTIONS" :key="opt.value" :value="opt.value">
@@ -171,7 +187,7 @@ function save() {
             </label>
           </div>
           <p class="note">
-            圆形筹码：1K 白 / 5K 粉 / 10K 蓝 / 50K 绿 / 100K 黑。时钟用完自动进时间银行，银行跨手保留。
+            圆形筹码：1千白 / 5千粉 / 1万蓝 / 5万绿 / 10万黑。时钟用完自动进时间银行，银行跨手保留。
           </p>
           <button
             type="button"
@@ -380,11 +396,6 @@ h2 {
   font-size: 13px;
 }
 
-.field:nth-child(3),
-.field:nth-child(4) {
-  grid-column: 1 / -1;
-}
-
 .field-wide {
   grid-column: 1 / -1;
 }
@@ -581,11 +592,6 @@ h2 {
 
   .fields {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .field:nth-child(3),
-  .field:nth-child(4) {
-    grid-column: auto;
   }
 
   .rows {

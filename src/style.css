@@ -165,12 +165,19 @@ button.ghost {
     0 0 12px rgba(230, 195, 90, 0.7),
     0 0 24px rgba(255, 210, 100, 0.45);
   z-index: 2;
+  animation: showdown-seat-sweep 1.6s ease-in-out infinite;
+}
+
+@keyframes showdown-seat-sweep {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(230, 195, 90, 0.8), 0 0 12px rgba(230, 195, 90, 0.36); }
+  50% { box-shadow: 0 0 0 2px rgba(255, 226, 140, 1), 0 0 22px rgba(255, 210, 100, 0.75); }
 }
 
 .seat-name.is-hand-type {
-  color: #ffe08a;
   font-weight: 700;
 }
+
+.seat-name.is-showdown-winner { color: #ffe08a; }
 
 /* CSS2D hole pair / community strip (same pip size & gap). */
 .seat-hud-holes,

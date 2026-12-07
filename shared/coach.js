@@ -1,4 +1,4 @@
-import { RANKS, createDeck } from './cards.js'
+import { RANKS, createDeck, normalizeDeckMode } from './cards.js'
 import { HAND_CATEGORIES, evaluateHand } from './handEval.js'
 
 const RANK_NAME = { T: '10' }
@@ -20,10 +20,18 @@ export function describeStartingHand([a, b]) {
  * Monte Carlo share of the pot against `opponents` random hands.
  * Ties count as a split, so `equity` = win + tie share.
  */
-export function estimateEquity(hole, board, opponents, iterations = 1500, random = defaultRandom) {
+export function estimateEquity(
+  hole,
+  board,
+  opponents,
+  iterations = 1500,
+  random = defaultRandom,
+  deckMode = 'long',
+) {
+  const mode = normalizeDeckMode(deckMode)
   if (opponents < 1) return { win: 1, tie: 0, equity: 1, iterations: 0 }
   const known = new Set([...hole, ...board])
-  const stub = createDeck().filter((card) => !known.has(card))
+  const stub = createDeck(mode).filter((card) => !known.has(card))
   const need = 5 - board.length + opponents * 2
   let wins = 0
   let ties = 0
@@ -35,12 +43,12 @@ export function estimateEquity(hole, board, opponents, iterations = 1500, random
       ;[stub[i], stub[j]] = [stub[j], stub[i]]
     }
     const runout = board.concat(stub.slice(0, 5 - board.length))
-    const mine = evaluateHand(hole.concat(runout)).score
+    const mine = evaluateHand(hole.concat(runout), mode).score
     let best = true
     let tied = 1
     for (let o = 0; o < opponents; o++) {
       const offset = 5 - board.length + o * 2
-      const theirs = evaluateHand([stub[offset], stub[offset + 1], ...runout]).score
+      const theirs = evaluateHand([stub[offset], stub[offset + 1], ...runout], mode).score
       if (theirs > mine) {
         best = false
         break
@@ -59,29 +67,38 @@ export function estimateEquity(hole, board, opponents, iterations = 1500, random
  * Unseen cards that lift my hand to a better category that the board alone doesn't give everyone.
  * Only meaningful on the flop and turn.
  */
-export function findOuts(hole, board) {
+export function findOuts(hole, board, deckMode = 'long') {
+  const mode = normalizeDeckMode(deckMode)
   if (board.length < 3 || board.length > 4) return { count: 0, groups: [] }
-  const current = evaluateHand([...hole, ...board]).category
+  const categoryStrength = (category) =>
+    mode === 'short' && category === 5 ? 6 : mode === 'short' && category === 6 ? 5 : category
+  const current = categoryStrength(evaluateHand([...hole, ...board], mode).category)
   const known = new Set([...hole, ...board])
   const groups = new Map()
-  for (const card of createDeck()) {
+  for (const card of createDeck(mode)) {
     if (known.has(card)) continue
-    const next = evaluateHand([...hole, ...board, card]).category
-    if (next <= current) continue
-    if (evaluateHand([...board, card]).category >= next) continue
-    const name = HAND_CATEGORIES[next]
+    const next = evaluateHand([...hole, ...board, card], mode)
+    if (categoryStrength(next.category) <= current) continue
+    if (categoryStrength(evaluateHand([...board, card], mode).category) >= categoryStrength(next.category)) continue
+    const name = next.name
     if (!groups.has(name)) groups.set(name, [])
     groups.get(name).push(card)
   }
   const list = [...groups.entries()]
     .map(([name, cards]) => ({ name, cards }))
-    .sort((a, b) => HAND_CATEGORIES.indexOf(b.name) - HAND_CATEGORIES.indexOf(a.name))
+    .sort((a, b) => {
+      const order =
+        mode === 'short'
+          ? ['高牌', '一对', '两对', '三条', '顺子', '葫芦', '同花', '四条', '同花顺']
+          : HAND_CATEGORIES
+      return order.indexOf(b.name) - order.indexOf(a.name)
+    })
   return { count: list.reduce((sum, g) => sum + g.cards.length, 0), groups: list }
 }
 
 /** Chance to hit at least one out on the next card, and by the river from the flop. */
-export function outsOdds(outs, boardLength) {
-  const unseen = 52 - 2 - boardLength
+export function outsOdds(outs, boardLength, deckMode = 'long') {
+  const unseen = (normalizeDeckMode(deckMode) === 'short' ? 36 : 52) - 2 - boardLength
   const nextCard = outs / unseen
   const byRiver = boardLength === 3 ? 1 - ((unseen - outs) / unseen) * ((unseen - 1 - outs) / (unseen - 1)) : nextCard
   return { nextCard, byRiver }
@@ -93,9 +110,9 @@ export function potOdds(toCall, pot) {
   return toCall / (pot + toCall)
 }
 
-export function currentHandName(hole, board) {
+export function currentHandName(hole, board, deckMode = 'long') {
   if (board.length === 0) return describeStartingHand(hole)
-  return evaluateHand([...hole, ...board]).name
+  return evaluateHand([...hole, ...board], normalizeDeckMode(deckMode)).name
 }
 
 /** Rough chen-like score for teaching preflop, not a solver. */
