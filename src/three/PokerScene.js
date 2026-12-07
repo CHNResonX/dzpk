@@ -996,6 +996,13 @@ export class PokerScene {
     return this.boardCards.map((card) => card?.userData.code).filter(Boolean)
   }
 
+  /** Server board is complete at showdown; HUD reveal codes may still be animating in. */
+  showdownBoardCodes(state = this.showdownState) {
+    return Array.isArray(state?.board)
+      ? state.board.filter(Boolean)
+      : this.liveBoardCodes()
+  }
+
   /**
    * Active first-person seat for camera / hide-self.
    * Shared public mode always returns null (bird's-eye) unless a lab is open.
@@ -3735,7 +3742,7 @@ export class PokerScene {
   revealAllShowdownParticipantHuds(state) {
     if (!this.usesHudShowdown()) return
     const open = this.collectOpenShowdownSeats(state)
-    const board = this.liveBoardCodes()
+    const board = this.showdownBoardCodes(state)
     for (const seat of open) {
       this.hudShowdownRevealed.add(seat)
       const seatState = state.seats?.[seat]
@@ -4049,7 +4056,7 @@ export class PokerScene {
     const seats = [...(stop?.seats ?? [])]
     if (!seats.length) return
     const boardInteract = Boolean(stop.boardInteract)
-    const board = this.liveBoardCodes()
+    const board = this.showdownBoardCodes(state)
     // Focus chrome / 组牌描边 only for a single board-interact seat.
     this.showdownFocus = boardInteract && seats.length === 1 ? seats[0] : null
 
