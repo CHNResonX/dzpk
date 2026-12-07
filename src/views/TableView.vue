@@ -758,7 +758,12 @@ function dealManual() {
       <button
         type="button"
         class="icon-btn room-copy"
-        style="background: none; border: none; padding: 0; margin: 0"
+        style="
+          background: none;
+          border: none;
+          padding: 0;
+          margin: 0;
+        "
         aria-label="复制牌桌编号"
         title="复制牌桌编号"
         @click="copyInvite"
@@ -1503,6 +1508,11 @@ function dealManual() {
   -webkit-backdrop-filter: blur(10px);
 }
 
+.top-actions .icon-btn {
+  border-color: var(--brand-outline);
+  background: var(--brand-info-surface);
+}
+
 .mobile-switch {
   min-height: 34px;
   padding: 5px 10px;
@@ -1550,6 +1560,7 @@ function dealManual() {
   min-width: 34px;
   min-height: 34px;
   padding: 0;
+  transform: translateX(-18px);
 }
 
 .board-pip {
@@ -2093,6 +2104,11 @@ function dealManual() {
 .chip-play-dock {
   gap: 6px;
 }
+.chip-play-dock button {
+  border-color: var(--brand-outline);
+  background: var(--brand-info-surface);
+  font-size: 13px;
+}
 
 .seat-tools {
   display: flex;
@@ -2124,7 +2140,7 @@ function dealManual() {
 
 .seat-tools button.primary,
 .seat-tools button.primary:hover:not(:disabled) {
-  border-color: transparent;
+  border-color: var(--brand-outline);
   background: var(--felt);
 }
 
@@ -2198,6 +2214,7 @@ function dealManual() {
     height: 34px;
     min-width: 34px;
     min-height: 34px;
+    transform: translateX(-12px);
   }
 
   .top-actions {
@@ -2530,6 +2547,7 @@ function dealManual() {
   min-width: 44px;
   min-height: 44px;
   padding: 0;
+  transform: translateX(-12px);
 }
 
 .table-page.phone-landscape .top-actions .ghost {

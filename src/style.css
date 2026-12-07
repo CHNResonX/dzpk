@@ -166,7 +166,7 @@ button.ghost {
   padding: 9px 12px 10px;
   border: 0;
   border-radius: 6px;
-  background: var(--brand-info-surface);
+  background: rgba(0, 0, 0, 0.42);
   color: #ffffff;
   font-size: 15px;
   line-height: 1.25;
@@ -184,7 +184,7 @@ button.ghost {
 
 .seat-label.is-empty:hover {
   color: var(--text);
-  background: var(--brand-info-hover);
+  background: rgba(0, 0, 0, 0.5);
 }
 
 .seat-label.is-offline {
