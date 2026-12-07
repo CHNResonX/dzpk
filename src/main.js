@@ -11,9 +11,9 @@ const pinia = createPinia()
 app.use(pinia)
 app.use(router)
 
-// Keep Three.js and card canvas code out of the dedicated mobile client bundle path.
+// Keep the lightweight mobile lobby free of Three.js; mobile game rooms use the 3D table.
 const mobileRouteReady = router.isReady().then(() => {
-  if (router.currentRoute.value.name === 'mobile-home' || router.currentRoute.value.name === 'mobile-table') return null
+  if (router.currentRoute.value.name === 'mobile-home') return null
   return import('./three/cards.js').then(({ warmCardFonts }) => warmCardFonts())
 })
 Promise.all([useAuthStore(pinia).refreshMe(), mobileRouteReady]).finally(() => {

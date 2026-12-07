@@ -22,9 +22,7 @@ const IDLE_ROTATE_S = 75
 const STOOL_SWIVEL_Y = 0.45
 
 export const DEALER_MODELS = [
-  { id: 'blackjack-dealer', url: '/models/dealers/blackjack-dealer.glb', label: '荷官' },
-  { id: 'cocktail-server', url: '/models/dealers/cocktail-server.glb', label: '侍应' },
-  { id: 'showgirl', url: '/models/dealers/showgirl.glb', label: '秀女郎' },
+  { id: 'leading-man-base', url: '/models/dealers/leading-man-base.glb', label: '荷官' },
 ]
 
 const CHAIR_URL = '/models/slot-machine-stool.glb'

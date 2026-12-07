@@ -69,13 +69,10 @@ let bLongFired = false;
 /** Spectator camera seat; null = free bird's-eye. */
 const watchSeat = ref(null);
 const phoneLandscape = ref(false);
-/** Touch / small device that should play the table in landscape. */
+/** Touch / small device; keep the 3D table usable in either orientation. */
 const touchGame = ref(false);
-const portraitPhone = ref(false);
 let landscapeMq = null;
 let touchGameMq = null;
-let portraitMq = null;
-const showRotateGate = computed(() => touchGame.value && portraitPhone.value);
 /** Desktop roster body; default collapsed so it doesn't cover the table. */
 const { open: rosterPanelOpen, toggle: toggleRosterPanel } = usePanelOpen(
   "roster",
@@ -159,7 +156,6 @@ function act(action) {
 function unlockOnGesture() {
   unlockAudio();
   unlockSpeech();
-  if (showRotateGate.value || touchGame.value) lockLandscape();
 }
 
 const code = computed(() => String(route.params.code));
@@ -506,26 +502,6 @@ function syncTouchGame() {
   syncPhoneLandscape();
 }
 
-function syncPortraitPhone() {
-  portraitPhone.value = !!portraitMq?.matches;
-}
-
-async function lockLandscape() {
-  try {
-    await screen.orientation?.lock?.("landscape");
-  } catch {
-    // iOS / insecure context: lock unsupported — rotate gate covers this.
-  }
-}
-
-function unlockOrientation() {
-  try {
-    screen.orientation?.unlock?.();
-  } catch {
-    // ignore
-  }
-}
-
 /** True while native FS or our immersive fallback is on. */
 const fullscreen = ref(false);
 /** CSS fallback when Fullscreen API is missing (common on iOS Safari). */
@@ -579,7 +555,6 @@ async function enterFullscreen() {
   // iOS Safari usually blocks document fullscreen — keep a fixed immersive shell.
   immersive.value = !nativeOk;
   fullscreen.value = nativeOk || immersive.value;
-  await lockLandscape();
   if (!nativeOk && touchGame.value) {
     flashFullscreenNote(
       "已沉浸显示；iPhone 可「分享 → 添加到主屏幕」获得更接近全屏"
@@ -603,12 +578,6 @@ async function exitFullscreen() {
   }
   immersive.value = false;
   fullscreen.value = false;
-  unlockOrientation();
-}
-
-/** Rotate-gate CTA: try landscape lock + fullscreen in one tap. */
-async function enterLandscapePlay() {
-  await enterFullscreen();
 }
 
 onMounted(async () => {
@@ -620,17 +589,12 @@ onMounted(async () => {
   touchGameMq = window.matchMedia(
     "(hover: none) and (max-width: 1100px), (max-width: 720px)"
   );
-  portraitMq = window.matchMedia("(orientation: portrait)");
   syncTouchGame();
-  syncPortraitPhone();
   syncPhoneLandscape();
   landscapeMq.addEventListener?.("change", syncPhoneLandscape);
   landscapeMq.addListener?.(syncPhoneLandscape);
   touchGameMq.addEventListener?.("change", syncTouchGame);
   touchGameMq.addListener?.(syncTouchGame);
-  portraitMq.addEventListener?.("change", syncPortraitPhone);
-  portraitMq.addListener?.(syncPortraitPhone);
-  lockLandscape();
 
   try {
     scene = new PokerScene(stageEl.value, {
@@ -684,12 +648,8 @@ onBeforeUnmount(() => {
   landscapeMq?.removeListener?.(syncPhoneLandscape);
   touchGameMq?.removeEventListener?.("change", syncTouchGame);
   touchGameMq?.removeListener?.(syncTouchGame);
-  portraitMq?.removeEventListener?.("change", syncPortraitPhone);
-  portraitMq?.removeListener?.(syncPortraitPhone);
   landscapeMq = null;
   touchGameMq = null;
-  portraitMq = null;
-  unlockOrientation();
   clearTimeout(bKeyTimer);
   window.removeEventListener("keydown", onExchangeKeyDown);
   window.removeEventListener("keyup", onExchangeKeyUp);
@@ -740,7 +700,6 @@ function dealManual() {
     class="table-page"
     :class="{
       'phone-landscape': phoneLandscape,
-      'needs-landscape': showRotateGate,
       immersive: immersive,
       'is-fullscreen': fullscreen,
     }"
@@ -748,23 +707,6 @@ function dealManual() {
     @keydown="unlockOnGesture"
   >
     <div ref="stageEl" class="stage" />
-
-    <div
-      v-if="showRotateGate"
-      class="rotate-gate"
-      role="dialog"
-      aria-label="请横屏"
-    >
-      <p class="rotate-icon" aria-hidden="true">↻</p>
-      <strong>请横屏游玩</strong>
-      <p>牌桌为横屏设计，把手机转过来即可继续。</p>
-      <button type="button" class="primary" @click="enterLandscapePlay">
-        横屏游玩
-      </button>
-      <button type="button" class="ghost" @click="lockLandscape">
-        已横屏 / 再试一次
-      </button>
-    </div>
 
     <p v-if="fullscreenNote" class="toast fullscreen-toast" role="status">
       {{ fullscreenNote }}
@@ -1431,48 +1373,6 @@ function dealManual() {
   position: absolute;
   inset: 0;
   isolation: isolate;
-}
-
-.rotate-gate {
-  position: absolute;
-  z-index: 40;
-  inset: 0;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 10px;
-  padding: 28px 24px;
-  background: rgba(6, 8, 10, 0.92);
-  color: #f2ebe0;
-  text-align: center;
-}
-
-.rotate-icon {
-  margin: 0;
-  font-size: 42px;
-  line-height: 1;
-  color: var(--gold);
-}
-
-.rotate-gate strong {
-  font-size: 20px;
-  color: var(--gold);
-}
-
-.rotate-gate p {
-  margin: 0;
-  max-width: 16em;
-  font-size: 14px;
-  line-height: 1.45;
-  color: var(--text-dim);
-}
-
-.rotate-gate .primary,
-.rotate-gate .ghost {
-  margin-top: 6px;
-  min-width: 180px;
-  min-height: 44px;
-  /* padding: 10px 18px; */
 }
 
 .fullscreen-toast {

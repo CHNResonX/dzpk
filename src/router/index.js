@@ -68,7 +68,8 @@ const router = createRouter({
     {
       path: '/mobile/table/:code(\\d{6})',
       name: 'mobile-table',
-      component: () => import('../views/MobileTableView.vue'),
+      // The mobile room uses the same Three.js table with phone-specific sizing.
+      component: () => import('../views/TableView.vue'),
     },
     {
       path: '/admin',

@@ -9,6 +9,7 @@
 | `blackjack-dealer.glb` | [Blackjack Dealer](https://polyfork.dev/asset/blackjack-dealer-fc0ab1) | 荷官轮换 |
 | `cocktail-server.glb` | [Cocktail Server](https://polyfork.dev/asset/cocktail-server-eb211b) | 荷官轮换 |
 | `showgirl.glb` | [Showgirl](https://polyfork.dev/asset/showgirl-5bfa7a) | 荷官轮换 |
+| `leading-man-base.glb` | [Leading man](https://polyfork.dev/asset/leading-man-base) | 当前荷官 |
 
 ## 玩家 `players/`
 
@@ -55,7 +56,11 @@
 
 来源：Quaternius Universal Animation Library，**CC0**；经 Polyfork 重定向到同一套 Mixamo 骨架。
 
-Credit line (for redistribution):
+Credit line for the downloaded Leading man model:
+
+> [Leading man](https://polyfork.dev/asset/leading-man-base) by [Polyfork](https://polyfork.dev), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Other model credits:
 
 > Models by [Polyfork](https://polyfork.dev), CC BY 4.0.  
 > Character reaction clips: Quaternius Universal Animation Library via Polyfork, CC0.
