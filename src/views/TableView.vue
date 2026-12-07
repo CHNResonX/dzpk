@@ -267,6 +267,30 @@ const showChipPlayHud = computed(() => store.mySeat !== null);
 const shuffleLabel = ref("洗码");
 const shuffleTitle = ref("筹码洗码动画（F / H）");
 const shuffleDisabled = ref(false);
+const recoveringTable = ref(false);
+let recoveryTimer = null;
+
+function recoverTable() {
+  if (recoveringTable.value || !room.value) return;
+  recoveringTable.value = true;
+  store.forceReconnect();
+  clearTimeout(recoveryTimer);
+  recoveryTimer = setTimeout(() => {
+    if (store.connection !== "open" || store.syncing) window.location.reload();
+    else recoveringTable.value = false;
+  }, 8000);
+}
+
+watch(
+  () => [store.connection, store.syncing],
+  ([connection, syncing]) => {
+    if (connection !== "open" || syncing || !recoveringTable.value) return;
+    clearTimeout(recoveryTimer);
+    recoveryTimer = setTimeout(() => {
+      recoveringTable.value = false;
+    }, 1200);
+  }
+);
 
 const recordCardLabel = (code) => {
   if (!code || code.length < 2) return "";
@@ -638,6 +662,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keyup", onExchangeKeyUp);
   clearTimeout(fullscreenNoteTimer);
   fullscreenNoteTimer = null;
+  clearTimeout(recoveryTimer);
   immersive.value = false;
   scene?.dispose();
   scene = null;
@@ -751,6 +776,16 @@ function dealManual() {
       </p>
     </header>
 
+    <button
+      v-if="room"
+      type="button"
+      class="deadlock-recover"
+      :disabled="recoveringTable"
+      @click="recoverTable"
+    >
+      {{ recoveringTable ? "正在恢复…" : "脱离卡死" }}
+    </button>
+
     <div class="hud room-chip room-chip-br">
       <span class="room-label">
         <span class="full">牌桌编号</span>
@@ -795,6 +830,10 @@ function dealManual() {
       :class="{ open: rosterOpen, collapsed: !rosterPanelOpen }"
     >
       <div class="roster-head">
+        <div class="roster-head-title">
+          <h2>名单</h2>
+          <span class="roster-head-count">{{ seated.length }} / 9</span>
+        </div>
         <button
           type="button"
           class="roster-collapse"
@@ -802,10 +841,7 @@ function dealManual() {
           :title="rosterPanelOpen ? '收起名单' : '展开在座名单'"
           @click="toggleRosterPanel"
         >
-          <span class="roster-heading-desktop">{{
-            rosterPanelOpen ? "收起名单" : `在座 ${seated.length} / 9`
-          }}</span>
-          <span class="roster-heading-mobile">名单</span>
+          {{ rosterPanelOpen ? "收起" : "展开" }}
         </button>
         <button
           type="button"
@@ -814,9 +850,7 @@ function dealManual() {
           title="关闭"
           @click="rosterOpen = false"
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m6 6 12 12M18 6 6 18" />
-          </svg>
+          <span class="close-icon" aria-hidden="true"></span>
         </button>
       </div>
       <div v-if="rosterPanelOpen || rosterOpen" class="roster-scroll">
@@ -975,9 +1009,7 @@ function dealManual() {
             title="关闭"
             @click="exchangeOpen = false"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
+            <span class="close-icon" aria-hidden="true"></span>
           </button>
         </header>
         <p class="exchange-note">
@@ -1175,9 +1207,7 @@ function dealManual() {
             title="关闭"
             @click="recordDetail = null"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
+            <span class="close-icon" aria-hidden="true"></span>
           </button>
         </header>
         <section class="record-detail-board">
@@ -1400,7 +1430,7 @@ function dealManual() {
   margin-top: 6px;
   min-width: 180px;
   min-height: 44px;
-  padding: 10px 18px;
+  /* padding: 10px 18px; */
 }
 
 .fullscreen-toast {
@@ -1410,6 +1440,29 @@ function dealManual() {
 .hud {
   position: absolute;
   z-index: 2;
+}
+
+.deadlock-recover {
+  position: absolute;
+  z-index: 4;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 9px;
+  background: rgba(12, 26, 37, 0.9);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+
+.deadlock-recover:disabled {
+  color: #fff;
+  filter: brightness(0.7);
+  cursor: wait;
 }
 
 .short {
@@ -1709,6 +1762,24 @@ function dealManual() {
   border-bottom: 0;
 }
 
+.roster-head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.roster-head-title h2 {
+  margin: 0;
+  color: var(--gold);
+  font-size: 16px;
+}
+
+.roster-head-count {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
 .roster-collapse {
   display: inline-flex;
   align-items: center;
@@ -1729,9 +1800,7 @@ function dealManual() {
   cursor: pointer;
 }
 
-.roster-heading-mobile {
-  display: none;
-}
+.roster-heading-mobile { display: none; }
 
 .roster-scroll {
   flex: 1 1 auto;
@@ -2332,6 +2401,14 @@ function dealManual() {
     border-bottom: 1px solid var(--line);
   }
 
+  .deadlock-recover {
+    right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: calc(max(8px, env(safe-area-inset-bottom, 0px)) + 68px);
+    min-height: 34px;
+    padding: 0 9px;
+    font-size: 11px;
+  }
+
   .roster-scroll {
     gap: 8px;
     max-height: min(68dvh, 620px);
@@ -2366,21 +2443,10 @@ function dealManual() {
   }
 
   .roster-collapse {
-    pointer-events: none;
-    font-size: 14px;
-  }
-
-  .roster-heading-desktop {
     display: none;
   }
 
-  .roster-heading-mobile {
-    display: inline;
-  }
-
-  .roster-collapse .chev {
-    display: none;
-  }
+  .roster-head-title h2 { font-size: 16px; }
 
   .roster li {
     padding: 7px 8px;

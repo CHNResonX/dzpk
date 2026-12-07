@@ -450,15 +450,7 @@ async function savePassword() {
                   aria-label="关闭"
                   @click="closeAuthModal"
                 >
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                    <path
-                      d="M6.4 6.4l11.2 11.2M17.6 6.4L6.4 17.6"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                    />
-                  </svg>
+                  <span class="close-icon" aria-hidden="true"></span>
                 </button>
               </header>
               <div class="auth-tabs">
@@ -558,15 +550,7 @@ async function savePassword() {
               aria-label="关闭"
               @click="disclaimerModalOpen = false"
             >
-              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                <path
-                  d="M6.4 6.4l11.2 11.2M17.6 6.4L6.4 17.6"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                />
-              </svg>
+              <span class="close-icon" aria-hidden="true"></span>
             </button>
           </header>
           <div class="disclaimer-body">
@@ -603,15 +587,7 @@ async function savePassword() {
               aria-label="关闭"
               @click="termsModalOpen = false"
             >
-              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                <path
-                  d="M6.4 6.4l11.2 11.2M17.6 6.4L6.4 17.6"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                />
-              </svg>
+              <span class="close-icon" aria-hidden="true"></span>
             </button>
           </header>
           <ol class="terms-list">
@@ -637,7 +613,7 @@ async function savePassword() {
               <h2>修改资料</h2>
             </div>
             <button type="button" class="ghost icon-close" aria-label="关闭账号设置" title="关闭" @click="closeAccountSettings">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+              <span class="close-icon" aria-hidden="true"></span>
             </button>
           </header>
 
@@ -1221,11 +1197,6 @@ input:focus {
   color: var(--text-dim);
   transform: translateY(-50%);
   cursor: pointer;
-}
-
-.terms-close svg {
-  display: block;
-  flex: none;
 }
 
 .terms-close:hover {

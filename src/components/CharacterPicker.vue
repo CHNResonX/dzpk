@@ -47,7 +47,7 @@ function confirmPreset() {
       <header class="picker-head">
         <h2>{{ title }}</h2>
         <button type="button" class="ghost close icon-close" aria-label="关闭角色选择" title="关闭" @click="emit('close')">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          <span class="close-icon" aria-hidden="true"></span>
         </button>
       </header>
 

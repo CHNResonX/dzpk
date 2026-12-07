@@ -123,14 +123,13 @@ button.icon-close {
   line-height: 0;
 }
 
-button.icon-close svg {
+.close-icon {
   display: block;
   width: 17px;
   height: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
+  background: currentColor;
+  -webkit-mask: url('/svgs/clos.svg') center / contain no-repeat;
+  mask: url('/svgs/clos.svg') center / contain no-repeat;
 }
 
 @media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {

@@ -91,6 +91,7 @@ export const useRoomStore = defineStore('room', () => {
   let reconnectTimer = null
   let errorTimer = null
   let reconnectingNow = false
+  let forceReconnectPending = false
   const stayInRoom = ref(false)
   let presenceTimer = null
   let wantPresence = false
@@ -299,7 +300,9 @@ export const useRoomStore = defineStore('room', () => {
         } else {
           connection.value = 'closed'
         }
-        if (stayInRoom.value || wantPresence) scheduleReconnect()
+        const immediate = forceReconnectPending
+        forceReconnectPending = false
+        if (stayInRoom.value || wantPresence) scheduleReconnect(immediate)
       })
       ws.addEventListener('error', () => {
         if (socket !== ws) return
@@ -429,6 +432,24 @@ export const useRoomStore = defineStore('room', () => {
     scheduleReconnect(true)
   }
 
+  function forceReconnect() {
+    if (!stayInRoom.value) return reconnectNow()
+    clearTimeout(reconnectTimer)
+    syncing.value = true
+    connection.value = 'reconnecting'
+    const current = socket
+    if (!current) {
+      scheduleReconnect(true)
+      return
+    }
+    forceReconnectPending = true
+    try {
+      current?.close(4005, 'manual recovery')
+    } catch {
+      // A closing/closed socket can be replaced immediately.
+    }
+  }
+
   function send(message) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
     else {
@@ -520,6 +541,7 @@ export const useRoomStore = defineStore('room', () => {
     joinRoom,
     leaveRoom,
     reconnectNow,
+    forceReconnect,
     startPresence,
     stopPresence,
     announcePresence,

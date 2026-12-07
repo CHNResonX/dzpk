@@ -111,7 +111,7 @@ function save() {
           <p v-else-if="!canEdit" class="head-note">只有房主可以改牌桌参数</p>
         </div>
         <button type="button" class="ghost close icon-close" aria-label="关闭设置" title="关闭" @click="emit('close')">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          <span class="close-icon" aria-hidden="true"></span>
         </button>
       </header>
 
@@ -387,10 +387,6 @@ h2 {
   flex: none;
   margin-top: -2px;
   color: #f2f4ef;
-}
-
-.close svg {
-  stroke: #f2f4ef;
 }
 
 .body {
