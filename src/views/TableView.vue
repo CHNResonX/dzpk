@@ -267,6 +267,19 @@ const showChipPlayHud = computed(() => store.mySeat !== null);
 const shuffleLabel = ref("洗码");
 const shuffleTitle = ref("筹码洗码动画（F / H）");
 const shuffleDisabled = ref(false);
+const sceneInitError = ref("");
+const sceneContextLost = ref(false);
+let sceneCanvas = null;
+const onSceneContextLost = (event) => {
+  event.preventDefault();
+  sceneContextLost.value = true;
+  sceneInitError.value = "手机浏览器暂时释放了 3D 图形资源，请点此重新加载。";
+};
+const onSceneContextRestored = () => {
+  sceneContextLost.value = false;
+  sceneInitError.value = "";
+  scene?.resize?.();
+};
 const recoveringTable = ref(false);
 let recoveryTimer = null;
 
@@ -276,15 +289,27 @@ function recoverTable() {
   store.forceReconnect();
   clearTimeout(recoveryTimer);
   recoveryTimer = setTimeout(() => {
-    if (store.connection !== "open" || store.syncing) window.location.reload();
+    if (sceneContextLost.value || sceneInitError.value || store.connection !== "open" || store.syncing) {
+      window.location.reload();
+    }
     else recoveringTable.value = false;
-  }, 8000);
+  }, sceneContextLost.value || sceneInitError.value ? 1200 : 8000);
+}
+
+function reloadPage() {
+  window.location.reload();
 }
 
 watch(
   () => [store.connection, store.syncing],
   ([connection, syncing]) => {
-    if (connection !== "open" || syncing || !recoveringTable.value) return;
+    if (
+      connection !== "open" ||
+      syncing ||
+      !recoveringTable.value ||
+      sceneContextLost.value ||
+      sceneInitError.value
+    ) return;
     clearTimeout(recoveryTimer);
     recoveryTimer = setTimeout(() => {
       recoveringTable.value = false;
@@ -607,7 +632,8 @@ onMounted(async () => {
   portraitMq.addListener?.(syncPortraitPhone);
   lockLandscape();
 
-  scene = new PokerScene(stageEl.value, {
+  try {
+    scene = new PokerScene(stageEl.value, {
     onSeatClick: (seat) => {
       // Already seated: move to the empty chair (keep character). Stand is only to leave.
       if (store.mySeat !== null) {
@@ -626,8 +652,15 @@ onMounted(async () => {
       shuffleTitle.value = title;
       shuffleDisabled.value = disabled;
     },
-  });
-  pushToScene();
+    });
+    sceneCanvas = scene.renderer.domElement;
+    sceneCanvas.addEventListener("webglcontextlost", onSceneContextLost);
+    sceneCanvas.addEventListener("webglcontextrestored", onSceneContextRestored);
+    pushToScene();
+  } catch (error) {
+    console.error("[TableView] 3D scene initialization failed", error);
+    sceneInitError.value = "3D 牌桌加载失败，请检查浏览器图形加速后重试。";
+  }
   window.addEventListener("keydown", onExchangeKeyDown);
   window.addEventListener("keyup", onExchangeKeyUp);
 
@@ -663,6 +696,9 @@ onBeforeUnmount(() => {
   clearTimeout(fullscreenNoteTimer);
   fullscreenNoteTimer = null;
   clearTimeout(recoveryTimer);
+  sceneCanvas?.removeEventListener("webglcontextlost", onSceneContextLost);
+  sceneCanvas?.removeEventListener("webglcontextrestored", onSceneContextRestored);
+  sceneCanvas = null;
   immersive.value = false;
   scene?.dispose();
   scene = null;
@@ -736,7 +772,6 @@ function dealManual() {
 
     <header class="hud hud-top">
       <div class="top-actions">
-        <RoomVoice v-if="room" />
         <!-- <button
           v-if="room"
           type="button"
@@ -776,15 +811,22 @@ function dealManual() {
       </p>
     </header>
 
-    <button
-      v-if="room"
-      type="button"
-      class="deadlock-recover"
-      :disabled="recoveringTable"
-      @click="recoverTable"
-    >
-      {{ recoveringTable ? "正在恢复…" : "脱离卡死" }}
-    </button>
+    <div v-if="room" class="bottom-right-controls">
+      <RoomVoice />
+      <button
+        type="button"
+        class="deadlock-recover"
+        :disabled="recoveringTable"
+        @click="recoverTable"
+      >
+        {{ recoveringTable ? "正在恢复…" : "脱离卡死" }}
+      </button>
+    </div>
+
+    <div v-if="sceneInitError" class="scene-init-error" role="alert">
+      <p>{{ sceneInitError }}</p>
+      <button type="button" class="primary" @click="reloadPage">重新加载</button>
+    </div>
 
     <div class="hud room-chip room-chip-br">
       <span class="room-label">
@@ -1442,22 +1484,50 @@ function dealManual() {
   z-index: 2;
 }
 
-.deadlock-recover {
+.bottom-right-controls {
   position: absolute;
   z-index: 4;
   right: max(12px, env(safe-area-inset-right, 0px));
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.bottom-right-controls > * {
+  pointer-events: auto;
+}
+
+.deadlock-recover {
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  border-radius: 9px;
-  background: rgba(12, 26, 37, 0.9);
+  border: 1px solid var(--brand-outline);
+  border-radius: 10px;
+  background: var(--felt);
   color: #fff;
   font-size: 12px;
   font-weight: 700;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
+
+.scene-init-error {
+  position: absolute;
+  z-index: 42;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  background: rgba(4, 10, 16, 0.92);
+  color: #fff;
+  text-align: center;
+}
+
+.scene-init-error p { margin: 0; }
 
 .deadlock-recover:disabled {
   color: #fff;
@@ -2401,9 +2471,13 @@ function dealManual() {
     border-bottom: 1px solid var(--line);
   }
 
-  .deadlock-recover {
+  .bottom-right-controls {
     right: max(8px, env(safe-area-inset-right, 0px));
-    bottom: calc(max(8px, env(safe-area-inset-bottom, 0px)) + 68px);
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+  }
+
+  .deadlock-recover {
     min-height: 34px;
     padding: 0 9px;
     font-size: 11px;
@@ -2758,6 +2832,7 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .roster-collapse {
+  display: none;
   pointer-events: none;
   font-size: 13px;
 }

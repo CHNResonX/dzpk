@@ -4,12 +4,12 @@ import { useRoomStore } from '../stores/room.js'
 
 const store = useRoomStore()
 const joined = ref(false)
-const muted = ref(false)
 const error = ref('')
 const playbackBlocked = ref(false)
 const peerCount = ref(0)
+const speakingPeers = ref([])
 const canConnect = computed(() => Boolean(store.roomCode) && store.connection === 'open')
-const countLabel = computed(() => `语音 ${peerCount.value + (joined.value ? 1 : 0)} 人`)
+const countLabel = computed(() => `${peerCount.value + (joined.value ? 1 : 0)}人`)
 
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -18,6 +18,8 @@ const ICE_SERVERS = [
 
 let localStream = null
 let lastEventSeq = 0
+let audioContext = null
+let speakingTimer = null
 const peers = new Map()
 
 function syncPeerCount() {
@@ -32,6 +34,8 @@ function closePeer(peerId) {
   peer.connection.onconnectionstatechange = null
   peer.connection.close()
   peer.audio?.pause()
+  peer.source?.disconnect()
+  peer.analyser?.disconnect()
   if (peer.audio) {
     peer.audio.srcObject = null
     peer.audio.remove()
@@ -42,15 +46,47 @@ function closePeer(peerId) {
 
 function closePeers() {
   for (const peerId of [...peers.keys()]) closePeer(peerId)
+  speakingPeers.value = []
 }
 
 function clearVoice(notifyServer = true) {
   if (joined.value && notifyServer && store.roomCode) store.leaveVoice()
   joined.value = false
-  muted.value = false
   closePeers()
   for (const track of localStream?.getTracks?.() ?? []) track.stop()
   localStream = null
+  if (speakingTimer) clearInterval(speakingTimer)
+  speakingTimer = null
+  audioContext?.close?.().catch(() => {})
+  audioContext = null
+}
+
+function updateSpeakingPeers() {
+  if (!audioContext || audioContext.state === 'closed') {
+    speakingPeers.value = []
+    return
+  }
+  const active = []
+  for (const peer of peers.values()) {
+    if (!peer.analyser) continue
+    const levels = new Uint8Array(peer.analyser.frequencyBinCount)
+    peer.analyser.getByteFrequencyData(levels)
+    const energy = levels.length ? levels.reduce((sum, value) => sum + value, 0) / levels.length : 0
+    peer.energy = energy
+    if (energy > 14 || peer.muted) active.push(peer)
+  }
+  speakingPeers.value = active
+    .sort((a, b) => b.energy - a.energy)
+    .map((peer) => ({ id: peer.id, name: peer.name || '房间玩家', muted: peer.muted }))
+}
+
+function togglePeerMute(peerId) {
+  const peer = peers.get(peerId)
+  if (!peer) return
+  peer.muted = !peer.muted
+  if (peer.audio) peer.audio.muted = peer.muted
+  if (peer.gain) peer.gain.gain.value = peer.muted ? 0 : 1
+  updateSpeakingPeers()
 }
 
 function createPeer(peerId, name = '') {
@@ -68,7 +104,7 @@ function createPeer(peerId, name = '') {
   audio.setAttribute('aria-hidden', 'true')
   audio.style.display = 'none'
   document.body.append(audio)
-  const peer = { id: peerId, name, connection, audio, pendingCandidates: [] }
+  const peer = { id: peerId, name, connection, audio, pendingCandidates: [], muted: false, energy: 0 }
   peers.set(peerId, peer)
   syncPeerCount()
 
@@ -85,6 +121,22 @@ function createPeer(peerId, name = '') {
   }
   connection.ontrack = ({ streams }) => {
     if (!streams?.[0]) return
+    if (audioContext && audioContext.state !== 'closed') {
+      try {
+        peer.source = audioContext.createMediaStreamSource(streams[0])
+        peer.analyser = audioContext.createAnalyser()
+        peer.analyser.fftSize = 256
+        peer.gain = audioContext.createGain()
+        peer.gain.gain.value = peer.muted ? 0 : 1
+        peer.source.connect(peer.analyser)
+        peer.source.connect(peer.gain)
+        peer.gain.connect(audioContext.destination)
+        playbackBlocked.value = false
+        return
+      } catch {
+        // Fall back to HTML audio if Web Audio output is unavailable.
+      }
+    }
     audio.srcObject = streams[0]
     audio.play().then(() => {
       playbackBlocked.value = false
@@ -171,27 +223,27 @@ async function toggleMicrophone() {
       return
     }
     try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext
+      if (AudioContextClass) {
+        audioContext = new AudioContextClass()
+        await audioContext.resume()
+      }
       localStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
       })
       joined.value = true
-      muted.value = false
+      speakingTimer = setInterval(updateSpeakingPeers, 180)
       store.joinVoice()
     } catch (cause) {
+      audioContext?.close?.().catch(() => {})
+      audioContext = null
       error.value = cause?.name === 'NotAllowedError' ? '请允许浏览器使用麦克风' : '无法开启麦克风'
     }
     return
   }
 
-  muted.value = !muted.value
-  for (const track of localStream?.getAudioTracks?.() ?? []) track.enabled = !muted.value
-  if (playbackBlocked.value) {
-    const results = await Promise.allSettled(
-      [...peers.values()].map((peer) => peer.audio?.play()),
-    )
-    playbackBlocked.value = results.some((result) => result.status === 'rejected')
-  }
+  clearVoice()
 }
 
 watch(() => store.voiceEvent, handleVoiceEvent)
@@ -217,19 +269,34 @@ onBeforeUnmount(clearVoice)
 </script>
 
 <template>
-  <div class="room-voice" :class="{ 'is-live': joined, 'is-muted': muted }">
+  <div class="room-voice" :class="{ 'is-live': joined }">
+    <div v-if="joined" class="voice-status">
+      <span class="voice-count">{{ countLabel }}</span>
+      <div v-if="speakingPeers.length" class="voice-speakers" aria-label="正在说话的玩家">
+        <div v-for="peer in speakingPeers" :key="peer.id" class="voice-speaker">
+          <span class="voice-speaker-name">{{ peer.name }}</span>
+          <button
+            type="button"
+            class="voice-peer-mute"
+            :aria-label="peer.muted ? `恢复${peer.name}的声音` : `关闭${peer.name}的声音`"
+            :title="peer.muted ? '恢复声音' : '关闭声音'"
+            @click="togglePeerMute(peer.id)"
+          >
+            {{ peer.muted ? '已静音' : '静音' }}
+          </button>
+        </div>
+      </div>
+    </div>
     <button
       type="button"
       class="voice-toggle"
       :disabled="!joined && !canConnect"
-      :aria-pressed="joined && !muted"
-      :title="error || (joined ? (muted ? '开启麦克风' : '静音麦克风') : '加入房间语音')"
+      :aria-pressed="joined"
+      :title="error || (joined ? '退出房间语音' : '加入房间语音')"
       @click="toggleMicrophone"
     >
-      {{ joined ? (muted ? '开麦' : '静音') : '开麦' }}
+      {{ joined ? '关麦' : '开麦' }}
     </button>
-    <span v-if="joined" class="voice-count">{{ countLabel }}</span>
-    <button v-if="joined" type="button" class="voice-leave" @click="clearVoice">退出</button>
     <span v-if="error || playbackBlocked" class="voice-error" role="status">
       {{ error || '声音被拦截，再点一次麦克风按钮恢复' }}
     </span>
@@ -238,42 +305,81 @@ onBeforeUnmount(clearVoice)
 
 <style scoped>
 .room-voice {
-  position: relative;
   display: flex;
-  align-items: center;
-  gap: 5px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
 }
 
 .room-voice button {
-  min-height: 34px;
-  padding: 0 9px;
+  min-height: 36px;
+  padding: 0 12px;
   border: 1px solid var(--brand-outline, #7896a5);
-  border-radius: 9px;
-  background: var(--brand-info-surface, rgba(15, 27, 37, 0.88));
+  border-radius: 10px;
+  background: var(--felt, #173d59);
   color: #fff;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -2px 3px rgba(0, 0, 0, 0.35), 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 
 .room-voice.is-live .voice-toggle {
-  border-color: #7acb98;
+  border-color: var(--gold, #e8c979);
 }
 
-.room-voice.is-muted .voice-toggle {
-  border-color: #d7bc72;
+.voice-status {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
 }
 
 .voice-count {
   color: #fff;
   font-size: 11px;
+  text-shadow: 0 1px 3px #000;
+}
+
+.voice-speakers {
+  display: grid;
+  gap: 3px;
+  width: min(180px, 46vw);
+  max-height: 22vh;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: rgba(4, 12, 18, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+.voice-speaker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  color: #fff;
+  font-size: 11px;
+}
+
+.voice-speaker-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.room-voice button.voice-peer-mute {
+  min-height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 10px;
+}
+
 .voice-error {
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
+  position: fixed;
+  right: 10px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 110px);
   z-index: 5;
   width: max-content;
   max-width: min(270px, 80vw);
@@ -288,10 +394,10 @@ onBeforeUnmount(clearVoice)
 
 @media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   .room-voice button {
-    min-height: 38px;
-    padding: 0 7px;
+    min-height: 36px;
+    padding: 0 10px;
     border-radius: 8px;
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 </style>

@@ -19,8 +19,9 @@ export function isLowPowerGpu() {
 
 export function renderPixelRatio() {
   const dpr = Number(window.devicePixelRatio) || 1
-  // Keep enough DPR for card/chip faces; model cost is cut elsewhere.
-  if (isLowPowerGpu()) return Math.min(dpr, 2)
+  // Mobile tile GPUs can lose their WebGL context if the canvas backing store
+  // gets too large; 1.5 DPR keeps cards crisp while reducing peak memory.
+  if (isLowPowerGpu()) return Math.min(dpr, 1.5)
   return Math.min(dpr, 2)
 }
 

@@ -18,6 +18,8 @@ const pickerSeat = ref(null)
 const raiseTo = ref(0)
 const raiseOpen = ref(false)
 const copied = ref(false)
+const recovering = ref(false)
+let recoveryTimer = null
 
 const room = computed(() => store.room)
 const game = computed(() => room.value?.game ?? null)
@@ -149,6 +151,17 @@ function leave() {
   router.replace({ name: 'mobile-home' })
 }
 
+function recoverTable() {
+  if (!room.value || recovering.value) return
+  recovering.value = true
+  store.forceReconnect()
+  clearTimeout(recoveryTimer)
+  recoveryTimer = setTimeout(() => {
+    if (store.connection !== 'open' || store.syncing) window.location.reload()
+    else recovering.value = false
+  }, 8000)
+}
+
 onMounted(async () => {
   const code = String(route.params.code ?? '')
   if (code && store.playerName && !room.value) {
@@ -166,6 +179,7 @@ watch(() => route.params.code, (code) => {
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(recoveryTimer)
   // Pinia room socket stays alive during in-app route changes; normal lobby leave is explicit.
 })
 </script>
@@ -178,7 +192,6 @@ onBeforeUnmount(() => {
         <strong>德州扑克</strong>
         <span>{{ room ? title : '手机牌桌' }}</span>
       </div>
-      <RoomVoice v-if="room" />
       <button v-if="room" class="header-icon" type="button" aria-label="离开牌桌" @click="leave">↗</button>
       <span v-else class="connection"><i />{{ connectionLabel }}</span>
     </header>
@@ -261,6 +274,13 @@ onBeforeUnmount(() => {
         <button type="button" title="起身离桌" @click="store.stand()">起身</button>
       </nav>
 
+      <div v-if="room" class="mobile-bottom-right-controls">
+        <RoomVoice />
+        <button type="button" class="recovery-button" :disabled="recovering" @click="recoverTable">
+          {{ recovering ? '正在恢复…' : '脱离卡死' }}
+        </button>
+      </div>
+
       <section class="player-panel">
         <div class="player-summary">
           <div><span class="eyebrow">你的筹码</span><strong>{{ formatChipValue(me?.stack ?? 0) }}</strong></div>
@@ -318,4 +338,44 @@ onBeforeUnmount(() => {
 @media(max-height:700px) and (orientation:landscape){.mobile-app{overflow:hidden}.mobile-header{height:45px}.room-strip{height:27px}.table-stage{position:absolute;left:0;top:48px;width:62%;height:calc(100dvh - 48px);padding:4px}.felt-table{width:min(100%,calc((100dvh - 56px)*1.85))}.player-panel{position:absolute;right:9px;top:50%;transform:translateY(-50%);width:35%;padding:10px}.action-grid{grid-template-columns:1fr 1fr}.table-brand{font-size:8px}.join-screen{margin:10px auto}.join-art{height:80px}.join-screen h1{font-size:25px;margin-bottom:8px}.join-screen input:not([type=range]){height:40px}}
 .mobile-utility{position:fixed;z-index:25;left:max(8px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:5px}.mobile-utility button{width:52px;height:44px;min-height:44px;padding:3px;border:1px solid #6fa2be75;border-radius:9px;background:var(--brand-info-surface);color:#f5ecd3;font-size:12px;font-weight:750;box-shadow:0 3px 10px #0005}.mobile-utility button:disabled{opacity:.4}
 @media (orientation:portrait){.mobile-utility{top:calc(env(safe-area-inset-top) + 108px);bottom:auto}}
+</style>
+
+<style scoped>
+.mobile-bottom-right-controls {
+  position: fixed;
+  z-index: 35;
+  right: max(10px, env(safe-area-inset-right, 0px));
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  display: grid;
+  justify-items: end;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.mobile-bottom-right-controls > * {
+  pointer-events: auto;
+}
+
+.recovery-button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--brand-outline, #7896a5);
+  border-radius: 10px;
+  background: var(--brand-navy, #173d59);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 #ffffff42, inset 0 -2px 3px #0006, 0 2px 5px #0005;
+}
+
+.recovery-button:disabled {
+  filter: brightness(0.7);
+}
+
+@media (max-height: 700px) and (orientation: landscape) {
+  .mobile-bottom-right-controls {
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
+  }
+}
 </style>
