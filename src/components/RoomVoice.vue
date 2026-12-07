@@ -4,6 +4,8 @@ import { useRoomStore } from '../stores/room.js'
 
 const store = useRoomStore()
 const joined = ref(false)
+const microphoneOn = ref(false)
+const microphoneBusy = ref(false)
 const error = ref('')
 const playbackBlocked = ref(false)
 const speakingPeers = ref([])
@@ -18,6 +20,7 @@ let localStream = null
 let lastEventSeq = 0
 let audioContext = null
 let speakingTimer = null
+let microphoneRequestSeq = 0
 const peers = new Map()
 
 function closePeer(peerId) {
@@ -46,6 +49,9 @@ function closePeers() {
 function clearVoice(notifyServer = true) {
   if (joined.value && notifyServer && store.roomCode) store.leaveVoice()
   joined.value = false
+  microphoneOn.value = false
+  microphoneBusy.value = false
+  microphoneRequestSeq++
   closePeers()
   for (const track of localStream?.getTracks?.() ?? []) track.stop()
   localStream = null
@@ -96,12 +102,23 @@ function createPeer(peerId, name = '') {
   audio.setAttribute('aria-hidden', 'true')
   audio.style.display = 'none'
   document.body.append(audio)
-  const peer = { id: peerId, name, connection, audio, pendingCandidates: [], muted: false, energy: 0 }
+  const audioTransceiver = connection.addTransceiver('audio', { direction: 'sendrecv' })
+  const peer = {
+    id: peerId,
+    name,
+    connection,
+    audio,
+    audioTransceiver,
+    pendingCandidates: [],
+    muted: false,
+    energy: 0,
+  }
   peers.set(peerId, peer)
   updateSpeakingPeers()
 
-  for (const track of localStream?.getTracks?.() ?? []) {
-    connection.addTrack(track, localStream)
+  const localTrack = localStream?.getAudioTracks?.()[0]
+  if (localTrack) {
+    audioTransceiver.sender.replaceTrack(localTrack).catch(() => {})
   }
   connection.onicecandidate = ({ candidate }) => {
     if (candidate) {
@@ -186,7 +203,7 @@ async function acceptSignal(peerId, signal) {
       })
     }
   } catch {
-    error.value = '语音连接协商失败，请退出后重新开麦'
+    error.value = '语音连接协商失败，请断开后重新连接'
   }
 }
 
@@ -206,11 +223,11 @@ function handleVoiceEvent(event) {
   }
 }
 
-async function toggleMicrophone() {
+async function toggleConnection() {
   error.value = ''
   if (!joined.value) {
     if (!canConnect.value) return
-    if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+    if (typeof RTCPeerConnection === 'undefined') {
       error.value = '当前浏览器不支持语音通话'
       return
     }
@@ -220,22 +237,63 @@ async function toggleMicrophone() {
         audioContext = new AudioContextClass()
         await audioContext.resume()
       }
-      localStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: false,
-      })
       joined.value = true
       speakingTimer = setInterval(updateSpeakingPeers, 180)
       store.joinVoice()
     } catch (cause) {
       audioContext?.close?.().catch(() => {})
       audioContext = null
-      error.value = cause?.name === 'NotAllowedError' ? '请允许浏览器使用麦克风' : '无法开启麦克风'
+      error.value = cause?.message || '无法连接房间语音'
     }
     return
   }
 
   clearVoice()
+}
+
+async function toggleMicrophone() {
+  if (!joined.value || microphoneBusy.value) return
+  error.value = ''
+  if (localStream) {
+    await Promise.allSettled(
+      [...peers.values()].map((peer) => peer.audioTransceiver?.sender.replaceTrack(null)),
+    )
+    for (const track of localStream.getTracks()) track.stop()
+    localStream = null
+    microphoneOn.value = false
+    return
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    error.value = '当前浏览器不支持麦克风'
+    return
+  }
+  const requestSeq = ++microphoneRequestSeq
+  microphoneBusy.value = true
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false,
+    })
+    if (!joined.value || requestSeq !== microphoneRequestSeq) {
+      for (const track of stream.getTracks()) track.stop()
+      return
+    }
+    localStream = stream
+    const track = stream.getAudioTracks()[0]
+    if (!track) throw new Error('没有检测到麦克风设备')
+    await Promise.all(
+      [...peers.values()].map((peer) => peer.audioTransceiver?.sender.replaceTrack(track)),
+    )
+    microphoneOn.value = true
+  } catch (cause) {
+    if (requestSeq !== microphoneRequestSeq) return
+    for (const track of localStream?.getTracks?.() ?? []) track.stop()
+    localStream = null
+    microphoneOn.value = false
+    error.value = cause?.name === 'NotAllowedError' ? '请允许浏览器使用麦克风' : cause?.message || '无法开启麦克风'
+  } finally {
+    if (requestSeq === microphoneRequestSeq) microphoneBusy.value = false
+  }
 }
 
 watch(() => store.voiceEvent, handleVoiceEvent)
@@ -271,25 +329,38 @@ onBeforeUnmount(clearVoice)
             class="voice-peer-mute"
             :aria-label="peer.muted ? `恢复${peer.name}的声音` : `关闭${peer.name}的声音`"
             :title="peer.muted ? '恢复声音' : '关闭声音'"
+            :class="{ muted: peer.muted }"
             @click="togglePeerMute(peer.id)"
           >
-            {{ peer.muted ? '已静音' : '静音' }}
+            <span class="speaker-icon" aria-hidden="true"></span>
           </button>
         </div>
       </div>
     </div>
     <button
       type="button"
-      class="voice-toggle"
+      class="voice-toggle speaker-toggle"
+      :class="{ connected: joined }"
       :disabled="!joined && !canConnect"
       :aria-pressed="joined"
-      :title="error || (joined ? '退出房间语音' : '加入房间语音')"
+      :title="error || (joined ? '断开房间语音' : '连接房间语音')"
+      @click="toggleConnection"
+    >
+      <span class="speaker-icon" aria-hidden="true"></span>
+    </button>
+    <button
+      type="button"
+      class="voice-toggle microphone-toggle"
+      :class="{ 'microphone-on': microphoneOn }"
+      :disabled="!joined || microphoneBusy"
+      :aria-pressed="microphoneOn"
+      :title="error || (microphoneOn ? '关闭麦克风' : '开启麦克风')"
       @click="toggleMicrophone"
     >
-      <span class="voice-toggle-icon" aria-hidden="true"></span>
+      <span class="microphone-icon" aria-hidden="true"></span>
     </button>
     <span v-if="error || playbackBlocked" class="voice-error" role="status">
-      {{ error || '声音被拦截，再点一次麦克风按钮恢复' }}
+      {{ error || '声音被拦截，请点击喇叭按钮重新连接' }}
     </span>
   </div>
 </template>
@@ -333,17 +404,31 @@ onBeforeUnmount(clearVoice)
   background: var(--brand-info-hover, #245473);
 }
 
-.room-voice.is-live .voice-toggle {
+.room-voice.is-live .speaker-toggle.connected {
   border-color: var(--gold, #e8c979);
   color: #54d27b;
 }
 
-.voice-toggle-icon {
+.microphone-toggle.microphone-on {
+  border-color: var(--gold, #e8c979);
+  color: #54d27b;
+}
+
+.speaker-icon,
+.microphone-icon {
   display: block;
   width: 18px;
   height: 18px;
   margin: 0 auto;
   background: currentColor;
+}
+
+.speaker-icon {
+  -webkit-mask: url('/svgs/laba.svg') center / contain no-repeat;
+  mask: url('/svgs/laba.svg') center / contain no-repeat;
+}
+
+.microphone-icon {
   -webkit-mask: url('/svgs/mai.svg') center / contain no-repeat;
   mask: url('/svgs/mai.svg') center / contain no-repeat;
 }
@@ -388,10 +473,22 @@ onBeforeUnmount(clearVoice)
 }
 
 .room-voice button.voice-peer-mute {
-  min-height: 26px;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-size: 10px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent !important;
+  color: var(--text, #fff);
+  box-shadow: none !important;
+}
+
+.room-voice button.voice-peer-mute.muted {
+  color: #f04444;
 }
 
 .voice-error {
@@ -412,10 +509,10 @@ onBeforeUnmount(clearVoice)
 
 @media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   .room-voice button.voice-peer-mute {
-    min-height: 36px;
-    padding: 0 10px;
-    border-radius: 8px;
-    font-size: 12px;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
   }
 }
 </style>
