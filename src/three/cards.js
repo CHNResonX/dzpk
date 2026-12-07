@@ -805,8 +805,8 @@ function paintClassicFaceArt(ctx, code) {
   drawPips(ctx, rank, suit, ink)
 }
 
-const SIMPLE_RANK_SIZE = 182
-const SIMPLE_SUIT_SIZE = 70
+const SIMPLE_RANK_SIZE = 195
+const SIMPLE_SUIT_SIZE = 79
 
 /** Draw simple-face rank — one fixed font size for every rank (no per-glyph scale). */
 function drawSimpleRank(ctx, rank, cx, cy, ink) {
@@ -880,7 +880,7 @@ function paintBackArt(ctx) {
  */
 function faceTextureKey(code, style) {
   // Bump when simple-face paint changes so HMR doesn't keep old rank art.
-  return style === 'simple' ? `simple:v3:${code}` : `classic:${code}`
+  return style === 'simple' ? `simple:v4:${code}` : `classic:v2:${code}`
 }
 
 function getFaceTexture(code, style = 'classic') {

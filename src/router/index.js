@@ -75,6 +75,11 @@ const router = createRouter({
       name: 'admin',
       component: () => import('../views/AdminView.vue'),
     },
+    {
+      path: '/suit-size-lab',
+      name: 'suit-size-lab',
+      component: () => import('../views/SuitSizeLabView.vue'),
+    },
     ...(import.meta.env.DEV ? labRoutes : []),
     {
       path: '/:pathMatch(.*)*',
