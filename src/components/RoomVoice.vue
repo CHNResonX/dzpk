@@ -72,11 +72,17 @@ function updateSpeakingPeers() {
       energy = levels.length ? levels.reduce((sum, value) => sum + value, 0) / levels.length : 0
     }
     peer.energy = energy
+    if (energy > 8) peer.speakingUntil = Date.now() + 450
     active.push(peer)
   }
   speakingPeers.value = active
     .sort((a, b) => b.energy - a.energy)
-    .map((peer) => ({ id: peer.id, name: peer.name || '房间玩家', muted: peer.muted }))
+    .map((peer) => ({
+      id: peer.id,
+      name: peer.name || '房间玩家',
+      muted: peer.muted,
+      speaking: (peer.speakingUntil || 0) > Date.now(),
+    }))
 }
 
 function togglePeerMute(peerId) {
@@ -103,7 +109,11 @@ function createPeer(peerId, name = '') {
   audio.setAttribute('aria-hidden', 'true')
   audio.style.display = 'none'
   document.body.append(audio)
-  const audioTransceiver = connection.addTransceiver('audio', { direction: 'sendrecv' })
+  const localTrack = localStream?.getAudioTracks?.().find((track) => track.readyState === 'live')
+  const localSender = localTrack ? connection.addTrack(localTrack, localStream) : null
+  const audioTransceiver = localSender
+    ? connection.getTransceivers().find((transceiver) => transceiver.sender === localSender)
+    : connection.addTransceiver('audio', { direction: 'sendrecv' })
   const peer = {
     id: peerId,
     name,
@@ -117,10 +127,6 @@ function createPeer(peerId, name = '') {
   peers.set(peerId, peer)
   updateSpeakingPeers()
 
-  const localTrack = localStream?.getAudioTracks?.()[0]
-  if (localTrack) {
-    audioTransceiver.sender.replaceTrack(localTrack).catch(() => {})
-  }
   connection.onicecandidate = ({ candidate }) => {
     if (candidate) {
       store.sendVoiceSignal(peerId, {
@@ -225,8 +231,8 @@ function handleVoiceEvent(event) {
   }
 }
 
-async function toggleConnection() {
-  error.value = ''
+async function toggleConnection({ preserveError = false } = {}) {
+  if (!preserveError) error.value = ''
   if (!joined.value) {
     if (!canConnect.value) return
     if (typeof RTCPeerConnection === 'undefined') {
@@ -272,18 +278,9 @@ async function toggleConnection() {
   clearVoice()
 }
 
-async function toggleMicrophone() {
-  if (!joined.value || microphoneBusy.value) return
+async function startMicrophone() {
+  if (microphoneBusy.value || localStream) return
   error.value = ''
-  if (localStream) {
-    await Promise.allSettled(
-      [...peers.values()].map((peer) => peer.audioTransceiver?.sender.replaceTrack(null)),
-    )
-    for (const track of localStream.getTracks()) track.stop()
-    localStream = null
-    microphoneOn.value = false
-    return
-  }
   if (!navigator.mediaDevices?.getUserMedia) {
     error.value = '当前浏览器不支持麦克风'
     return
@@ -295,7 +292,7 @@ async function toggleMicrophone() {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: false,
     })
-    if (!joined.value || requestSeq !== microphoneRequestSeq) {
+    if (requestSeq !== microphoneRequestSeq) {
       for (const track of stream.getTracks()) track.stop()
       return
     }
@@ -317,6 +314,20 @@ async function toggleMicrophone() {
   }
 }
 
+async function toggleMicrophone() {
+  if (!joined.value || microphoneBusy.value) return
+  if (localStream) {
+    await Promise.allSettled(
+      [...peers.values()].map((peer) => peer.audioTransceiver?.sender.replaceTrack(null)),
+    )
+    for (const track of localStream.getTracks()) track.stop()
+    localStream = null
+    microphoneOn.value = false
+    return
+  }
+  await startMicrophone()
+}
+
 watch(() => store.voiceEvent, handleVoiceEvent, { flush: 'sync' })
 watch(
   () => store.connection,
@@ -334,6 +345,11 @@ watch(
   (code) => {
     if (!code) {
       autoVoiceRoomCode = ''
+      microphoneRequestSeq++
+      microphoneBusy.value = false
+      for (const track of localStream?.getTracks?.() ?? []) track.stop()
+      localStream = null
+      microphoneOn.value = false
       if (joined.value) clearVoice(false)
     }
   },
@@ -345,8 +361,8 @@ watch(
     if (!code || connection !== 'open' || autoVoiceRoomCode === code) return
     autoVoiceRoomCode = code
     void (async () => {
-      if (!joined.value) await toggleConnection()
-      if (joined.value && !microphoneOn.value) await toggleMicrophone()
+      if (!microphoneOn.value) await startMicrophone()
+      if (!joined.value) await toggleConnection({ preserveError: true })
     })()
   },
   { immediate: true },
@@ -359,7 +375,12 @@ onBeforeUnmount(clearVoice)
   <div class="room-voice" :class="{ 'is-live': joined }">
     <div v-if="joined" class="voice-status">
       <div v-if="speakingPeers.length" class="voice-speakers" aria-label="房间语音成员">
-        <div v-for="peer in speakingPeers" :key="peer.id" class="voice-speaker">
+        <div
+          v-for="peer in speakingPeers"
+          :key="peer.id"
+          class="voice-speaker"
+          :class="{ speaking: peer.speaking }"
+        >
           <button
             type="button"
             class="voice-peer-mute"
@@ -370,7 +391,7 @@ onBeforeUnmount(clearVoice)
           >
             <span class="speaker-icon" aria-hidden="true"></span>
           </button>
-          <span class="voice-speaker-name">{{ peer.name }}</span>
+          <span class="voice-speaker-name" :class="{ speaking: peer.speaking }">{{ peer.name }}</span>
         </div>
       </div>
     </div>
@@ -508,6 +529,10 @@ onBeforeUnmount(clearVoice)
   white-space: nowrap;
 }
 
+.voice-speaker-name.speaking {
+  color: #54d27b;
+}
+
 .room-voice button.voice-peer-mute {
   display: grid;
   place-items: center;
@@ -525,6 +550,10 @@ onBeforeUnmount(clearVoice)
 
 .room-voice button.voice-peer-mute.muted {
   color: #f04444;
+}
+
+.voice-speaker.speaking .voice-peer-mute:not(.muted) {
+  color: #54d27b;
 }
 
 .voice-error {
