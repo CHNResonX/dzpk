@@ -324,6 +324,10 @@ onBeforeUnmount(clearVoice)
   background: var(--brand-info-hover, #245473);
 }
 
+.room-voice.is-live .voice-toggle {
+  border-color: var(--gold, #e8c979);
+}
+
 .voice-status {
   position: absolute;
   top: calc(100% + 6px);

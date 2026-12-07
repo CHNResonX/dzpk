@@ -3122,9 +3122,9 @@ export class PokerScene {
 
   betPosition(seat) {
     // Slot-assigned bet cell(s) — same spot for every seat (no mySeat side nudge).
-    // Seats 3–7 retain their prior inner-table bet location on phones; the other
+    // Seats 4–6 retain their prior inner-table bet location on phones; the other
     // seats continue using the current M–O slot assignment.
-    if (isMobileTableView() && seat >= 2 && seat <= 6) {
+    if (isMobileTableView() && seat >= 3 && seat <= 5) {
       return seatZonePoint(seat, MOBILE_BET_INSET, CARD_Y).position
     }
     return getSeatLayout(seat, CARD_Y).bet.clone()

@@ -2358,28 +2358,21 @@ function dealManual() {
   }
 
   .roster {
-    top: 50%;
+    top: max(8px, env(safe-area-inset-top, 0px));
     left: max(8px, env(safe-area-inset-left, 0px));
     right: auto;
-    bottom: auto;
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
     z-index: 2026;
     width: min(360px, calc(100vw - 24px));
     min-width: 0;
     max-width: none;
-    max-height: calc(
-      100dvh -
-        max(
-          24px,
-          env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) +
-            24px
-        )
-    );
-    height: min(620px, 72dvh);
+    max-height: none;
+    height: auto;
     padding: 12px;
     border-radius: 14px;
     opacity: 0;
     visibility: hidden;
-    transform: translate(-12px, -50%) scale(0.98);
+    transform: translateX(-12px) scale(0.98);
     transition: opacity 0.16s ease-out, transform 0.16s ease-out,
       visibility 0.16s;
     pointer-events: none;
@@ -2389,7 +2382,7 @@ function dealManual() {
   .roster.open {
     opacity: 1;
     visibility: visible;
-    transform: translate(0, -50%) scale(1);
+    transform: translateX(0) scale(1);
     pointer-events: auto;
   }
 
@@ -2709,21 +2702,21 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .roster {
-  top: 50%;
+  top: max(8px, env(safe-area-inset-top, 0px));
   left: max(8px, env(safe-area-inset-left, 0px));
   right: auto;
-  bottom: auto;
+  bottom: max(8px, env(safe-area-inset-bottom, 0px));
   z-index: 2026;
   width: min(320px, calc(100vw - 24px));
   min-width: 0;
   max-width: none;
-  max-height: calc(100dvh - max(24px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) + 24px));
-  height: min(620px, 72dvh);
+  max-height: none;
+  height: auto;
   padding: 10px;
   border-radius: 14px;
   opacity: 0;
   visibility: hidden;
-  transform: translate(-12px, -50%) scale(0.98);
+  transform: translateX(-12px) scale(0.98);
   transition: opacity 0.16s ease-out, transform 0.16s ease-out, visibility 0.16s;
   pointer-events: none;
   font-size: 12px;
@@ -2732,7 +2725,7 @@ function dealManual() {
 .table-page.phone-landscape .roster.open {
   opacity: 1;
   visibility: visible;
-  transform: translate(0, -50%) scale(1);
+  transform: translateX(0) scale(1);
   pointer-events: auto;
 }
 
