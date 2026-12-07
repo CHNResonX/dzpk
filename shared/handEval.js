@@ -73,9 +73,8 @@ export function formatShowdownHandLabel(made, { board = [], split = false } = {}
   let head = made.name
   if (cat === 1 && ranks[0]) head = `一对${rankLabel(ranks[0])}`
   else if (cat === 3 && ranks[0]) head = `三条${rankLabel(ranks[0])}`
-  else if (cat === 2 && ranks[0] && ranks[1]) {
-    head = `两对${rankLabel(ranks[0])}${rankLabel(ranks[1])}`
-  } else if (cat === 7 && ranks[0]) head = `四条${rankLabel(ranks[0])}`
+  else if (cat === 2) head = '两对'
+  else if (cat === 7 && ranks[0]) head = `四条${rankLabel(ranks[0])}`
   else if (cat === 6 && ranks[0] && ranks[1]) {
     head = `葫芦${rankLabel(ranks[0])}${rankLabel(ranks[1])}`
   } else if (cat === 0 && ranks[0]) head = `高牌${rankLabel(ranks[0])}`

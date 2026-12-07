@@ -1095,6 +1095,7 @@ export class PokerScene {
     // Clear showdown nameplate chrome BEFORE renderSeat — otherwise a new deal
     // paints the previous yellow / 牌型, then clears state and leaves the DOM stale.
     const newHand = state.handId !== this.handId && this.handId !== undefined
+    const enteringShowdown = state.stage === 'showdown' && this.stage !== 'showdown'
     if (state.stage !== 'showdown' || newHand) this.endShowdownTour()
     this.showdownState = state.stage === 'showdown' ? state : null
     state.seats.forEach((seat) => {
@@ -1120,6 +1121,11 @@ export class PokerScene {
     this.animateChips(state)
     this.updateCards(state)
     this.ensureShowdownChipPayouts(state)
+    if (enteringShowdown) {
+      this.revealAllShowdownParticipantHuds(state)
+      // Let the simultaneous HUD reveal complete before the first winner focus.
+      this.showdownTourHoldUntil = performance.now() + HUD_HOLES_APPEAR_MS
+    }
     this.syncAllHudHoles(state.seats)
     // Camera follow actor only after hole-card anim (deal + 咪牌) is done.
     // lookSeat can lead toAct (gap midpoint) without starting that player's clock.
@@ -3693,6 +3699,12 @@ export class PokerScene {
     const open = this.collectOpenShowdownSeats(state)
     if (!open.length) return []
     const winners = this.collectShowdownChipWinnerSeats(state)
+    const board = this.showdownBoardCodes(state)
+    const handRanks = new Map()
+    for (const seat of open) {
+      const holes = [0, 1].map((slot) => state.seats?.[seat]?.cards?.[slot]).filter((code) => code && code !== HIDDEN_CARD)
+      if (holes.length && board.length) handRanks.set(seat, bestHand([...holes, ...board]).score)
+    }
     if (!this.usesHudShowdown()) {
       if (winners.length) return winners.map((seat) => ({ seats: [seat], boardInteract: true }))
       return open.map((seat) => ({ seats: [seat], boardInteract: true }))
@@ -3701,6 +3713,7 @@ export class PokerScene {
       byFold: false,
       openSeats: open,
       winnerSeats: winners,
+      handRanks,
     })
   }
 

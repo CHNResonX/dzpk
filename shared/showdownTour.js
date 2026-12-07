@@ -85,12 +85,16 @@ export function collectOpenShowdownSeats(result, fallbackOpen = []) {
  * @param {{ byFold?: boolean, openSeats: number[], winnerSeats: number[] }} args
  * @returns {{ seats: number[], boardInteract: boolean }[]}
  */
-export function buildHudShowdownStops({ byFold = false, openSeats = [], winnerSeats = [] } = {}) {
+export function buildHudShowdownStops({ byFold = false, openSeats = [], winnerSeats = [], handRanks = null } = {}) {
   if (byFold) return []
   const open = [...new Set(openSeats)].sort((a, b) => a - b)
   if (!open.length) return []
   const winnerSet = new Set(winnerSeats)
-  const paid = open.filter((seat) => winnerSet.has(seat))
+  const rankOf = (seat) => handRanks instanceof Map ? handRanks.get(seat) : handRanks?.[seat]
+  const paid = open.filter((seat) => winnerSet.has(seat)).sort((a, b) => {
+    const rankDiff = Number(rankOf(b) ?? 0) - Number(rankOf(a) ?? 0)
+    return rankDiff || a - b
+  })
   // No chip-winner tags — one interact beat per open seat (matches server fallback).
   if (!paid.length) {
     return open.map((seat) => ({ seats: [seat], boardInteract: true }))

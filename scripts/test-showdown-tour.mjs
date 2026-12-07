@@ -3,7 +3,7 @@
  * Visual / 3D / camera cases stay lab-manual.
  */
 import assert from 'node:assert/strict'
-import { bestHand, topKickerCards, playsTheBoard } from '../shared/handEval.js'
+import { bestHand, topKickerCards, playsTheBoard, formatShowdownHandLabel } from '../shared/handEval.js'
 import { DEFAULT_HAND_PACE, SHOWDOWN_PACE_PROFILES } from '../shared/handPace.js'
 import {
   SHOWDOWN_INTERACT_STOP_MS,
@@ -232,6 +232,10 @@ function stopSig(stops) {
   assert.ok(!made.cards.includes('2c'))
   assert.ok(!made.cards.includes('3d'))
 }
+{
+  const made = bestHand(['As', 'Ad', 'Kc', 'Kd', '2h', '7s', '9c'])
+  assert.equal(formatShowdownHandLabel(made), '两对')
+}
 
 // --- lab scenarios produce expected stop shapes ---
 {
@@ -283,6 +287,14 @@ for (const id of ['three-chop', 'side-pots', 'odd-chop']) {
   const open = three.game.result.lineup.map((r) => r.seat)
   const winners = collectChipWinnerSeats(three.game.result)
   assert.equal(stopSig(buildHudShowdownStops({ openSeats: open, winnerSeats: winners })), 'I:0|I:2|I:4|R:6')
+}
+{
+  const stops = buildHudShowdownStops({
+    openSeats: [0, 2, 4],
+    winnerSeats: [0, 2, 4],
+    handRanks: new Map([[0, 40], [2, 90], [4, 60]]),
+  })
+  assert.equal(stopSig(stops), 'I:2|I:4|I:0')
 }
 {
   const side = scenarioById('side-pots').build(1)
