@@ -2,14 +2,13 @@
   "id": "/",
   "name": "德州扑克",
   "short_name": "德州扑克",
-  "description": "",
+  "description": "德州扑克在线对局",
   "lang": "zh-CN",
   "start_url": "/",
   "scope": "/",
-  "display": "standalone",
+  "display": "browser",
   "background_color": "#101c16",
   "theme_color": "#101c16",
-  "orientation": "any",
   "icons": [
     {
       "src": "/chn.png",
