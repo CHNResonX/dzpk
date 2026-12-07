@@ -23,6 +23,20 @@ watch(
 const callAllIn = computed(() => !props.legal.canCheck && props.legal.toCall >= props.stack)
 const raiseIsAllIn = computed(() => raiseTo.value >= props.legal.maxRaiseTo)
 const raiseVerb = computed(() => (props.legal.isBet ? '下注' : '加注到'))
+const quickRaises = computed(() => {
+  if (!canShowRaise.value) return []
+  const call = props.legal.toCall
+  const potAfterCall = Math.max(0, props.pot + call)
+  const base = props.legal.currentBet + call
+  return [
+    { id: 'half-pot', label: '半池', amount: base + Math.round(potAfterCall / 2) },
+    { id: 'pot', label: '底池', amount: base + potAfterCall },
+    { id: 'double-pot', label: '2倍池', amount: base + potAfterCall * 2 },
+  ].map((item) => ({
+    ...item,
+    amount: Math.min(props.legal.maxRaiseTo, Math.max(props.legal.minRaiseTo, item.amount)),
+  }))
+})
 const sliderStep = computed(() =>
   Math.max(1, Math.round((props.legal.maxRaiseTo - props.legal.minRaiseTo) / 100)),
 )
@@ -109,6 +123,12 @@ function confirm() {
   }
 }
 
+function quickRaise(amount) {
+  unlockSpeech()
+  if (amount >= props.legal.maxRaiseTo) emit('act', { type: 'allin' })
+  else emit('act', { type: 'raise', amount })
+}
+
 function onKey(event) {
   const tag = event.target?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) return
@@ -183,11 +203,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         />
       </div>
     </div>
+    <div v-if="quickRaises.length" class="quick-raises" aria-label="快捷下注额度">
+      <button
+        v-for="item in quickRaises"
+        :key="item.id"
+        type="button"
+        @click="quickRaise(item.amount)"
+      >
+        {{ item.label }} {{ formatChipValue(item.amount) }}
+      </button>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .action-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: max-content;
   max-width: min(720px, calc(100vw - 24px));
   padding: 6px;
@@ -195,6 +228,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   border-radius: 12px;
   background: rgba(8, 12, 10, 0.82);
   pointer-events: auto;
+}
+
+.quick-raises {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick-raises button {
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid rgba(226, 191, 114, 0.28);
+  border-radius: 8px;
+  background: rgba(226, 191, 114, 0.08);
+  color: #f4e7c3;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.quick-raises button:hover {
+  background: rgba(226, 191, 114, 0.18);
 }
 
 .row {
@@ -295,7 +350,7 @@ button.focused {
 @media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   .action-bar {
     max-width: min(560px, calc(100vw - 16px));
-    height: 36px;
+    height: auto;
     padding: 0;
     border: 0;
     border-radius: 0;
@@ -306,7 +361,7 @@ button.focused {
   }
 
   .row {
-    height: 100%;
+    min-height: 36px;
     gap: 5px;
     align-items: stretch;
   }
@@ -327,6 +382,24 @@ button.focused {
     box-sizing: border-box;
     /* Default solid for check / call */
     background: #3a4550;
+  }
+
+  .quick-raises {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: calc(100vw - 16px);
+    scrollbar-width: none;
+  }
+
+  .quick-raises::-webkit-scrollbar {
+    display: none;
+  }
+
+  .quick-raises button {
+    flex: 0 0 auto;
+    min-height: 30px;
+    padding: 0 9px;
+    font-size: 12px;
   }
 
   .row > button:hover:not(:disabled) {

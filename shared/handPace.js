@@ -6,15 +6,14 @@
  * - lookMs → still driven by holeAnimBudget / 咪牌
  * - actionGapMs → camera follow stays on its own path
  *
- * showdownReadMs is a floor for the post-showdown next-hand wait; live also
- * stretches that wait so the client showdown tour can visit every open hand.
+ * Live next-hand timing follows the client showdown tour; no fixed read floor.
  */
 
 /** Chip-winner / board-interact beat — time to read the made hand. */
-export const SHOWDOWN_INTERACT_STOP_MS = 2500
+export const SHOWDOWN_INTERACT_STOP_MS = 1400
 
 /** Rest-group reveal beat (HUD together, no board interact). */
-export const SHOWDOWN_REST_STOP_MS = 1500
+export const SHOWDOWN_REST_STOP_MS = 800
 
 /**
  * @deprecated Prefer SHOWDOWN_INTERACT_STOP_MS. Kept as alias for older imports.
@@ -23,8 +22,8 @@ export const SHOWDOWN_REST_STOP_MS = 1500
  */
 export const SHOWDOWN_TOUR_STOP_MS = SHOWDOWN_INTERACT_STOP_MS
 
-/** Extra cushion after the last tour stop before auto-deal (server). */
-export const SHOWDOWN_TOUR_TAIL_MS = 1200
+/** Small network/UI cushion after the client tour before auto-deal. */
+export const SHOWDOWN_TOUR_TAIL_MS = 250
 
 /**
  * Client-aligned tour duration estimate for next-hand wait.
@@ -46,9 +45,9 @@ export const DEFAULT_HAND_PACE = Object.freeze({
   streetLingerMs: 2000,
   runoutLingerMs: 1000,
   showdownLingerMs: 900,
-  /** Floor for post-showdown wait; live also stretches to cover the full tour. */
-  showdownReadMs: 14000,
-  betweenHandsMs: 1200,
+  /** Legacy lab preview value; live next-hand timing is driven by the tour. */
+  showdownReadMs: 0,
+  betweenHandsMs: 0,
   actionGapMs: 1600,
   botThinkMinMs: 900,
   botThinkMaxMs: 2200,

@@ -79,12 +79,12 @@ function showdownTourBeatCounts(room) {
   return { interact: openIds.length, rest: 0 }
 }
 
-/** Wait long enough for the client tour (interact + rest timings + tail). */
+/** Follow the client tour duration; only retain a short sync cushion. */
 function showdownNextHandDelay(room) {
   const { interact, rest } = showdownTourBeatCounts(room)
   const tourMs =
     interact + rest > 0 ? estimateShowdownTourMs(interact, rest) : 0
-  return Math.max(HAND_PACE.showdownReadMs, tourMs)
+  return tourMs
 }
 
 function loadPeekAnimFromLab() {
