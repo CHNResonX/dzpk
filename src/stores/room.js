@@ -7,6 +7,7 @@ import { useAuthStore } from './auth.js'
 const PLAYER_ID_KEY = 'dzpk.playerId'
 const RECONNECT_DELAY_MS = 1200
 const RECONNECT_MAX_MS = 10000
+const ROOM_SYNC_TIMEOUT_MS = 10000
 const ERROR_VISIBLE_MS = 3000
 const REPLACED_CLOSE_CODE = 4000
 const ROOM_CLOSED_CODE = 4001
@@ -89,6 +90,7 @@ export const useRoomStore = defineStore('room', () => {
   let opening = null
   let pendingJoin = null
   let reconnectTimer = null
+  let syncWatchdogTimer = null
   let errorTimer = null
   let reconnectingNow = false
   let forceReconnectPending = false
@@ -144,7 +146,7 @@ export const useRoomStore = defineStore('room', () => {
         roomCode.value = message.code
         playerId.value = message.playerId
         writeRoomPlayerId(message.code, message.playerId)
-        reconnectAttempt.value = 0
+        if (!stayInRoom.value) reconnectAttempt.value = 0
         pendingJoin?.resolve(message.code)
         pendingJoin = null
         if (wantPresence) announcePresence()
@@ -174,6 +176,8 @@ export const useRoomStore = defineStore('room', () => {
         }
         break
       case 'state':
+        clearTimeout(syncWatchdogTimer)
+        syncWatchdogTimer = null
         clockOffset.value = message.state.serverNow - Date.now()
         room.value = message.state
         syncing.value = false
@@ -218,6 +222,8 @@ export const useRoomStore = defineStore('room', () => {
     stayInRoom.value = false
     syncing.value = false
     clearTimeout(reconnectTimer)
+    clearTimeout(syncWatchdogTimer)
+    syncWatchdogTimer = null
     roomClosedReason.value = String(reason || '这张牌桌已被关闭')
     room.value = null
     roomCode.value = ''
@@ -406,7 +412,20 @@ export const useRoomStore = defineStore('room', () => {
       const id = readRoomPlayerId(code) || playerId.value
       syncing.value = true
       await new Promise((resolve, reject) => {
-        pendingJoin = { resolve, reject }
+        const request = { resolve: null, reject: null }
+        const timer = setTimeout(() => {
+          if (pendingJoin === request) pendingJoin = null
+          reject(new Error('牌桌同步超时'))
+        }, ROOM_SYNC_TIMEOUT_MS)
+        request.resolve = (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        }
+        request.reject = (error) => {
+          clearTimeout(timer)
+          reject(error)
+        }
+        pendingJoin = request
         send({
           type: 'join',
           code,
@@ -415,8 +434,13 @@ export const useRoomStore = defineStore('room', () => {
           token: authToken(),
         })
       })
-      reconnectAttempt.value = 0
       connection.value = 'open'
+      clearTimeout(syncWatchdogTimer)
+      syncWatchdogTimer = setTimeout(() => {
+        if (stayInRoom.value && syncing.value && socket?.readyState === WebSocket.OPEN) {
+          socket.close(4005, 'room state sync timeout')
+        }
+      }, ROOM_SYNC_TIMEOUT_MS)
       // syncing clears when the next room state arrives.
     } catch {
       if (stayInRoom.value || wantPresence) scheduleReconnect()
@@ -500,6 +524,8 @@ export const useRoomStore = defineStore('room', () => {
     stayInRoom.value = false
     syncing.value = false
     clearTimeout(reconnectTimer)
+    clearTimeout(syncWatchdogTimer)
+    syncWatchdogTimer = null
     if (roomCode.value && socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'leave' }))
     }

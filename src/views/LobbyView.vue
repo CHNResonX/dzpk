@@ -144,6 +144,10 @@ onMounted(async () => {
   phoneUiMq.addEventListener?.('change', syncPhoneUi)
   phoneUiMq.addListener?.(syncPhoneUi)
 
+  if (route.query.reconnectFailed === '1') {
+    error.value = '连续重连 5 次未成功，已返回大厅。网络恢复后可重新进入牌桌。'
+  }
+
   await auth.refreshMe()
   if (auth.user?.displayName) name.value = auth.user.displayName
   trackVisit({ path: '/', token: auth.token }).catch(() => {})

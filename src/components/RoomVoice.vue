@@ -304,8 +304,12 @@ onBeforeUnmount(clearVoice)
 }
 
 .room-voice button {
+  box-sizing: border-box;
+  width: 56px;
+  min-width: 56px;
+  height: 42px;
   min-height: 36px;
-  padding: 0 12px;
+  padding: 4px;
   border: 1px solid var(--brand-outline, #7896a5);
   border-radius: 10px;
   background: var(--brand-info-surface, #173d59);
@@ -318,10 +322,6 @@ onBeforeUnmount(clearVoice)
 
 .room-voice button:hover:not(:disabled) {
   background: var(--brand-info-hover, #245473);
-}
-
-.room-voice.is-live .voice-toggle {
-  border-color: var(--gold, #e8c979);
 }
 
 .voice-status {

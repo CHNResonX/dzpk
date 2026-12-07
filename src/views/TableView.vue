@@ -66,6 +66,7 @@ const exchangeCount = ref(1);
 const B_LONG_MS = 420;
 let bKeyTimer = null;
 let bLongFired = false;
+let reconnectLimitHandled = false;
 /** Spectator camera seat; null = free bird's-eye. */
 const watchSeat = ref(null);
 const phoneLandscape = ref(false);
@@ -380,6 +381,25 @@ function pushToScene() {
 }
 
 watch(room, pushToScene);
+
+watch(
+  () => store.reconnectAttempt,
+  (attempt) => {
+    if (
+      reconnectLimitHandled ||
+      attempt < 5 ||
+      !room.value
+    ) return;
+    reconnectLimitHandled = true;
+    const failedRoomCode = code.value;
+    store.leaveRoom();
+    router.replace({
+      name: "lobby",
+      query: { code: failedRoomCode, reconnectFailed: "1" },
+    });
+  },
+  { immediate: true },
+);
 
 watch(
   () => store.chipPlayEvent,
