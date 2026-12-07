@@ -24,6 +24,7 @@ const gridApron = [
   ['D', 'E', 'F'],
 ]
 const gridFront = [
+  ['M', 'N', 'O'],
   ['J', 'K', 'L'],
   ['G', 'H', 'I'],
 ]
@@ -164,7 +165,7 @@ onUnmounted(() => {
         <p class="hint">
           最多 4 格，左右或上下相连（含跨金线），同一格可再点一次加重，不同物件也能占同一格。
           格子是相对座位的，写在 5 号上会同步到其余座位；上面 1–9 用来换视角看效果。D 钮 =
-          Dealer button。D–F 靠自己，A–C 靠金线；G–I 金线外近侧，J–L 更靠底池。
+          Dealer button。D–F 靠自己，A–C 靠金线；G–I 金线外近侧，J–L 更靠底池，M–O 是新增的底池侧行。
         </p>
 
         <div class="row seats">
@@ -179,7 +180,7 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <p class="label">前方 J–L / G–I</p>
+        <p class="label">前方 M–O / J–L / G–I</p>
         <div v-for="(row, ri) in gridFront" :key="'f' + ri" class="grid-row">
           <button
             v-for="id in row"

@@ -755,21 +755,18 @@ function dealManual() {
         <span class="short">牌桌:</span>
       </span>
       <strong class="room-code">{{ code }}</strong>
-      <button
-        type="button"
-        class="icon-btn room-copy"
-        style="
-          background: none;
-          border: none;
-          padding: 0;
-          margin: 0;
-        "
+      <div
+        class="room-copy"
+        role="button"
+        tabindex="0"
         aria-label="复制牌桌编号"
         title="复制牌桌编号"
         @click="copyInvite"
+        @keydown.enter.prevent="copyInvite"
+        @keydown.space.prevent="copyInvite"
       >
         <span class="toolbar-icon toolbar-icon-copy" aria-hidden="true"></span>
-      </button>
+      </div>
     </div>
     <button
       v-if="room"
@@ -1555,11 +1552,15 @@ function dealManual() {
 }
 
 .room-copy {
+  display: grid;
+  place-items: center;
   width: 34px;
   height: 34px;
   min-width: 34px;
   min-height: 34px;
   padding: 0;
+  cursor: pointer;
+  user-select: none;
   transform: translateX(-18px);
 }
 

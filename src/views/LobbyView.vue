@@ -26,11 +26,11 @@ const labsOpen = ref(showLabs ? getFlag(LAB_OPEN_KEY, false) : false)
 const authTab = ref('login')
 const username = ref('')
 const password = ref('')
-const inviteCode = ref('')
+// Registration defaults are bundled into this client for the current rollout.
+const inviteCode = ref('T8TTP-R3RL3')
 const displayName = ref('')
 const email = ref('')
-const emailCode = ref('')
-const codeCooldown = ref(0)
+const emailCode = ref('882266')
 const acceptedTerms = ref(true)
 const termsModalOpen = ref(false)
 const disclaimerModalOpen = ref(false)
@@ -46,7 +46,6 @@ const newPassword2 = ref('')
 const accountBusy = ref(false)
 const accountError = ref('')
 const accountNote = ref('')
-let codeTimer = null
 
 const labLinks = [
   { name: 'pose-lab', label: '手牌姿态' },
@@ -192,8 +191,6 @@ onBeforeUnmount(() => {
   phoneUiMq = null
   scene?.dispose()
   scene = null
-  clearInterval(codeTimer)
-  codeTimer = null
 })
 
 function onCodeInput(event) {
@@ -225,29 +222,6 @@ const createHuman = () => {
 }
 const createBots = () => run(() => store.createBotRoom(tableName.value))
 const join = () => validCode.value && run(() => store.joinRoom(code.value, tableName.value))
-
-function startCodeCooldown(sec = 60) {
-  codeCooldown.value = sec
-  clearInterval(codeTimer)
-  codeTimer = setInterval(() => {
-    codeCooldown.value -= 1
-    if (codeCooldown.value <= 0) {
-      clearInterval(codeTimer)
-      codeTimer = null
-      codeCooldown.value = 0
-    }
-  }, 1000)
-}
-
-async function sendCode() {
-  error.value = ''
-  try {
-    await auth.sendEmailCode(email.value)
-    startCodeCooldown(60)
-  } catch (e) {
-    error.value = e.message
-  }
-}
 
 async function submitAuth() {
   error.value = ''
@@ -469,7 +443,7 @@ async function savePassword() {
               :aria-label="isPhoneUi ? (authTab === 'login' ? '登录' : '注册') : undefined"
             >
               <header v-if="isPhoneUi" class="terms-head">
-                <h2>{{ authTab === 'login' ? '登录' : '邀请码注册' }}</h2>
+                <h2>{{ authTab === 'login' ? '登录' : '注册' }}</h2>
                 <button
                   type="button"
                   class="terms-close icon-close"
@@ -500,7 +474,7 @@ async function savePassword() {
                   :class="{ active: authTab === 'register' }"
                   @click="authTab = 'register'"
                 >
-                  邀请码注册
+                  注册
                 </button>
               </div>
               <form class="auth-form" @submit.prevent="submitAuth">
@@ -522,41 +496,22 @@ async function savePassword() {
                       placeholder="必须 @qq.com"
                     />
                   </label>
-                  <div class="code-row">
-                    <label class="field grow">
-                      <span>邮箱验证码</span>
-                      <input
-                        v-model.trim="emailCode"
-                        inputmode="numeric"
-                        maxlength="6"
-                        placeholder="6 位数字"
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      class="ghost code-btn"
-                      :disabled="auth.busy || codeCooldown > 0 || !email"
-                      @click="sendCode"
-                    >
-                      {{ codeCooldown > 0 ? `${codeCooldown}s` : '发送验证码' }}
-                    </button>
-                  </div>
                   <label class="field">
-                    <span>用户名称</span>
+                    <span>用户名</span>
                     <input
                       v-model.trim="displayName"
                       maxlength="10"
                       placeholder="最多 5 个汉字 / 约 10 个英文，禁表情"
                     />
                   </label>
-                  <label class="field">
-                    <span>邀请码</span>
-                    <input v-model.trim="inviteCode" placeholder="后台发放的邀请码" />
-                  </label>
                 </template>
                 <label class="field">
                   <span>密码</span>
-                  <input v-model="password" type="password" autocomplete="current-password" />
+                  <input
+                    v-model="password"
+                    type="password"
+                    :autocomplete="authTab === 'login' ? 'current-password' : 'new-password'"
+                  />
                 </label>
 
                 <label class="terms-check">

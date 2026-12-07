@@ -76,7 +76,7 @@ function disposeMarkerTree(root) {
 }
 
 /**
- * Lab: paint A–I seat cells, assign hole/stack/bet/button/hourglass
+ * Lab: paint A–O seat cells, assign hole/stack/bet/button/hourglass
  * to one cell or two consecutive cells.
  */
 export class SeatSlotLab {

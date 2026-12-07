@@ -11,7 +11,8 @@ import savedSeatSlots from './poseLab/saved-seat-slots.json'
 /**
  * Player-view grid on each seat (facing the table centre):
  *
- *        J   K   L     ← 更前方（朝底池）
+ *        M   N   O     ← 新增最前方（朝底池）
+ *        J   K   L
  *        G   H   I     ← 前方（金线外近侧）
  *     ─ ─ ─ gold ─ ─ ─
  *        A   B   C     ← apron inner (near gold)
@@ -23,9 +24,9 @@ import savedSeatSlots from './poseLab/saved-seat-slots.json'
  * (weights the centre) and may be shared with another item.
  */
 
-export const SLOT_IDS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L']
+export const SLOT_IDS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O']
 
-/** @type {Record<string, { band: 'apron' | 'front', row: 0 | 1, col: 0 | 1 | 2, label: string }>} */
+/** @type {Record<string, { band: 'apron' | 'front', row: 0 | 1 | 2, col: 0 | 1 | 2, label: string }>} */
 export const SLOT_META = {
   A: { band: 'apron', row: 1, col: 0, label: '围裙内·左' },
   B: { band: 'apron', row: 1, col: 1, label: '围裙内·中' },
@@ -39,20 +40,23 @@ export const SLOT_META = {
   J: { band: 'front', row: 1, col: 0, label: '前方远·左' },
   K: { band: 'front', row: 1, col: 1, label: '前方远·中' },
   L: { band: 'front', row: 1, col: 2, label: '前方远·右' },
+  M: { band: 'front', row: 2, col: 0, label: '底池侧·左' },
+  N: { band: 'front', row: 2, col: 1, label: '底池侧·中' },
+  O: { band: 'front', row: 2, col: 2, label: '底池侧·右' },
 }
 
 /** Placeable items on a seat. */
 export const SLOT_ITEMS = [
   { id: 'hole', label: '手牌', hint: '1～4 格，可上下连，可重复' },
   { id: 'stack', label: '剩余筹码', hint: '靠自己一侧' },
-  { id: 'bet', label: '下注筹码', hint: '靠近金线 / 前方' },
+  { id: 'bet', label: '下注筹码', hint: '底池侧 M–O 行' },
   { id: 'play', label: '筹码动画', hint: '洗筹码落点，单格即可' },
   { id: 'button', label: '庄家钮 (D)', hint: 'Dealer button，标本圈庄家；单格即可' },
   { id: 'hourglass', label: '沙漏', hint: '单格即可' },
 ]
 
-/** How far past the gold line the front band extends (× apron depth). Two front rows. */
-export const FRONT_DEPTH_SHARE = 1.2
+/** How far past the gold line the front band extends (× apron depth). Three front rows. */
+export const FRONT_DEPTH_SHARE = 1.8
 
 /**
  * Default assignments — overwritten by saved-seat-slots.json / lab.
@@ -61,7 +65,7 @@ export const FRONT_DEPTH_SHARE = 1.2
 export const DEFAULT_SLOT_ASSIGN = {
   hole: ['B', 'C', 'H', 'I'],
   stack: ['B', 'E', 'D', 'A'],
-  bet: ['H', 'H', 'K'],
+  bet: ['M', 'N', 'O'],
   play: ['F'],
   button: ['L', 'I'],
   hourglass: ['J', 'G'],
@@ -98,7 +102,7 @@ export function resetSlotAssign() {
 }
 
 /**
- * Visual row from the player outward: D–F, A–C, G–I, J–L.
+ * Visual row from the player outward: D–F, A–C, G–I, J–L, M–O.
  * Apron row 0 is nearest the player.
  */
 function visualRow(meta) {
@@ -153,8 +157,8 @@ function slotDepthRange(meta, apronDepth, frontDepth) {
     const d0 = meta.row * rowH
     return { d0, d1: d0 + rowH }
   }
-  // Front: row 0 = near gold (G–I), row 1 = farther toward pot (J–L).
-  const rowH = frontDepth / 2
+  // Front: row 0 = near gold (G–I), row 1 = J–L, row 2 = farther toward pot (M–O).
+  const rowH = frontDepth / 3
   const d0 = apronDepth + meta.row * rowH
   return { d0, d1: d0 + rowH }
 }
