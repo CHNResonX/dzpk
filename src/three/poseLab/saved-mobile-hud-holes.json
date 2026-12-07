@@ -1,0 +1,16 @@
+{
+  "kind": "dzpk-hud-holes",
+  "version": 1,
+  "note": "Mobile-only HUD hole offsets relative to the tuned nameplate. +X right, +Y up, +Z toward table.",
+  "seats": [
+    { "index": 0, "x": -0.08, "y": 0.26, "z": -0.16 },
+    { "index": 1, "x": -0.2, "y": 0.2, "z": -0.02 },
+    { "index": 2, "x": 0.02, "y": 0.28, "z": 0.16 },
+    { "index": 3, "x": 0.08, "y": 0.24, "z": 0.12 },
+    { "index": 4, "x": 0, "y": 0.24, "z": 0.12 },
+    { "index": 5, "x": -0.06, "y": 0.26, "z": 0.1 },
+    { "index": 6, "x": 0, "y": 0.26, "z": 0.12 },
+    { "index": 7, "x": 0.14, "y": 0.24, "z": 0 },
+    { "index": 8, "x": 0.06, "y": 0.26, "z": -0.14 }
+  ]
+}

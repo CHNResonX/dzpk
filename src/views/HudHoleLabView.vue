@@ -7,11 +7,13 @@ import {
   exportHudHoleOffsetsJSON,
   getAllHudHoleOffsets,
   getHudHoleOffset,
+  isMobileHudHoleLayout,
   replaceHudHoleOffsets,
   resetHudHoleOffsets,
   setHudHoleOffset,
 } from '../three/hudHoleOffsets.js'
 import savedHudHoles from '../three/poseLab/saved-hud-holes.json'
+import savedMobileHudHoles from '../three/poseLab/saved-mobile-hud-holes.json'
 import { PokerScene } from '../three/PokerScene.js'
 
 const router = useRouter()
@@ -164,7 +166,10 @@ async function copyJson() {
   preview.value = text
   try {
     await navigator.clipboard.writeText(text)
-    note.value = '已复制。覆盖 src/three/poseLab/saved-hud-holes.json 后发给我，或直接贴回聊天。'
+    const file = isMobileHudHoleLayout()
+      ? 'src/three/poseLab/saved-mobile-hud-holes.json'
+      : 'src/three/poseLab/saved-hud-holes.json'
+    note.value = `已复制。覆盖 ${file} 后发给我，或直接贴回聊天。`
   } catch {
     note.value = '复制失败，请选中下方 JSON 手动复制。'
   }
@@ -217,7 +222,7 @@ watch([offsetX, offsetY, offsetZ], () => {
 onMounted(() => {
   // After a paste into saved-hud-holes.json, stale drafts hide mirrored 6–9 —
   // always take the repo file, then re-seed the draft so further tweaks still persist.
-  replaceHudHoleOffsets(savedHudHoles)
+  replaceHudHoleOffsets(isMobileHudHoleLayout() ? savedMobileHudHoles : savedHudHoles)
   setJson(PrefKey.hudHoleLab, { seats: getAllHudHoleOffsets() })
 
   scene = new PokerScene(stageEl.value, { showAllHudHoles: true })

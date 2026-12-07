@@ -7,6 +7,7 @@
 import { SEAT_COUNT } from '../../shared/cards.js'
 import { getNameplateOffset } from './nameplateOffsets.js'
 import saved from './poseLab/saved-hud-holes.json'
+import savedMobile from './poseLab/saved-mobile-hud-holes.json'
 
 /** Fallback when a seat has no saved offset (lab / import). */
 function emptyOffset() {
@@ -33,12 +34,26 @@ function seatsFromSaved(doc) {
 }
 
 let seats = seatsFromSaved(saved)
+let mobileSeats = seatsFromSaved(savedMobile)
 const listeners = new Set()
+
+/** Same breakpoint as table mobile chrome. */
+const MOBILE_TABLE_MQ =
+  '(max-width: 760px), ((orientation: landscape) and (max-height: 520px))'
+
+export function isMobileHudHoleLayout() {
+  if (typeof window === 'undefined' || !window.matchMedia) return false
+  return window.matchMedia(MOBILE_TABLE_MQ).matches
+}
+
+function activeSeats() {
+  return isMobileHudHoleLayout() ? mobileSeats : seats
+}
 
 function notify() {
   for (const fn of listeners) {
     try {
-      fn(seats)
+      fn(activeSeats())
     } catch {
       // ignore
     }
@@ -51,42 +66,50 @@ export function onHudHoleOffsetsChange(fn) {
 }
 
 export function getHudHoleOffset(index) {
-  const seat = seats[index]
+  const seat = activeSeats()[index]
   return seat ? { x: seat.x, y: seat.y, z: seat.z } : emptyOffset()
 }
 
 export function getAllHudHoleOffsets() {
-  return seats.map((s) => ({ ...s }))
+  return activeSeats().map((s) => ({ ...s }))
 }
 
 export function setHudHoleOffset(index, partial = {}) {
   if (index < 0 || index >= SEAT_COUNT) return getHudHoleOffset(index)
-  const next = normalizeSeat({ ...seats[index], ...partial }, index)
-  seats = seats.map((s, i) => (i === index ? next : s))
+  const current = activeSeats()
+  const next = normalizeSeat({ ...current[index], ...partial }, index)
+  const updated = current.map((s, i) => (i === index ? next : s))
+  if (isMobileHudHoleLayout()) mobileSeats = updated
+  else seats = updated
   notify()
   return { x: next.x, y: next.y, z: next.z }
 }
 
 export function replaceHudHoleOffsets(docOrSeats) {
-  if (Array.isArray(docOrSeats)) seats = seatsFromSaved({ seats: docOrSeats })
-  else seats = seatsFromSaved(docOrSeats)
+  const updated = Array.isArray(docOrSeats)
+    ? seatsFromSaved({ seats: docOrSeats })
+    : seatsFromSaved(docOrSeats)
+  if (isMobileHudHoleLayout()) mobileSeats = updated
+  else seats = updated
   notify()
   return getAllHudHoleOffsets()
 }
 
 export function resetHudHoleOffsets() {
-  seats = seatsFromSaved(saved)
+  if (isMobileHudHoleLayout()) mobileSeats = seatsFromSaved(savedMobile)
+  else seats = seatsFromSaved(saved)
   notify()
   return getAllHudHoleOffsets()
 }
 
 export function exportHudHoleOffsetsJSON() {
+  const mobile = isMobileHudHoleLayout()
   return JSON.stringify(
     {
       kind: 'dzpk-hud-holes',
       version: 1,
-      note: 'Offsets relative to the tuned nameplate (nameplate offset already applied). +X right, +Y up, +Z toward table.',
-      seats: seats.map((s) => ({
+      note: `${mobile ? 'Mobile-only ' : ''}offsets relative to the tuned nameplate (nameplate offset already applied). +X right, +Y up, +Z toward table.`,
+      seats: activeSeats().map((s) => ({
         index: s.index,
         x: Math.round(s.x * 1000) / 1000,
         y: Math.round(s.y * 1000) / 1000,
@@ -98,15 +121,11 @@ export function exportHudHoleOffsetsJSON() {
   )
 }
 
-/** Same breakpoint as table mobile chrome — lift holes away from compact nameplates. */
-const MOBILE_TABLE_MQ =
-  '(max-width: 760px), ((orientation: landscape) and (max-height: 520px))'
 /** Small extra vertical gap on phone; keep all lab-tuned x/y/z offsets active. */
 const MOBILE_HUD_HOLE_EXTRA_Y = 0.08
 
 function mobileHudHoleExtraY() {
-  if (typeof window === 'undefined' || !window.matchMedia) return 0
-  return window.matchMedia(MOBILE_TABLE_MQ).matches ? MOBILE_HUD_HOLE_EXTRA_Y : 0
+  return isMobileHudHoleLayout() ? MOBILE_HUD_HOLE_EXTRA_Y : 0
 }
 
 /**
