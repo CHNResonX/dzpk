@@ -14,6 +14,7 @@ import {
   GameError,
   HAND_PACE,
   estimateShowdownTourMs,
+  normalizeShowdownPace,
   act,
   clearStreetLinger,
   continueAfterStreetLinger,
@@ -83,7 +84,9 @@ function showdownTourBeatCounts(room) {
 function showdownNextHandDelay(room) {
   const { interact, rest } = showdownTourBeatCounts(room)
   const tourMs =
-    interact + rest > 0 ? estimateShowdownTourMs(interact, rest) : 0
+    interact + rest > 0
+      ? estimateShowdownTourMs(interact, rest, room.config?.showdownPace)
+      : 0
   return tourMs
 }
 
@@ -708,6 +711,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   function trySkipShowdownWait(room) {
     if (room.hand.stage !== 'showdown') return false
     if (!room.nextHandAt && !room.nextHandWaiting) return false
+    // Ready signals never cut short the read tour; they only skip manual waiting afterward.
+    if (room.nextHandAt && Date.now() < room.nextHandAt) return false
     const needed = humansWaitingNext(room)
     // No seated humans (all AI / spectators only): never skip on audience ready —
     // the showdown timer deals on its own.
@@ -737,7 +742,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   function setConfig(room, patch = {}) {
-    if (isHandLive(room.hand)) throw new RoomError('这手牌打完才能改设置')
+    if (isHandLive(room.hand) || room.hand.stage === 'showdown') {
+      throw new RoomError('本手结算展示结束后才能改设置')
+    }
     const next = { ...room.config }
     if (patch.smallBlind != null) next.smallBlind = clampInt(patch.smallBlind, 1000, 50000)
     if (patch.bigBlind != null) next.bigBlind = clampInt(patch.bigBlind, next.smallBlind * 2, 100000)
@@ -745,6 +752,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (patch.plaqueValue != null) next.plaqueValue = normalizePlaqueValue(patch.plaqueValue)
     if (patch.actionSeconds != null) next.actionSeconds = clampInt(patch.actionSeconds, 15, 120)
     if (patch.timeBankSeconds != null) next.timeBankSeconds = clampInt(patch.timeBankSeconds, 0, 300)
+    if (patch.showdownPace != null) next.showdownPace = normalizeShowdownPace(patch.showdownPace)
     if (patch.autoDeal != null) next.autoDeal = Boolean(patch.autoDeal)
     if (patch.autoReady != null) next.autoReady = Boolean(patch.autoReady)
     if (next.bigBlind < next.smallBlind * 2) next.bigBlind = next.smallBlind * 2

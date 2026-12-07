@@ -4,10 +4,11 @@
  */
 import assert from 'node:assert/strict'
 import { bestHand, topKickerCards, playsTheBoard } from '../shared/handEval.js'
-import { DEFAULT_HAND_PACE, SHOWDOWN_TOUR_TAIL_MS } from '../shared/handPace.js'
+import { DEFAULT_HAND_PACE, SHOWDOWN_PACE_PROFILES } from '../shared/handPace.js'
 import {
   SHOWDOWN_INTERACT_STOP_MS,
   SHOWDOWN_REST_STOP_MS,
+  DEFAULT_SHOWDOWN_PACE,
   allocateIntegerPotShares,
   armShowdownPendingFromResult,
   buildHudShowdownStops,
@@ -33,7 +34,10 @@ function stopSig(stops) {
     winnerSeats: [4],
   })
   assert.equal(stopSig(stops), 'I:4|R:0+2+6')
-  assert.equal(clientTourDurationMs(stops), SHOWDOWN_INTERACT_STOP_MS + SHOWDOWN_REST_STOP_MS)
+  assert.equal(
+    clientTourDurationMs(stops, 'fast'),
+    SHOWDOWN_INTERACT_STOP_MS + SHOWDOWN_REST_STOP_MS,
+  )
 }
 
 // --- two-way chop + rest ---
@@ -153,8 +157,11 @@ function stopSig(stops) {
 // --- server wait vs client body ---
 {
   const one = buildHudShowdownStops({ openSeats: [4], winnerSeats: [4] })
-  assert.equal(clientTourDurationMs(one), SHOWDOWN_INTERACT_STOP_MS)
-  assert.equal(serverShowdownWaitMs(one, floor), estimateShowdownTourMs(1, 0))
+  assert.equal(clientTourDurationMs(one, 'fast'), SHOWDOWN_INTERACT_STOP_MS)
+  assert.equal(
+    serverShowdownWaitMs(one, floor, 'fast'),
+    estimateShowdownTourMs(1, 0, 'fast'),
+  )
 
   const long = buildHudShowdownStops({
     openSeats: [0, 1, 2, 3, 4, 5, 6],
@@ -162,9 +169,16 @@ function stopSig(stops) {
   })
   const { interact, rest } = countShowdownTourBeats(long)
   assert.equal(rest, 1)
-  const wait = serverShowdownWaitMs(long, floor)
-  assert.equal(wait, estimateShowdownTourMs(interact, rest))
-  assert.equal(wait, clientTourDurationMs(long) + SHOWDOWN_TOUR_TAIL_MS)
+  const wait = serverShowdownWaitMs(long, floor, DEFAULT_SHOWDOWN_PACE)
+  const medium = SHOWDOWN_PACE_PROFILES[DEFAULT_SHOWDOWN_PACE]
+  assert.equal(wait, estimateShowdownTourMs(interact, rest, DEFAULT_SHOWDOWN_PACE))
+  assert.equal(wait, clientTourDurationMs(long, DEFAULT_SHOWDOWN_PACE) + medium.tailMs)
+
+  const single = buildHudShowdownStops({ openSeats: [4], winnerSeats: [4] })
+  const fastWait = serverShowdownWaitMs(single, 0, 'fast')
+  const mediumWait = serverShowdownWaitMs(single, 0, 'medium')
+  const slowWait = serverShowdownWaitMs(single, 0, 'slow')
+  assert.ok(fastWait < mediumWait && mediumWait < slowWait)
 }
 
 // --- pending idempotent flush ---

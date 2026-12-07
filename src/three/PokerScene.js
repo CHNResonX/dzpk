@@ -216,10 +216,10 @@ const SHOWDOWN_REST_TOSS_STAGGER_MS = 140
 const SHOWDOWN_REST_TOSS_STAGGER_MAX_MS = 560
 
 /** Which stop index the elapsed tour time is in (variable interact/rest lengths). */
-function showdownStopIndexAt(elapsedMs, stops) {
+function showdownStopIndexAt(elapsedMs, stops, pace) {
   let acc = 0
   for (let i = 0; i < stops.length; i += 1) {
-    const dur = showdownStopDurationMs(stops[i])
+    const dur = showdownStopDurationMs(stops[i], pace)
     if (elapsedMs < acc + dur) return i
     acc += dur
   }
@@ -4385,7 +4385,7 @@ export class PokerScene {
       this.showdownFocusStopKey = ''
     }
     const elapsed = performance.now() - this.showdownTourStart
-    const index = showdownStopIndexAt(elapsed, stops)
+    const index = showdownStopIndexAt(elapsed, stops, state.game?.showdownPace)
     if (index >= stops.length) {
       this.completeShowdownTour()
       return

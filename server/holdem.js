@@ -6,12 +6,14 @@ import { DEFAULT_PLAQUE_VALUE } from '../shared/chips.js'
 import { bestHand } from '../shared/handEval.js'
 import {
   DEFAULT_HAND_PACE,
+  DEFAULT_SHOWDOWN_PACE,
   SHOWDOWN_INTERACT_STOP_MS,
   SHOWDOWN_REST_STOP_MS,
   SHOWDOWN_TOUR_STOP_MS,
   SHOWDOWN_TOUR_TAIL_MS,
   estimateShowdownTourMs,
   normalizeHandPace,
+  normalizeShowdownPace,
 } from '../shared/handPace.js'
 export {
   SHOWDOWN_INTERACT_STOP_MS,
@@ -19,6 +21,7 @@ export {
   SHOWDOWN_TOUR_STOP_MS,
   SHOWDOWN_TOUR_TAIL_MS,
   estimateShowdownTourMs,
+  normalizeShowdownPace,
 }
 
 export class GameError extends Error {}
@@ -52,6 +55,8 @@ export const DEFAULT_CONFIG = {
   autoDeal: true,
   /** After showdown: true = deal when the wait ends; false = every human must ready. */
   autoReady: true,
+  /** Room-wide reveal pace shared by the server timer and all clients. */
+  showdownPace: DEFAULT_SHOWDOWN_PACE,
 }
 
 const NEXT_STREET = { preflop: 'flop', flop: 'turn', turn: 'river' }

@@ -9,11 +9,21 @@
  * Live next-hand timing follows the client showdown tour; no fixed read floor.
  */
 
-/** Chip-winner / board-interact beat — time to read the made hand. */
-export const SHOWDOWN_INTERACT_STOP_MS = 2600
+/** Room-wide showdown pacing: the server timer and every client use the same profile. */
+export const DEFAULT_SHOWDOWN_PACE = 'medium'
+export const SHOWDOWN_PACE_PROFILES = Object.freeze({
+  fast: Object.freeze({ interactMs: 2600, restMs: 1400, tailMs: 600 }),
+  medium: Object.freeze({ interactMs: 3600, restMs: 2000, tailMs: 700 }),
+  slow: Object.freeze({ interactMs: 4800, restMs: 2800, tailMs: 1000 }),
+})
 
-/** Rest-group reveal beat (HUD together, no board interact). */
-export const SHOWDOWN_REST_STOP_MS = 1400
+export function normalizeShowdownPace(value) {
+  return Object.hasOwn(SHOWDOWN_PACE_PROFILES, value) ? value : DEFAULT_SHOWDOWN_PACE
+}
+
+/** Fast-profile aliases retained for older imports and lab scenarios. */
+export const SHOWDOWN_INTERACT_STOP_MS = SHOWDOWN_PACE_PROFILES.fast.interactMs
+export const SHOWDOWN_REST_STOP_MS = SHOWDOWN_PACE_PROFILES.fast.restMs
 
 /**
  * @deprecated Prefer SHOWDOWN_INTERACT_STOP_MS. Kept as alias for older imports.
@@ -22,21 +32,26 @@ export const SHOWDOWN_REST_STOP_MS = 1400
  */
 export const SHOWDOWN_TOUR_STOP_MS = SHOWDOWN_INTERACT_STOP_MS
 
-/** Small network/UI cushion after the client tour before auto-deal. */
-export const SHOWDOWN_TOUR_TAIL_MS = 350
+/** Fast-profile cushion after client cleanup before auto-deal. */
+export const SHOWDOWN_TOUR_TAIL_MS = SHOWDOWN_PACE_PROFILES.fast.tailMs
 
 /**
  * Client-aligned tour duration estimate for next-hand wait.
  * @param {number} interactStopCount boardInteract beats
  * @param {number} restStopCount rest-group beats (0 or 1 in current design)
  */
-export function estimateShowdownTourMs(interactStopCount, restStopCount = 0) {
+export function estimateShowdownTourMs(
+  interactStopCount,
+  restStopCount = 0,
+  pace = DEFAULT_SHOWDOWN_PACE,
+) {
   const interact = Math.max(0, Number(interactStopCount) || 0)
   const rest = Math.max(0, Number(restStopCount) || 0)
+  const profile = SHOWDOWN_PACE_PROFILES[normalizeShowdownPace(pace)]
   return (
-    interact * SHOWDOWN_INTERACT_STOP_MS +
-    rest * SHOWDOWN_REST_STOP_MS +
-    SHOWDOWN_TOUR_TAIL_MS
+    interact * profile.interactMs +
+    rest * profile.restMs +
+    profile.tailMs
   )
 }
 

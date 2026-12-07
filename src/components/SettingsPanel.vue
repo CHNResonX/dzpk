@@ -31,6 +31,7 @@ const draft = reactive({
   plaqueValue: DEFAULT_PLAQUE_VALUE,
   actionSeconds: 30,
   timeBankSeconds: 60,
+  showdownPace: 'medium',
 })
 
 watch(
@@ -43,6 +44,7 @@ watch(
     draft.plaqueValue = cfg.plaqueValue ?? DEFAULT_PLAQUE_VALUE
     draft.actionSeconds = cfg.actionSeconds
     draft.timeBankSeconds = cfg.timeBankSeconds ?? 60
+    draft.showdownPace = cfg.showdownPace ?? 'medium'
   },
   { immediate: true, deep: true },
 )
@@ -56,9 +58,15 @@ const dirty = computed(
     draft.buyIn !== props.config.buyIn ||
     draft.plaqueValue !== (props.config.plaqueValue ?? DEFAULT_PLAQUE_VALUE) ||
     draft.actionSeconds !== props.config.actionSeconds ||
-    draft.timeBankSeconds !== (props.config.timeBankSeconds ?? 60),
+    draft.timeBankSeconds !== (props.config.timeBankSeconds ?? 60) ||
+    draft.showdownPace !== (props.config.showdownPace ?? 'medium'),
 )
 const tableLocked = computed(() => !props.canEdit || props.locked)
+const showdownPaceHint = computed(() => {
+  if (draft.showdownPace === 'fast') return '接近参考录像，通常约 5.5 秒后发下一手'
+  if (draft.showdownPace === 'slow') return '留足时间读牌，通常约 9.5 秒后发下一手'
+  return '推荐节奏，通常约 7.2 秒后发下一手'
+})
 
 function save() {
   if (tableLocked.value || !dirty.value) return
@@ -69,6 +77,7 @@ function save() {
     plaqueValue: Number(draft.plaqueValue),
     actionSeconds: Number(draft.actionSeconds),
     timeBankSeconds: Number(draft.timeBankSeconds),
+    showdownPace: draft.showdownPace,
   })
 }
 </script>
@@ -80,7 +89,7 @@ function save() {
       <header class="head">
         <div class="head-text">
           <h2>房间设置</h2>
-          <p v-if="locked" class="head-note">这手牌打完才能改盲注和买入</p>
+          <p v-if="locked" class="head-note">本手结算展示结束后才能修改牌桌参数</p>
           <p v-else-if="!canEdit" class="head-note">只有房主可以改牌桌参数</p>
         </div>
         <button type="button" class="ghost close" @click="emit('close')">关闭</button>
@@ -151,6 +160,15 @@ function save() {
                 :disabled="tableLocked"
               />
             </label>
+            <label class="field field-wide">
+              <span>摊牌节奏</span>
+              <select v-model="draft.showdownPace" :disabled="tableLocked">
+                <option value="fast">快 · 约 5.5 秒</option>
+                <option value="medium">中 · 约 7.2 秒</option>
+                <option value="slow">慢 · 约 9.5 秒</option>
+              </select>
+              <small class="pace-hint">{{ showdownPaceHint }}</small>
+            </label>
           </div>
           <p class="note">
             圆形筹码：1K 白 / 5K 粉 / 10K 蓝 / 50K 绿 / 100K 黑。时钟用完自动进时间银行，银行跨手保留。
@@ -188,7 +206,7 @@ function save() {
               <div class="row-text">
                 <p class="row-title">准备方式</p>
                 <p class="row-hint">
-                  {{ autoReady ? '自动准备：约 5 秒后开下一手' : '手动准备：在座真人点齐才开' }}
+                  {{ autoReady ? '自动准备：展示结束后自动开下一手' : '手动准备：在座真人点齐才开' }}
                 </p>
               </div>
               <button
@@ -367,6 +385,10 @@ h2 {
   grid-column: 1 / -1;
 }
 
+.field-wide {
+  grid-column: 1 / -1;
+}
+
 .field input,
 .field select {
   width: 100%;
@@ -382,6 +404,12 @@ h2 {
 .field input:disabled,
 .field select:disabled {
   opacity: 0.55;
+}
+
+.pace-hint {
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .note {

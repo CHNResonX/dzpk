@@ -728,7 +728,7 @@ function dealManual() {
       v-if="room && game"
       :open="settingsOpen"
       :can-edit="room.canControl"
-      :locked="handLive"
+      :locked="handLive || stage === 'showdown'"
       :config="game"
       :muted="muted"
       :learn-mode="learnMode"

@@ -5,10 +5,20 @@
 import {
   SHOWDOWN_INTERACT_STOP_MS,
   SHOWDOWN_REST_STOP_MS,
+  DEFAULT_SHOWDOWN_PACE,
+  SHOWDOWN_PACE_PROFILES,
+  normalizeShowdownPace,
   estimateShowdownTourMs,
 } from './handPace.js'
 
-export { SHOWDOWN_INTERACT_STOP_MS, SHOWDOWN_REST_STOP_MS, estimateShowdownTourMs }
+export {
+  SHOWDOWN_INTERACT_STOP_MS,
+  SHOWDOWN_REST_STOP_MS,
+  DEFAULT_SHOWDOWN_PACE,
+  SHOWDOWN_PACE_PROFILES,
+  normalizeShowdownPace,
+  estimateShowdownTourMs,
+}
 
 /**
  * Integer pot split matching server resultView (floor + remainder by seat order).
@@ -139,14 +149,15 @@ export function flattenShowdownStopSeats(stops) {
   return out
 }
 
-export function showdownStopDurationMs(stop) {
-  return stop?.boardInteract ? SHOWDOWN_INTERACT_STOP_MS : SHOWDOWN_REST_STOP_MS
+export function showdownStopDurationMs(stop, pace = DEFAULT_SHOWDOWN_PACE) {
+  const profile = SHOWDOWN_PACE_PROFILES[normalizeShowdownPace(pace)]
+  return stop?.boardInteract ? profile.interactMs : profile.restMs
 }
 
 /** Client tour body duration (no server tail). */
-export function clientTourDurationMs(stops) {
+export function clientTourDurationMs(stops, pace = DEFAULT_SHOWDOWN_PACE) {
   let ms = 0
-  for (const stop of stops ?? []) ms += showdownStopDurationMs(stop)
+  for (const stop of stops ?? []) ms += showdownStopDurationMs(stop, pace)
   return ms
 }
 
@@ -161,9 +172,9 @@ export function countShowdownTourBeats(stops) {
 }
 
 /** Server-style wait: max(floor, estimate with tail). */
-export function serverShowdownWaitMs(stops, showdownReadMs) {
+export function serverShowdownWaitMs(stops, showdownReadMs, pace = DEFAULT_SHOWDOWN_PACE) {
   const { interact, rest } = countShowdownTourBeats(stops)
-  const tourMs = interact + rest > 0 ? estimateShowdownTourMs(interact, rest) : 0
+  const tourMs = interact + rest > 0 ? estimateShowdownTourMs(interact, rest, pace) : 0
   return Math.max(showdownReadMs, tourMs)
 }
 
