@@ -36,6 +36,9 @@ const maxGuestBotsDraft = ref(5)
 const maxOpenRoomsDraft = ref(10)
 const maxWsMessageKbDraft = ref(64)
 const dailyRebuyCapDraft = ref(500000)
+const chipGrantDraft = ref(100000)
+const chipGrantBusy = ref(false)
+const infiniteRebuyBusy = ref(false)
 
 const modalStack = ref([]) // [{ type: 'room'|'user', ... }, ...]
 
@@ -567,6 +570,51 @@ async function setStatus(userId, status) {
   }
 }
 
+async function grantUserChips(userId) {
+  const amount = Number(chipGrantDraft.value)
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) {
+    error.value = '补码数量需为 1–1,000,000,000 的整数'
+    return
+  }
+  chipGrantBusy.value = true
+  error.value = ''
+  note.value = ''
+  try {
+    const data = await auth.adminFetch(`/api/admin/users/${userId}`, {
+      method: 'PATCH',
+      body: { chipGrant: amount },
+    })
+    if (drawer.value?.type === 'user' && drawer.value.id === userId) {
+      setTopModal({ chipWallet: data.chipWallet })
+    }
+    note.value = `已补码 ${amount.toLocaleString()}，当前账户余额 ${data.chipWallet.balance.toLocaleString()}`
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    chipGrantBusy.value = false
+  }
+}
+
+async function setInfiniteRebuy(userId, enabled) {
+  infiniteRebuyBusy.value = true
+  error.value = ''
+  note.value = ''
+  try {
+    const data = await auth.adminFetch(`/api/admin/users/${userId}`, {
+      method: 'PATCH',
+      body: { infiniteRebuy: enabled },
+    })
+    if (drawer.value?.type === 'user' && drawer.value.id === userId) {
+      setTopModal({ chipWallet: data.chipWallet })
+    }
+    note.value = enabled ? '已开启该账号无限补码' : '已关闭该账号无限补码'
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    infiniteRebuyBusy.value = false
+  }
+}
+
 async function closeRoom(code) {
   if (!window.confirm(`确定强制关闭牌桌 ${code}？桌内玩家会收到提示并被踢出。`)) return
   closingCode.value = code
@@ -620,6 +668,7 @@ async function openUserDetail(userId, { push = false, replace = false } = {}) {
     loading: true,
     error: '',
     user: null,
+    chipWallet: null,
     hands: [],
     hostedRooms: [],
   }
@@ -635,6 +684,7 @@ async function openUserDetail(userId, { push = false, replace = false } = {}) {
       loading: false,
       error: '',
       user: data.user,
+      chipWallet: data.chipWallet,
       hands: data.hands || [],
       hostedRooms: data.hostedRooms || [],
     })
@@ -1420,6 +1470,43 @@ onBeforeUnmount(() => {
               <div><span class="k">用户 ID</span><code class="id-chip">{{ drawer.user.id }}</code></div>
             </div>
 
+            <section class="user-chips-panel">
+              <h3 class="block-title">账户筹码</h3>
+              <p class="meta">
+                当前余额：<strong>{{ Number(drawer.chipWallet?.balance || 0).toLocaleString() }}</strong>
+              </p>
+              <form class="toolbar" @submit.prevent="grantUserChips(drawer.user.id)">
+                <label class="grow">
+                  补码数量
+                  <input
+                    v-model.number="chipGrantDraft"
+                    type="number"
+                    min="1"
+                    max="1000000000"
+                    step="10000"
+                  />
+                </label>
+                <button class="primary toolbar-btn" type="submit" :disabled="chipGrantBusy">
+                  {{ chipGrantBusy ? '补码中…' : '增加筹码' }}
+                </button>
+              </form>
+              <p class="meta">补码直接叠加到账户现有余额；玩家在线时也会同步到账户筹码。</p>
+              <div class="row-actions spread">
+                <span>
+                  无限补码：
+                  <strong>{{ drawer.chipWallet?.infiniteRebuy ? '已开启' : '已关闭' }}</strong>
+                </span>
+                <button
+                  type="button"
+                  class="ghost"
+                  :disabled="infiniteRebuyBusy"
+                  @click="setInfiniteRebuy(drawer.user.id, !drawer.chipWallet?.infiniteRebuy)"
+                >
+                  {{ drawer.chipWallet?.infiniteRebuy ? '关闭无限补码' : '开启无限补码' }}
+                </button>
+              </div>
+            </section>
+
             <div class="row-actions spread">
               <button
                 v-if="drawer.user.status === 'active' && drawer.user.role !== 'admin'"
@@ -2051,6 +2138,22 @@ input:focus {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
   margin-bottom: 12px;
+}
+
+.user-chips-panel {
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.user-chips-panel .block-title {
+  margin-top: 0;
+}
+
+.user-chips-panel .toolbar {
+  align-items: end;
 }
 
 .detail-grid > div {

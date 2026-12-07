@@ -1,4 +1,6 @@
 import { getAdminSettings, updateAdminSettings } from '../auth/settings.js'
+import { addAccountChipBalance, getAccountChipWallet, setAccountInfiniteRebuy } from '../db/chipsRepo.js'
+import { query } from '../db/pool.js'
 import {
   authFromToken,
   changeDisplayName,
@@ -287,6 +289,7 @@ export async function handleApiRequest(req, res, ctx = {}) {
           online: presence?.status === 'playing' || presence?.status === 'online',
           presence,
         },
+        chipWallet: await getAccountChipWallet(userId),
         hostedRooms,
         hands,
       })
@@ -297,11 +300,54 @@ export async function handleApiRequest(req, res, ctx = {}) {
       const auth = await requireAdmin(req)
       const userId = path.slice('/api/admin/users/'.length)
       const body = (await readBody(req)) || {}
-      const user = await setUserStatus(userId, body.status, auth.user.id, clientIp(req))
+      let user = body.status
+        ? await setUserStatus(userId, body.status, auth.user.id, clientIp(req))
+        : publicUser(await findUserById(userId))
+      if (!user) {
+        sendJson(res, 404, { error: '用户不存在' })
+        return true
+      }
       if (body.status === 'disabled') {
         ctx.hub?.kickUserConnections?.(userId, { reason: '账号已停用' })
       }
-      sendJson(res, 200, { user })
+      let chipGrant = null
+      if (body.chipGrant !== undefined) {
+        const amount = Number(body.chipGrant)
+        if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1_000_000_000) {
+          throw Object.assign(new Error('补码数量需为 1–1,000,000,000 的整数'), { status: 400 })
+        }
+        chipGrant = ctx.hub?.grantAccountChips
+          ? await ctx.hub.grantAccountChips(userId, amount)
+          : { balance: await addAccountChipBalance(userId, amount), activeRoom: null }
+        await query(
+          `INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, detail, ip)
+           VALUES ($1, 'account.chips.grant', 'user', $2, $3::jsonb, $4)`,
+          [
+            auth.user.id,
+            userId,
+            JSON.stringify({ amount, balance: chipGrant.balance, activeRoom: chipGrant.activeRoom }),
+            clientIp(req),
+          ],
+        )
+      }
+      if (body.infiniteRebuy !== undefined) {
+        if (typeof body.infiniteRebuy !== 'boolean') {
+          throw Object.assign(new Error('无限补码状态无效'), { status: 400 })
+        }
+        const chipWallet = await setAccountInfiniteRebuy(userId, body.infiniteRebuy)
+        await query(
+          `INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, detail, ip)
+           VALUES ($1, 'account.rebuy.unlimited', 'user', $2, $3::jsonb, $4)`,
+          [auth.user.id, userId, JSON.stringify({ enabled: body.infiniteRebuy }), clientIp(req)],
+        )
+        sendJson(res, 200, { user, chipWallet, chipGrant })
+        return true
+      }
+      sendJson(res, 200, {
+        user,
+        chipWallet: await getAccountChipWallet(userId),
+        chipGrant,
+      })
       return true
     }
 

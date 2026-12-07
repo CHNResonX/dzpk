@@ -38,7 +38,12 @@ import { getRoomSecuritySettings, ROOM_SECURITY_DEFAULTS } from './auth/settings
 import { bearerToken } from './http/util.js'
 import { BOT_STYLES, chooseBotAction, pickBotNickname } from './bot.js'
 import { closeRoomByCode, insertHandRecord, upsertLiveRoom } from './db/roomsRepo.js'
-import { grantAccountRebuy, getAccountChipBalance, setAccountChipBalance } from './db/chipsRepo.js'
+import {
+  addAccountChipBalance,
+  grantAccountRebuy,
+  getAccountChipBalance,
+  setAccountChipBalance,
+} from './db/chipsRepo.js'
 import { createStore, recordHand, restoreRoom } from './persist.js'
 import { emptyStats, noteHandResult, statsView } from '../shared/stats.js'
 
@@ -201,6 +206,33 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   async function flushAccountWallet(userId) {
     await walletSyncs.get(userId)?.catch(() => {})
+  }
+
+  async function grantAccountChips(userId, amount) {
+    const chips = Math.floor(Number(amount))
+    if (!Number.isSafeInteger(chips) || chips <= 0 || chips > 1_000_000_000) {
+      throw new RoomError('补码数量需为 1–1,000,000,000 的整数')
+    }
+    return withAccountJoinLock(userId, async () => {
+      const active = [...rooms.values()]
+        .map((room) => ({
+          room,
+          player: [...room.players.values()].find((candidate) => candidate.userId === userId && !candidate.bot),
+        }))
+        .find((entry) => entry.player)
+      if (!active) {
+        await flushAccountWallet(userId)
+        return { balance: await addAccountChipBalance(userId, chips), activeRoom: null }
+      }
+      active.player.walletReserve = Math.max(0, Number(active.player.walletReserve) || 0) + chips
+      await syncPlayerWallet(active.player)
+      store.schedule()
+      broadcast(active.room)
+      return {
+        balance: (Number(active.player.stack) || 0) + active.player.walletReserve,
+        activeRoom: active.room.code,
+      }
+    })
   }
 
   async function withAccountJoinLock(userId, action) {
@@ -2328,6 +2360,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     ready,
     handleUpgrade,
     updateSecuritySettings,
+    grantAccountChips,
     close,
     forceCloseRoom,
     listLiveRooms,
