@@ -105,7 +105,6 @@ button:disabled {
 button.primary {
   border-color: transparent;
   background: var(--felt);
-  font-weight: 600;
 }
 
 button.primary:hover:not(:disabled) {
