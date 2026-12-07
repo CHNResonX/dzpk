@@ -323,7 +323,6 @@ onBeforeUnmount(clearVoice)
     <div v-if="joined" class="voice-status">
       <div v-if="speakingPeers.length" class="voice-speakers" aria-label="房间语音成员">
         <div v-for="peer in speakingPeers" :key="peer.id" class="voice-speaker">
-          <span class="voice-speaker-name">{{ peer.name }}</span>
           <button
             type="button"
             class="voice-peer-mute"
@@ -334,6 +333,7 @@ onBeforeUnmount(clearVoice)
           >
             <span class="speaker-icon" aria-hidden="true"></span>
           </button>
+          <span class="voice-speaker-name">{{ peer.name }}</span>
         </div>
       </div>
     </div>
@@ -426,6 +426,7 @@ onBeforeUnmount(clearVoice)
 .speaker-icon {
   -webkit-mask: url('/svgs/laba.svg') center / contain no-repeat;
   mask: url('/svgs/laba.svg') center / contain no-repeat;
+  transform: rotate(180deg);
 }
 
 .microphone-icon {
@@ -459,8 +460,8 @@ onBeforeUnmount(clearVoice)
 .voice-speaker {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 3px;
   min-width: 0;
   color: #fff;
   font-size: 11px;
