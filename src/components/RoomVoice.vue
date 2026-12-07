@@ -286,7 +286,7 @@ onBeforeUnmount(clearVoice)
       :title="error || (joined ? '退出房间语音' : '加入房间语音')"
       @click="toggleMicrophone"
     >
-      {{ joined ? '关麦' : '开麦' }}
+      <span class="voice-toggle-icon" aria-hidden="true"></span>
     </button>
     <span v-if="error || playbackBlocked" class="voice-error" role="status">
       {{ error || '声音被拦截，再点一次麦克风按钮恢复' }}
@@ -320,12 +320,32 @@ onBeforeUnmount(clearVoice)
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -2px 3px rgba(0, 0, 0, 0.35), 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 
+.room-voice button.voice-toggle {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 10px;
+}
+
 .room-voice button:hover:not(:disabled) {
   background: var(--brand-info-hover, #245473);
 }
 
 .room-voice.is-live .voice-toggle {
   border-color: var(--gold, #e8c979);
+  color: #54d27b;
+}
+
+.voice-toggle-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 0 auto;
+  background: currentColor;
+  -webkit-mask: url('/svgs/mai.svg') center / contain no-repeat;
+  mask: url('/svgs/mai.svg') center / contain no-repeat;
 }
 
 .voice-status {
@@ -391,7 +411,7 @@ onBeforeUnmount(clearVoice)
 }
 
 @media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
-  .room-voice button {
+  .room-voice button.voice-peer-mute {
     min-height: 36px;
     padding: 0 10px;
     border-radius: 8px;
