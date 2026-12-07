@@ -80,6 +80,8 @@ export const useRoomStore = defineStore('room', () => {
   const reconnectAttempt = ref(0)
   /** Ephemeral seat flourishes `{ seat, action, reverse, playerId, _t }`. */
   const chipPlayEvent = shallowRef(null)
+  /** Ephemeral WebRTC voice-room events from the room signaling socket. */
+  const voiceEvent = shallowRef(null)
 
   const PRESENCE_MS = 25000
 
@@ -93,6 +95,7 @@ export const useRoomStore = defineStore('room', () => {
   let presenceTimer = null
   let wantPresence = false
   let netListenersBound = false
+  let voiceEventSeq = 0
 
   const mySeat = computed(() => {
     const seat = room.value?.seats.find((s) => s.playerId && s.playerId === playerId.value)
@@ -188,6 +191,11 @@ export const useRoomStore = defineStore('room', () => {
           layoutSalt: Math.max(0, Math.floor(Number(message.layoutSalt) || 0)),
           _t: Date.now(),
         }
+        break
+      case 'voiceRoster':
+      case 'voicePeer':
+      case 'voiceSignal':
+        voiceEvent.value = { ...message, _seq: ++voiceEventSeq }
         break
       case 'roomClosed':
         // Ignore notices about a different table (e.g. vacated after joining another).
@@ -502,6 +510,7 @@ export const useRoomStore = defineStore('room', () => {
     reconnectAttempt,
     linkHint,
     chipPlayEvent,
+    voiceEvent,
     mySeat,
     isHost,
     me,
@@ -538,5 +547,8 @@ export const useRoomStore = defineStore('room', () => {
     setAutoDeal: (on) => send({ type: 'setAutoDeal', on }),
     setAutoReady: (on) => send({ type: 'setAutoReady', on }),
     readyNextHand: () => send({ type: 'readyNextHand' }),
+    joinVoice: () => send({ type: 'voiceJoin' }),
+    leaveVoice: () => send({ type: 'voiceLeave' }),
+    sendVoiceSignal: (peerId, signal) => send({ type: 'voiceSignal', peerId, signal }),
   }
 })

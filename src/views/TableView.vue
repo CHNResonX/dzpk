@@ -20,6 +20,7 @@ import ActionCallout from "../components/ActionCallout.vue";
 import CharacterPicker from "../components/CharacterPicker.vue";
 import CoachPanel from "../components/CoachPanel.vue";
 import SettingsPanel from "../components/SettingsPanel.vue";
+import RoomVoice from "../components/RoomVoice.vue";
 import { PrefKey, getFlag, setFlag } from "../prefs.js";
 import { useAuthStore } from "../stores/auth";
 import { useRoomStore } from "../stores/room";
@@ -710,6 +711,7 @@ function dealManual() {
 
     <header class="hud hud-top">
       <div class="top-actions">
+        <RoomVoice v-if="room" />
         <!-- <button
           v-if="room"
           type="button"

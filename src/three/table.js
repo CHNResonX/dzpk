@@ -191,11 +191,11 @@ function createFeltTexture() {
   const Y = (y) => (0.5 - y / (2 * b)) * height
   ctx.fillStyle = 'rgba(238, 219, 174, 0.7)'
   const suits = ['s', 'h', 'c', 'd']
-  suits.forEach((suit, i) => drawSuit(ctx, suit, X((i - 1.5) * 0.12), Y(-0.28), 30))
+  suits.forEach((suit, i) => drawSuit(ctx, suit, X((i - 1.5) * 0.12), Y(-0.22), 30))
   ctx.font = '600 52px "PingFang SC", "Microsoft YaHei", sans-serif'
   ctx.textAlign = 'center'
   ctx.fillStyle = 'rgba(238, 219, 174, 0.76)'
-  ctx.fillText('德州扑克 · 练习桌', X(0), Y(-0.42))
+  ctx.fillText('德州扑克娱乐桌', X(0), Y(-0.42))
 
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace

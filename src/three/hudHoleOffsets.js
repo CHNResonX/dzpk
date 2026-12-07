@@ -101,8 +101,8 @@ export function exportHudHoleOffsetsJSON() {
 /** Same breakpoint as table mobile chrome — lift holes away from compact nameplates. */
 const MOBILE_TABLE_MQ =
   '(max-width: 760px), ((orientation: landscape) and (max-height: 520px))'
-/** Extra chair-local +Y on phone only (PC keeps saved lab offsets). */
-const MOBILE_HUD_HOLE_EXTRA_Y = 0.08
+/** Small vertical gap above the nameplate on phone; saved lab offsets remain for desktop. */
+const MOBILE_HUD_HOLE_GAP_Y = 0.14
 
 function mobileHudHoleExtraY() {
   if (typeof window === 'undefined' || !window.matchMedia) return 0
@@ -119,6 +119,11 @@ export function applyHudHolePosition(obj, baseY, seatIndex) {
   if (!obj) return
   const plate = getNameplateOffset(seatIndex)
   const o = getHudHoleOffset(seatIndex)
-  const y = (Number.isFinite(baseY) ? baseY : 0) + plate.y + o.y + mobileHudHoleExtraY()
-  obj.position.set(plate.x + o.x, y, plate.z + o.z)
+  const base = Number.isFinite(baseY) ? baseY : 0
+  if (mobileHudHoleExtraY()) {
+    // Phone HUD cards sit directly above their own nameplate regardless of per-seat lab nudges.
+    obj.position.set(plate.x, base + plate.y + MOBILE_HUD_HOLE_GAP_Y, plate.z)
+    return
+  }
+  obj.position.set(plate.x + o.x, base + plate.y + o.y, plate.z + o.z)
 }

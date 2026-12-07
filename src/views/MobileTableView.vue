@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { HIDDEN_CARD, SEAT_COUNT, SUIT_SYMBOLS } from '../../shared/cards.js'
 import { DEFAULT_PLAQUE_VALUE, formatChipValue, looseChipValue } from '../../shared/chips.js'
 import CharacterPicker from '../components/CharacterPicker.vue'
+import RoomVoice from '../components/RoomVoice.vue'
 import { useRoomStore } from '../stores/room.js'
 
 const route = useRoute()
@@ -177,6 +178,7 @@ onBeforeUnmount(() => {
         <strong>德州扑克</strong>
         <span>{{ room ? title : '手机牌桌' }}</span>
       </div>
+      <RoomVoice v-if="room" />
       <button v-if="room" class="header-icon" type="button" aria-label="离开牌桌" @click="leave">↗</button>
       <span v-else class="connection"><i />{{ connectionLabel }}</span>
     </header>

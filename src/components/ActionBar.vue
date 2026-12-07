@@ -200,9 +200,9 @@ const actions = computed(() => {
     cells.push({
       id: 'raise',
       label: raisePanelOpen.value
-        ? `确认加注 ${formatRaiseAmount(raiseTo.value)}`
+        ? `确认 ${formatRaiseAmount(raiseTo.value)}`
         : raiseTouched.value || armedAction.value === 'raise'
-          ? `加注 ${formatRaiseAmount(raiseTo.value)}`
+          ? `加注${formatRaiseAmount(raiseTo.value)}`
           : '加注',
       kind: 'raise',
       className: 'raise',
@@ -425,7 +425,7 @@ onBeforeUnmount(() => {
             @mouseenter="focus = col"
             @click="focus = col; confirmCell(cell)"
           >
-            {{ cell.label }}
+            <span class="action-label">{{ cell.label }}</span>
           </button>
         </div>
       </div>
@@ -503,6 +503,16 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding-left: 6px;
   text-align: left;
+}
+
+.action-label {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
 }
 
 .action-choice-row.has-preselect > button { padding-left: 31px; }
@@ -773,12 +783,19 @@ onBeforeUnmount(() => {
   }
 
   .action-choice-row > button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     height: 38px;
     min-height: 38px;
     padding: 3px 4px;
     border-radius: 8px;
-    font-size: 12px;
+    font-size: 11px;
+    line-height: 1.05;
+    text-align: center;
   }
+
+  .action-choice-row.has-preselect > button { padding-left: 28px; }
 
   .raise-panel {
     grid-template-columns: 82px 132px;

@@ -508,6 +508,28 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     const { room, player } = session
 
     switch (message.type) {
+      case 'voiceJoin': {
+        if (player.bot) return session
+        const peers = [...room.players.values()]
+          .filter((peer) => peer.id !== player.id && peer.connected && peer.voiceOn && !peer.bot)
+          .map((peer) => ({ id: peer.id, name: peer.name }))
+        player.voiceOn = true
+        send(socket, { type: 'voiceRoster', peers })
+        broadcastVoicePeer(room, player, true)
+        return session
+      }
+      case 'voiceLeave':
+        setVoiceActive(room, player, false)
+        return session
+      case 'voiceSignal': {
+        const peerId = String(message.peerId || '')
+        const peer = room.players.get(peerId)
+        const signal = message.signal
+        if (!player.voiceOn || !peer?.voiceOn || !peer.connected || !peer.socket) return session
+        if (!isValidVoiceSignal(signal)) throw new RoomError('语音连接信令无效')
+        send(peer.socket, { type: 'voiceSignal', peerId: player.id, signal })
+        return session
+      }
       case 'sit':
         sit(room, player, message.seat, message.characterId)
         break
@@ -1241,6 +1263,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   function disconnect(room, player, socket) {
     if (player.socket !== socket) return
+    setVoiceActive(room, player, false)
     player.socket = null
     player.connected = false
     // If it's their turn, restart the clock with the shorter away timeout.
@@ -1309,6 +1332,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   function leave(room, player) {
+    setVoiceActive(room, player, false)
     const handState = isHandLive(room.hand) ? room.hand.players.get(player.id) : null
     // All-in leavers stay in room.players until showdown so pot payouts still land.
     const stayForShowdown = Boolean(handState && !handState.folded && handState.allIn)
@@ -1341,6 +1365,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   function removePlayer(room, player) {
+    setVoiceActive(room, player, false)
     room.players.delete(player.id)
     player.pendingLeave = false
 
@@ -1713,6 +1738,48 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     syncRoomDb(room)
     store.schedule()
     scheduleAdminNotify()
+  }
+
+  function broadcastVoicePeer(room, player, joined) {
+    const message = {
+      type: 'voicePeer',
+      peer: { id: player.id, name: player.name },
+      joined: Boolean(joined),
+    }
+    for (const peer of room.players.values()) {
+      if (peer.id === player.id || !peer.voiceOn || !peer.connected) continue
+      send(peer.socket, message)
+    }
+  }
+
+  function setVoiceActive(room, player, active) {
+    const next = Boolean(active)
+    if (Boolean(player.voiceOn) === next) return
+    player.voiceOn = next
+    if (!next) broadcastVoicePeer(room, player, false)
+  }
+
+  function isValidVoiceSignal(signal) {
+    if (!signal || typeof signal !== 'object') return false
+    if (signal.type === 'description') {
+      const description = signal.description
+      return Boolean(
+        description &&
+          (description.type === 'offer' || description.type === 'answer') &&
+          typeof description.sdp === 'string' &&
+          description.sdp.length <= 24000,
+      )
+    }
+    if (signal.type === 'candidate') {
+      const candidate = signal.candidate
+      return Boolean(
+        candidate &&
+          typeof candidate.candidate === 'string' &&
+          candidate.candidate.length <= 4096 &&
+          (!candidate.sdpMid || String(candidate.sdpMid).length <= 128),
+      )
+    }
+    return false
   }
 
   function forceCloseRoom(code, reason = '管理员已强制关闭此牌桌') {
