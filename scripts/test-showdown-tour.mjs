@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { bestHand, topKickerCards, playsTheBoard } from '../shared/handEval.js'
-import { DEFAULT_HAND_PACE } from '../shared/handPace.js'
+import { DEFAULT_HAND_PACE, SHOWDOWN_TOUR_TAIL_MS } from '../shared/handPace.js'
 import {
   SHOWDOWN_INTERACT_STOP_MS,
   SHOWDOWN_REST_STOP_MS,
@@ -153,8 +153,8 @@ function stopSig(stops) {
 // --- server wait vs client body ---
 {
   const one = buildHudShowdownStops({ openSeats: [4], winnerSeats: [4] })
-  assert.equal(serverShowdownWaitMs(one, floor), floor)
-  assert.ok(clientTourDurationMs(one) < floor)
+  assert.equal(clientTourDurationMs(one), SHOWDOWN_INTERACT_STOP_MS)
+  assert.equal(serverShowdownWaitMs(one, floor), estimateShowdownTourMs(1, 0))
 
   const long = buildHudShowdownStops({
     openSeats: [0, 1, 2, 3, 4, 5, 6],
@@ -164,7 +164,7 @@ function stopSig(stops) {
   assert.equal(rest, 1)
   const wait = serverShowdownWaitMs(long, floor)
   assert.equal(wait, estimateShowdownTourMs(interact, rest))
-  assert.ok(wait >= clientTourDurationMs(long) + 1200)
+  assert.equal(wait, clientTourDurationMs(long) + SHOWDOWN_TOUR_TAIL_MS)
 }
 
 // --- pending idempotent flush ---

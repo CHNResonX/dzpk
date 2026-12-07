@@ -243,12 +243,19 @@ export const useRoomStore = defineStore('room', () => {
     socket = ws
     opening = new Promise((resolve, reject) => {
       ws.addEventListener('open', () => {
+        if (socket !== ws) {
+          ws.close()
+          return
+        }
         connection.value = 'open'
         opening = null
         if (wantPresence) announcePresence()
         resolve()
       })
-      ws.addEventListener('message', (event) => handleMessage(JSON.parse(event.data)))
+      ws.addEventListener('message', (event) => {
+        if (socket !== ws) return
+        handleMessage(JSON.parse(event.data))
+      })
       ws.addEventListener('close', (event) => {
         if (socket !== ws) return
         socket = null
@@ -287,6 +294,7 @@ export const useRoomStore = defineStore('room', () => {
         if (stayInRoom.value || wantPresence) scheduleReconnect()
       })
       ws.addEventListener('error', () => {
+        if (socket !== ws) return
         // close handler drives reconnect; keep a visible reconnecting state.
         if (stayInRoom.value) connection.value = 'reconnecting'
       })

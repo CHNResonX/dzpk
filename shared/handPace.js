@@ -10,10 +10,10 @@
  */
 
 /** Chip-winner / board-interact beat — time to read the made hand. */
-export const SHOWDOWN_INTERACT_STOP_MS = 1400
+export const SHOWDOWN_INTERACT_STOP_MS = 2600
 
 /** Rest-group reveal beat (HUD together, no board interact). */
-export const SHOWDOWN_REST_STOP_MS = 800
+export const SHOWDOWN_REST_STOP_MS = 1400
 
 /**
  * @deprecated Prefer SHOWDOWN_INTERACT_STOP_MS. Kept as alias for older imports.
@@ -23,7 +23,7 @@ export const SHOWDOWN_REST_STOP_MS = 800
 export const SHOWDOWN_TOUR_STOP_MS = SHOWDOWN_INTERACT_STOP_MS
 
 /** Small network/UI cushion after the client tour before auto-deal. */
-export const SHOWDOWN_TOUR_TAIL_MS = 250
+export const SHOWDOWN_TOUR_TAIL_MS = 350
 
 /**
  * Client-aligned tour duration estimate for next-hand wait.

@@ -154,6 +154,7 @@ export function restoreRoom(snapshot) {
     nextHandAt: null,
     turnKey: '',
     turnSeq: 0,
+    reconnectRestoreUsed: false,
   }
 
   for (const saved of snapshot.players ?? []) {

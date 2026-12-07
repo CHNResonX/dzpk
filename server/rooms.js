@@ -557,6 +557,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         act(room, player.id, message.action)
         // Only burn bank time after an on-turn action succeeds.
         consumeTimeBank(room, player.id)
+        room.reconnectRestoreUsed = false
         room.turnSeq++
         break
       case 'rebuy':
@@ -649,6 +650,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   function dealNow(room) {
     clearNextHandWait(room)
+    room.reconnectRestoreUsed = false
     topUpBots(room)
     startHand(room, (size) => randomInt(size))
     // Hold shot clock until client hole deal + 咪牌 finish.
@@ -777,6 +779,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   function finishTurnCycle(room) {
+    room.reconnectRestoreUsed = false
     room.turnSeq++
     scheduleTurn(room)
     scheduleNextHand(room)
@@ -1059,6 +1062,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       nextHandReady: new Set(),
       turnKey: '',
       turnSeq: 0,
+      reconnectRestoreUsed: false,
     }
     rooms.set(code, room)
     syncRoomDb(room, 'open')
@@ -1102,7 +1106,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
    * `seatedOnly` → must still hold a seat (the usual “I refreshed” case).
    * Default nickname「玩家」is ambiguous — only match when unique.
    */
-  function findOfflineByName(room, name, { seatedOnly = false } = {}) {
+  function findOfflineByName(room, name, { seatedOnly = false, userId = null } = {}) {
     const want = cleanName(name)
     if (!want) return null
     const offline = [...room.players.values()].filter(
@@ -1110,6 +1114,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         !p.bot &&
         !p.connected &&
         !p.pendingLeave &&
+        (!userId || p.userId === userId) &&
         cleanName(p.name) === want &&
         (!seatedOnly || p.seat != null),
     )
@@ -1139,7 +1144,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       )
     }
     let byId = message.playerId ? room.players.get(String(message.playerId)) : null
-    const offlineSeated = findOfflineByName(room, name, { seatedOnly: true })
+    // Name-only recovery is safe for authenticated accounts (which are matched by userId).
+    // Anonymous bot-room players must present their persisted playerId to reclaim a seat.
+    const offlineSeated = account?.user?.id
+      ? findOfflineByName(room, name, { seatedOnly: true, userId: account.user.id })
+      : null
 
     let player = byUser || byId
     // Common bug: a previous rejoin created a new spectator id while the real
@@ -1148,7 +1157,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       if (player && player !== offlineSeated) discardOrphanPlayer(room, player)
       player = offlineSeated
     }
-    if (!player) player = findOfflineByName(room, name, { seatedOnly: false })
+    if (!player && account?.user?.id) {
+      player = findOfflineByName(room, name, { seatedOnly: false, userId: account.user.id })
+    }
     if (!player) {
       player = {
         id: randomUUID(),
@@ -1181,8 +1192,16 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (!room.hostUserId && account?.user?.id) room.hostUserId = account.user.id
     clearTimeout(room.cleanupTimer)
     room.cleanupTimer = null
-    // Back on their own clock seat: leave the short away timer and restore a full shot.
-    if (isHandLive(room.hand) && player.seat != null && room.hand.toAct === player.seat) {
+    // Restore one full shot after disconnect per decision, preventing reconnect loops from
+    // resetting the clock repeatedly. A reconnect during look/linger does not consume it.
+    if (
+      isHandLive(room.hand) &&
+      player.seat != null &&
+      room.hand.toAct === player.seat &&
+      room.hand.actionDeadline != null &&
+      !room.reconnectRestoreUsed
+    ) {
+      room.reconnectRestoreUsed = true
       room.turnSeq++
       scheduleTurn(room)
     }
@@ -1195,6 +1214,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     player.connected = false
     // If it's their turn, restart the clock with the shorter away timeout.
     if (isHandLive(room.hand) && room.hand.toAct === player.seat) {
+      // Charge elapsed time-bank seconds before switching to the away-action clock.
+      consumeTimeBank(room, player.id)
       room.turnSeq++
       scheduleTurn(room)
     }
