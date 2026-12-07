@@ -785,6 +785,9 @@ function dealManual() {
     <aside
       v-if="room"
       class="hud roster"
+      role="dialog"
+      :aria-modal="rosterOpen ? 'true' : undefined"
+      aria-label="名单"
       :class="{ open: rosterOpen, collapsed: !rosterPanelOpen }"
     >
       <div class="roster-head">
@@ -2218,11 +2221,15 @@ function dealManual() {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 64px;
+    width: 56px;
+    min-width: 56px;
+    height: 44px;
     min-height: 44px;
-    padding: 3px 6px;
-    border-radius: var(--radius-btn, 12px);
-    font-size: 12px;
+    padding: 4px;
+    border: 1px solid var(--brand-outline);
+    border-radius: 8px;
+    background: var(--brand-info-surface);
+    font-size: 13px;
     line-height: 1;
   }
 
@@ -2256,7 +2263,7 @@ function dealManual() {
   .roster-scrim {
     display: block;
     position: absolute;
-    z-index: 7;
+    z-index: 2025;
     inset: 0;
     border: none;
     border-radius: 0;
@@ -2265,10 +2272,10 @@ function dealManual() {
 
   .roster {
     top: 50%;
-    left: 50%;
+    left: max(8px, env(safe-area-inset-left, 0px));
     right: auto;
     bottom: auto;
-    z-index: 8;
+    z-index: 2026;
     width: min(360px, calc(100vw - 24px));
     min-width: 0;
     max-width: none;
@@ -2285,7 +2292,7 @@ function dealManual() {
     border-radius: 14px;
     opacity: 0;
     visibility: hidden;
-    transform: translate(-50%, -48%) scale(0.98);
+    transform: translate(-12px, -50%) scale(0.98);
     transition: opacity 0.16s ease-out, transform 0.16s ease-out,
       visibility 0.16s;
     pointer-events: none;
@@ -2295,7 +2302,7 @@ function dealManual() {
   .roster.open {
     opacity: 1;
     visibility: visible;
-    transform: translate(-50%, -50%) scale(1);
+    transform: translate(0, -50%) scale(1);
     pointer-events: auto;
   }
 
@@ -2580,19 +2587,22 @@ function dealManual() {
   align-items: center;
   justify-content: center;
   width: auto;
-  min-width: 76px;
-  height: 44px;
-  min-height: 44px;
-  padding: 2px 8px;
-  border-radius: var(--radius-btn, 12px);
-  font-size: 12px;
+  width: 56px;
+  min-width: 56px;
+  height: 42px;
+  min-height: 42px;
+  padding: 4px;
+  border: 1px solid var(--brand-outline);
+  border-radius: 8px;
+  background: var(--brand-info-surface);
+  font-size: 13px;
   line-height: 1;
 }
 
 .table-page.phone-landscape .roster-scrim {
   display: block;
   position: absolute;
-  z-index: 7;
+  z-index: 2025;
   inset: 0;
   border: none;
   border-radius: 0;
@@ -2601,11 +2611,11 @@ function dealManual() {
 
 .table-page.phone-landscape .roster {
   top: 50%;
-  left: 50%;
+  left: max(8px, env(safe-area-inset-left, 0px));
   right: auto;
   bottom: auto;
-  z-index: 8;
-  width: min(360px, calc(100vw - 24px));
+  z-index: 2026;
+  width: min(320px, calc(100vw - 24px));
   min-width: 0;
   max-width: none;
   max-height: calc(100dvh - 32px);
@@ -2614,7 +2624,7 @@ function dealManual() {
   border-radius: 14px;
   opacity: 0;
   visibility: hidden;
-  transform: translate(-50%, -48%) scale(0.98);
+  transform: translate(-12px, -50%) scale(0.98);
   transition: opacity 0.16s ease-out, transform 0.16s ease-out, visibility 0.16s;
   pointer-events: none;
   font-size: 12px;
@@ -2623,7 +2633,7 @@ function dealManual() {
 .table-page.phone-landscape .roster.open {
   opacity: 1;
   visibility: visible;
-  transform: translate(-50%, -50%) scale(1);
+  transform: translate(0, -50%) scale(1);
   pointer-events: auto;
 }
 

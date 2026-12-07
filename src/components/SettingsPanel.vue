@@ -329,7 +329,7 @@ function save() {
 .settings-root {
   position: absolute;
   inset: 0;
-  z-index: 8;
+  z-index: 2026;
 }
 
 .scrim {
