@@ -71,8 +71,10 @@ const watchSeat = ref(null);
 const phoneLandscape = ref(false);
 /** Touch / small device; keep the 3D table usable in either orientation. */
 const touchGame = ref(false);
+const portraitRotated = ref(false);
 let landscapeMq = null;
 let touchGameMq = null;
+let portraitMq = null;
 /** Desktop roster body; default collapsed so it doesn't cover the table. */
 const { open: rosterPanelOpen, toggle: toggleRosterPanel } = usePanelOpen(
   "roster",
@@ -500,6 +502,11 @@ function syncTouchGame() {
   );
   if (touchGame.value) applyMobileFullscreenShell();
   syncPhoneLandscape();
+  syncPortraitRotated();
+}
+
+function syncPortraitRotated() {
+  portraitRotated.value = Boolean(touchGame.value && portraitMq?.matches);
 }
 
 /** True while native FS or our immersive fallback is on. */
@@ -589,12 +596,15 @@ onMounted(async () => {
   touchGameMq = window.matchMedia(
     "(hover: none) and (max-width: 1100px), (max-width: 720px)"
   );
+  portraitMq = window.matchMedia("(orientation: portrait)");
   syncTouchGame();
   syncPhoneLandscape();
   landscapeMq.addEventListener?.("change", syncPhoneLandscape);
   landscapeMq.addListener?.(syncPhoneLandscape);
   touchGameMq.addEventListener?.("change", syncTouchGame);
   touchGameMq.addListener?.(syncTouchGame);
+  portraitMq.addEventListener?.("change", syncPortraitRotated);
+  portraitMq.addListener?.(syncPortraitRotated);
 
   try {
     scene = new PokerScene(stageEl.value, {
@@ -649,8 +659,11 @@ onBeforeUnmount(() => {
   landscapeMq?.removeListener?.(syncPhoneLandscape);
   touchGameMq?.removeEventListener?.("change", syncTouchGame);
   touchGameMq?.removeListener?.(syncTouchGame);
+  portraitMq?.removeEventListener?.("change", syncPortraitRotated);
+  portraitMq?.removeListener?.(syncPortraitRotated);
   landscapeMq = null;
   touchGameMq = null;
+  portraitMq = null;
   clearTimeout(bKeyTimer);
   window.removeEventListener("keydown", onExchangeKeyDown);
   window.removeEventListener("keyup", onExchangeKeyUp);
@@ -700,7 +713,8 @@ function dealManual() {
   <div
     class="table-page"
     :class="{
-      'phone-landscape': phoneLandscape,
+      'phone-landscape': phoneLandscape || portraitRotated,
+      'portrait-rotated': portraitRotated,
       immersive: immersive,
       'is-fullscreen': fullscreen,
     }"
@@ -748,6 +762,7 @@ function dealManual() {
             aria-hidden="true"
           ></span>
         </button>
+        <RoomVoice v-if="room" class="top-room-voice" />
       </div>
       <p v-if="streetPauseHint" class="street-pause" aria-live="polite">
         {{ streetPauseHint }}
@@ -755,14 +770,13 @@ function dealManual() {
     </header>
 
     <div v-if="room" class="bottom-right-controls">
-      <RoomVoice />
       <button
         type="button"
         class="deadlock-recover"
         :disabled="recoveringTable"
         @click="recoverTable"
       >
-        {{ recoveringTable ? "正在恢复…" : "脱离卡死" }}
+        {{ recoveringTable ? "恢复中" : "脱卡" }}
       </button>
     </div>
 
@@ -1402,11 +1416,13 @@ function dealManual() {
 }
 
 .deadlock-recover {
+  min-width: 56px;
+  height: 42px;
   min-height: 36px;
-  padding: 0 12px;
+  padding: 4px;
   border: 1px solid var(--brand-outline);
-  border-radius: 10px;
-  background: var(--felt);
+  border-radius: 8px;
+  background: var(--brand-info-surface);
   color: #fff;
   font-size: 12px;
   font-weight: 700;
@@ -1489,9 +1505,14 @@ function dealManual() {
 
 .top-actions {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-end;
   gap: 8px;
   margin-left: auto;
+}
+
+.top-room-voice {
+  pointer-events: auto;
 }
 
 .street-pause {
@@ -2379,8 +2400,10 @@ function dealManual() {
   }
 
   .deadlock-recover {
-    min-height: 34px;
-    padding: 0 9px;
+    min-width: 56px;
+    height: 42px;
+    min-height: 42px;
+    padding: 4px;
     font-size: 11px;
   }
 
@@ -2547,6 +2570,15 @@ function dealManual() {
   inset: 0;
   display: block;
   pointer-events: none;
+}
+
+.table-page.phone-landscape .top-actions {
+  position: absolute;
+  top: max(6px, env(safe-area-inset-top, 0px));
+  right: max(8px, env(safe-area-inset-right, 0px));
+  align-items: flex-end;
+  gap: 5px;
+  pointer-events: auto;
 }
 
 .table-page.phone-landscape .room-label {
@@ -2862,6 +2894,30 @@ function dealManual() {
   top: max(48px, calc(env(safe-area-inset-top, 0px) + 44px));
   left: max(8px, env(safe-area-inset-left, 0px));
   max-width: min(280px, 42vw);
+}
+
+/* Keep the game in landscape proportions even while the phone stays portrait locked. */
+@media (orientation: portrait) and (max-width: 1100px) {
+  .table-page.portrait-rotated.phone-landscape {
+    inset: auto;
+    top: 0;
+    left: 0;
+    right: auto;
+    bottom: auto;
+    width: 100dvh;
+    height: 100vw;
+    max-height: none;
+    transform: translateX(100vw) rotate(90deg);
+    transform-origin: top left;
+  }
+
+  .table-page.portrait-rotated .hud-bottom {
+    max-width: min(320px, calc(100dvh - 16px));
+  }
+
+  .table-page.portrait-rotated .hud-bottom :deep(.action-bar) {
+    width: min(320px, calc(100dvh - 16px));
+  }
 }
 
 .exchange-layer {

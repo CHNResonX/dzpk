@@ -6,10 +6,8 @@ const store = useRoomStore()
 const joined = ref(false)
 const error = ref('')
 const playbackBlocked = ref(false)
-const peerCount = ref(0)
 const speakingPeers = ref([])
 const canConnect = computed(() => Boolean(store.roomCode) && store.connection === 'open')
-const countLabel = computed(() => `${peerCount.value + (joined.value ? 1 : 0)}人`)
 
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -21,10 +19,6 @@ let lastEventSeq = 0
 let audioContext = null
 let speakingTimer = null
 const peers = new Map()
-
-function syncPeerCount() {
-  peerCount.value = peers.size
-}
 
 function closePeer(peerId) {
   const peer = peers.get(peerId)
@@ -41,7 +35,7 @@ function closePeer(peerId) {
     peer.audio.remove()
   }
   peers.delete(peerId)
-  syncPeerCount()
+  updateSpeakingPeers()
 }
 
 function closePeers() {
@@ -62,18 +56,16 @@ function clearVoice(notifyServer = true) {
 }
 
 function updateSpeakingPeers() {
-  if (!audioContext || audioContext.state === 'closed') {
-    speakingPeers.value = []
-    return
-  }
   const active = []
   for (const peer of peers.values()) {
-    if (!peer.analyser) continue
-    const levels = new Uint8Array(peer.analyser.frequencyBinCount)
-    peer.analyser.getByteFrequencyData(levels)
-    const energy = levels.length ? levels.reduce((sum, value) => sum + value, 0) / levels.length : 0
+    let energy = 0
+    if (peer.analyser && audioContext?.state !== 'closed') {
+      const levels = new Uint8Array(peer.analyser.frequencyBinCount)
+      peer.analyser.getByteFrequencyData(levels)
+      energy = levels.length ? levels.reduce((sum, value) => sum + value, 0) / levels.length : 0
+    }
     peer.energy = energy
-    if (energy > 14 || peer.muted) active.push(peer)
+    active.push(peer)
   }
   speakingPeers.value = active
     .sort((a, b) => b.energy - a.energy)
@@ -106,7 +98,7 @@ function createPeer(peerId, name = '') {
   document.body.append(audio)
   const peer = { id: peerId, name, connection, audio, pendingCandidates: [], muted: false, energy: 0 }
   peers.set(peerId, peer)
-  syncPeerCount()
+  updateSpeakingPeers()
 
   for (const track of localStream?.getTracks?.() ?? []) {
     connection.addTrack(track, localStream)
@@ -271,8 +263,7 @@ onBeforeUnmount(clearVoice)
 <template>
   <div class="room-voice" :class="{ 'is-live': joined }">
     <div v-if="joined" class="voice-status">
-      <span class="voice-count">{{ countLabel }}</span>
-      <div v-if="speakingPeers.length" class="voice-speakers" aria-label="正在说话的玩家">
+      <div v-if="speakingPeers.length" class="voice-speakers" aria-label="房间语音成员">
         <div v-for="peer in speakingPeers" :key="peer.id" class="voice-speaker">
           <span class="voice-speaker-name">{{ peer.name }}</span>
           <button
@@ -316,12 +307,16 @@ onBeforeUnmount(clearVoice)
   padding: 0 12px;
   border: 1px solid var(--brand-outline, #7896a5);
   border-radius: 10px;
-  background: var(--felt, #173d59);
+  background: var(--brand-info-surface, #173d59);
   color: #fff;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -2px 3px rgba(0, 0, 0, 0.35), 0 2px 5px rgba(0, 0, 0, 0.3);
+}
+
+.room-voice button:hover:not(:disabled) {
+  background: var(--brand-info-hover, #245473);
 }
 
 .room-voice.is-live .voice-toggle {

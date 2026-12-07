@@ -102,7 +102,8 @@ export function exportHudHoleOffsetsJSON() {
 const MOBILE_TABLE_MQ =
   '(max-width: 760px), ((orientation: landscape) and (max-height: 520px))'
 /** Small vertical gap above the nameplate on phone; saved lab offsets remain for desktop. */
-const MOBILE_HUD_HOLE_GAP_Y = 0.14
+// Preserve a clear vertical gap above the nameplate in the steep phone view.
+const MOBILE_HUD_HOLE_GAP_Y = 0.32
 
 function isMobileHudHoleLayout() {
   if (typeof window === 'undefined' || !window.matchMedia) return false
