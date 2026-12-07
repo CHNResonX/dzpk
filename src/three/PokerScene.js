@@ -572,10 +572,19 @@ export class PokerScene {
 
     const lowGpu = isLowPowerGpu()
     const sceneShadows = enableSceneShadows()
-    this.renderer = new THREE.WebGLRenderer({
+    const rendererOptions = {
       antialias: preferAntialias(),
       powerPreference: lowGpu ? 'low-power' : 'high-performance',
-    })
+    }
+    try {
+      this.renderer = new THREE.WebGLRenderer(rendererOptions)
+    } catch (error) {
+      // Some mobile browsers reject an explicitly requested GPU power tier.
+      // Retry with the browser's default adapter selection before giving up.
+      if (!lowGpu) throw error
+      console.warn('[PokerScene] mobile WebGL preference failed; retrying default', error)
+      this.renderer = new THREE.WebGLRenderer({ antialias: false })
+    }
     this.renderer.setPixelRatio(renderPixelRatio())
     // Mobile: skip shadow maps entirely — characters/chairs already soft; keep cards/chips sharp.
     this.renderer.shadowMap.enabled = sceneShadows

@@ -623,7 +623,8 @@ onMounted(async () => {
     pushToScene();
   } catch (error) {
     console.error("[TableView] 3D scene initialization failed", error);
-    sceneInitError.value = "3D 牌桌加载失败，请检查浏览器图形加速后重试。";
+    const detail = String(error?.message || error || "未知错误").slice(0, 180);
+    sceneInitError.value = `3D 牌桌初始化失败：${detail}`;
   }
   window.addEventListener("keydown", onExchangeKeyDown);
   window.addEventListener("keyup", onExchangeKeyUp);
