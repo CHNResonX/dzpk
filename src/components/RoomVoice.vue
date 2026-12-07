@@ -128,11 +128,12 @@ function createPeer(peerId, name = '') {
       })
     }
   }
-  connection.ontrack = ({ streams }) => {
-    if (!streams?.[0]) return
+  connection.ontrack = ({ streams, track }) => {
+    const remoteStream = streams?.[0] || (track ? new MediaStream([track]) : null)
+    if (!remoteStream) return
     if (audioContext && audioContext.state !== 'closed') {
       try {
-        peer.source = audioContext.createMediaStreamSource(streams[0])
+        peer.source = audioContext.createMediaStreamSource(remoteStream)
         peer.analyser = audioContext.createAnalyser()
         peer.analyser.fftSize = 256
         peer.gain = audioContext.createGain()
@@ -146,7 +147,7 @@ function createPeer(peerId, name = '') {
         // Fall back to HTML audio if Web Audio output is unavailable.
       }
     }
-    audio.srcObject = streams[0]
+    audio.srcObject = remoteStream
     audio.play().then(() => {
       playbackBlocked.value = false
     }).catch(() => {
@@ -296,7 +297,7 @@ async function toggleMicrophone() {
   }
 }
 
-watch(() => store.voiceEvent, handleVoiceEvent)
+watch(() => store.voiceEvent, handleVoiceEvent, { flush: 'sync' })
 watch(
   () => store.connection,
   (connection, previous) => {
@@ -426,7 +427,6 @@ onBeforeUnmount(clearVoice)
 .speaker-icon {
   -webkit-mask: url('/svgs/laba.svg') center / contain no-repeat;
   mask: url('/svgs/laba.svg') center / contain no-repeat;
-  transform: rotate(180deg);
 }
 
 .microphone-icon {
@@ -447,21 +447,19 @@ onBeforeUnmount(clearVoice)
 .voice-speakers {
   display: grid;
   gap: 3px;
-  width: min(180px, 46vw);
+  width: max-content;
+  max-width: min(180px, 46vw);
   max-height: 22vh;
   overflow-y: auto;
-  padding: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 8px;
-  background: rgba(4, 12, 18, 0.78);
-  backdrop-filter: blur(8px);
 }
 
 .voice-speaker {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 3px;
+  justify-content: flex-end;
+  gap: 2px;
+  width: max-content;
+  max-width: 100%;
   min-width: 0;
   color: #fff;
   font-size: 11px;
@@ -470,6 +468,7 @@ onBeforeUnmount(clearVoice)
 .voice-speaker-name {
   overflow: hidden;
   text-overflow: ellipsis;
+  text-align: right;
   white-space: nowrap;
 }
 
