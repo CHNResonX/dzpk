@@ -21,6 +21,7 @@ let lastEventSeq = 0
 let audioContext = null
 let speakingTimer = null
 let microphoneRequestSeq = 0
+let autoVoiceRoomCode = ''
 const peers = new Map()
 
 function closePeer(peerId) {
@@ -131,7 +132,7 @@ function createPeer(peerId, name = '') {
   connection.ontrack = ({ streams, track }) => {
     const remoteStream = streams?.[0] || (track ? new MediaStream([track]) : null)
     if (!remoteStream) return
-    if (audioContext && audioContext.state !== 'closed') {
+    if (audioContext?.state === 'running') {
       try {
         peer.source = audioContext.createMediaStreamSource(remoteStream)
         peer.analyser = audioContext.createAnalyser()
@@ -236,7 +237,11 @@ async function toggleConnection() {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext
       if (AudioContextClass) {
         audioContext = new AudioContextClass()
-        await audioContext.resume()
+        audioContext.resume().then(() => {
+          playbackBlocked.value = false
+        }).catch(() => {
+          playbackBlocked.value = true
+        })
       }
       joined.value = true
       speakingTimer = setInterval(updateSpeakingPeers, 180)
@@ -249,6 +254,21 @@ async function toggleConnection() {
     return
   }
 
+  if (playbackBlocked.value) {
+    try {
+      await audioContext?.resume?.()
+      await Promise.all(
+        [...peers.values()]
+          .filter((peer) => peer.audio?.srcObject)
+          .map((peer) => peer.audio.play()),
+      )
+      playbackBlocked.value = false
+      return
+    } catch {
+      playbackBlocked.value = true
+      return
+    }
+  }
   clearVoice()
 }
 
@@ -312,8 +332,24 @@ watch(
 watch(
   () => store.roomCode,
   (code) => {
-    if (!code && joined.value) clearVoice(false)
+    if (!code) {
+      autoVoiceRoomCode = ''
+      if (joined.value) clearVoice(false)
+    }
   },
+)
+
+watch(
+  () => [store.roomCode, store.connection],
+  ([code, connection]) => {
+    if (!code || connection !== 'open' || autoVoiceRoomCode === code) return
+    autoVoiceRoomCode = code
+    void (async () => {
+      if (!joined.value) await toggleConnection()
+      if (joined.value && !microphoneOn.value) await toggleMicrophone()
+    })()
+  },
+  { immediate: true },
 )
 
 onBeforeUnmount(clearVoice)
