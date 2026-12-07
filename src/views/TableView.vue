@@ -2374,7 +2374,7 @@ function dealManual() {
             24px
         )
     );
-    height: auto;
+    height: min(620px, 72dvh);
     padding: 12px;
     border-radius: 14px;
     opacity: 0;
@@ -2415,7 +2415,7 @@ function dealManual() {
 
   .roster-scroll {
     gap: 8px;
-    max-height: min(68dvh, 620px);
+    max-height: none;
     padding: 0 2px 2px;
   }
 
@@ -2433,7 +2433,6 @@ function dealManual() {
   /* The mobile modal always shows the full roster regardless of the saved PC collapse state. */
   .roster.collapsed {
     min-width: 0;
-    max-height: none;
     padding: 12px;
     border: 1px solid var(--line);
     border-radius: 14px;
@@ -2718,8 +2717,8 @@ function dealManual() {
   width: min(320px, calc(100vw - 24px));
   min-width: 0;
   max-width: none;
-  max-height: calc(100dvh - 32px);
-  height: auto;
+  max-height: calc(100dvh - max(24px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) + 24px));
+  height: min(620px, 72dvh);
   padding: 10px;
   border-radius: 14px;
   opacity: 0;
@@ -2745,7 +2744,7 @@ function dealManual() {
 
 .table-page.phone-landscape .roster-scroll {
   gap: 8px;
-  max-height: min(60dvh, 440px);
+  max-height: none;
   padding: 0 2px 2px;
 }
 

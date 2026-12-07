@@ -109,6 +109,7 @@ import {
   seatChairPosition,
   seatEdgeCenter,
   seatWorldPoint,
+  seatZonePoint,
   seatZoneFrame,
   SEAT_CAMERA,
   yawTowardCenter as layoutYawTowardCenter,
@@ -183,6 +184,7 @@ const SHOWDOWN_SCALE = 1.22
 /** Phone / short landscape: hole + board cards read small on a short FOV — bump modestly. */
 const MOBILE_CARD_SCALE = 1.18
 const MOBILE_OTHER_HOLE_SCALE = 1.12
+const MOBILE_BET_INSET = 0.32
 const MOBILE_TABLE_MQ =
   '(max-width: 760px), ((orientation: landscape) and (max-height: 520px))'
 
@@ -3120,6 +3122,11 @@ export class PokerScene {
 
   betPosition(seat) {
     // Slot-assigned bet cell(s) — same spot for every seat (no mySeat side nudge).
+    // Seats 3–7 retain their prior inner-table bet location on phones; the other
+    // seats continue using the current M–O slot assignment.
+    if (isMobileTableView() && seat >= 2 && seat <= 6) {
+      return seatZonePoint(seat, MOBILE_BET_INSET, CARD_Y).position
+    }
     return getSeatLayout(seat, CARD_Y).bet.clone()
   }
 
