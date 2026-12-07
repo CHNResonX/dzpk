@@ -296,6 +296,7 @@ onBeforeUnmount(clearVoice)
 
 <style scoped>
 .room-voice {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -324,15 +325,13 @@ onBeforeUnmount(clearVoice)
 }
 
 .voice-status {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 6;
   display: grid;
   justify-items: end;
   gap: 4px;
-}
-
-.voice-count {
-  color: #fff;
-  font-size: 11px;
-  text-shadow: 0 1px 3px #000;
 }
 
 .voice-speakers {
