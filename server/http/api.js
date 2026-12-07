@@ -298,6 +298,9 @@ export async function handleApiRequest(req, res, ctx = {}) {
       const userId = path.slice('/api/admin/users/'.length)
       const body = (await readBody(req)) || {}
       const user = await setUserStatus(userId, body.status, auth.user.id, clientIp(req))
+      if (body.status === 'disabled') {
+        ctx.hub?.kickUserConnections?.(userId, { reason: '账号已停用' })
+      }
       sendJson(res, 200, { user })
       return true
     }
@@ -443,9 +446,16 @@ export async function handleApiRequest(req, res, ctx = {}) {
       const auth = await requireAdmin(req)
       const body = await readBody(req)
       const settings = await updateAdminSettings(
-        { registerEmailMasterCode: body.registerEmailMasterCode },
+        {
+          registerEmailMasterCode: body.registerEmailMasterCode,
+          maxGuestBots: body.maxGuestBots,
+          maxOpenRooms: body.maxOpenRooms,
+          maxWsMessageKb: body.maxWsMessageKb,
+          dailyRebuyCap: body.dailyRebuyCap,
+        },
         auth.user.id,
       )
+      ctx.hub?.updateSecuritySettings?.(settings)
       sendJson(res, 200, { settings })
       return true
     }

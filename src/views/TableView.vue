@@ -2658,16 +2658,16 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .icon-btn {
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
-  border-radius: 8px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 10px;
 }
 
 .table-page.phone-landscape .icon-btn .toolbar-icon {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
 }
 
 .table-page.phone-landscape .roster-toggle {

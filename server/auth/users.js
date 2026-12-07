@@ -8,6 +8,61 @@ import { getRegisterEmailMasterCode } from './settings.js'
 const SESSION_DAYS = () => Math.max(1, Number(process.env.SESSION_DAYS || 15))
 const CODE_TTL_MS = 5 * 60 * 1000
 const CODE_COOLDOWN_MS = 60 * 1000
+const LOGIN_WINDOW_MS = 15 * 60 * 1000
+const loginBuckets = new Map()
+let loginBucketsPrunedAt = 0
+
+function normalizedIp(raw) {
+  return String(raw || 'unknown').trim().slice(0, 128) || 'unknown'
+}
+
+function loginKeys(ip, login) {
+  return [
+    { key: hashToken(`login-ip:${ip}`), max: 30 },
+    {
+      key: hashToken(
+        `login-account:${ip}:${String(login || '').trim().toLowerCase().slice(0, 320)}`,
+      ),
+      max: 5,
+    },
+  ]
+}
+
+function pruneLoginBuckets(now = Date.now()) {
+  if (now - loginBucketsPrunedAt < 60_000 && loginBuckets.size <= 20_000) return
+  loginBucketsPrunedAt = now
+  for (const [key, bucket] of loginBuckets) {
+    if (bucket.windowEndsAt <= now) loginBuckets.delete(key)
+  }
+  while (loginBuckets.size > 20_000) loginBuckets.delete(loginBuckets.keys().next().value)
+}
+
+function assertLoginAllowed(keys) {
+  const now = Date.now()
+  pruneLoginBuckets(now)
+  if (keys.some(({ key }) => (loginBuckets.get(key)?.blockedUntil || 0) > now)) {
+    throw Object.assign(new Error('登录尝试过多，请 15 分钟后再试'), { status: 429 })
+  }
+}
+
+function recordFailedLogin(keys) {
+  const now = Date.now()
+  for (const { key, max } of keys) {
+    let bucket = loginBuckets.get(key)
+    if (!bucket || bucket.windowEndsAt <= now) {
+      bucket = { failures: 0, windowEndsAt: now + LOGIN_WINDOW_MS, blockedUntil: 0 }
+    }
+    bucket.failures += 1
+    if (bucket.failures >= max) bucket.blockedUntil = now + LOGIN_WINDOW_MS
+    loginBuckets.delete(key)
+    loginBuckets.set(key, bucket)
+  }
+  pruneLoginBuckets(now)
+}
+
+function clearAccountLoginFailures(keys) {
+  if (keys[1]) loginBuckets.delete(keys[1].key)
+}
 
 export function publicUser(row) {
   if (!row) return null
@@ -136,14 +191,27 @@ export async function authFromToken(token) {
 }
 
 export async function login(username, password, meta = {}) {
-  const user = await findUserByLogin(username)
-  if (!user) throw Object.assign(new Error('邮箱/账号或密码不对'), { status: 401 })
-  if (user.status !== 'active') throw Object.assign(new Error('账号已停用'), { status: 403 })
-  const ok = await verifyPassword(password, user.password_hash)
-  if (!ok) throw Object.assign(new Error('邮箱/账号或密码不对'), { status: 401 })
-  await query('UPDATE users SET last_login_at = now(), updated_at = now() WHERE id = $1', [user.id])
-  const session = await createSession(user.id, meta)
-  return { user: publicUser(user), ...session }
+  const ip = normalizedIp(meta.ip)
+  const keys = loginKeys(ip, username)
+  assertLoginAllowed(keys)
+  const passwordValue = String(password || '')
+  if (String(username || '').length > 320 || passwordValue.length > 72) {
+    recordFailedLogin(keys)
+    throw Object.assign(new Error('邮箱/账号或密码不对'), { status: 401 })
+  }
+  try {
+    const user = await findUserByLogin(username)
+    if (!user || user.status !== 'active' || !(await verifyPassword(passwordValue, user.password_hash))) {
+      throw Object.assign(new Error('邮箱/账号或密码不对'), { status: 401 })
+    }
+    await query('UPDATE users SET last_login_at = now(), updated_at = now() WHERE id = $1', [user.id])
+    const session = await createSession(user.id, { ...meta, ip })
+    clearAccountLoginFailures(keys)
+    return { user: publicUser(user), ...session }
+  } catch (error) {
+    if (error?.status === 401) recordFailedLogin(keys)
+    throw error
+  }
 }
 
 function sixDigitCode() {
@@ -171,27 +239,42 @@ export async function requestRegisterEmailCode(emailRaw, meta = {}) {
     }
   }
 
-  const { rows: recent } = await query(
-    `SELECT created_at FROM email_verifications
-     WHERE email = $1 AND purpose = 'register'
-     ORDER BY created_at DESC LIMIT 1`,
-    [email],
-  )
-  if (recent[0]) {
-    const elapsed = Date.now() - new Date(recent[0].created_at).getTime()
-    if (elapsed < CODE_COOLDOWN_MS) {
-      const wait = Math.ceil((CODE_COOLDOWN_MS - elapsed) / 1000)
-      throw Object.assign(new Error(`发送太频繁，请 ${wait} 秒后再试`), { status: 429 })
-    }
-  }
-
   const code = sixDigitCode()
   const codeHash = hashToken(code)
-  await query(
-    `INSERT INTO email_verifications (email, purpose, code_hash, expires_at, ip)
-     VALUES ($1, 'register', $2, now() + ($3::text || ' milliseconds')::interval, $4)`,
-    [email, codeHash, String(CODE_TTL_MS), meta.ip || null],
-  )
+  const ip = normalizedIp(meta.ip)
+  await withTransaction(async (client) => {
+    const lockKeys = [`email-send-ip:${ip}`, `email-send-to:${email}`].sort()
+    for (const key of lockKeys) {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [key])
+    }
+    const count = await client.query(
+      `SELECT count(*)::int AS count
+       FROM email_verifications
+       WHERE ip = $1 AND created_at >= now() - interval '24 hours'`,
+      [ip],
+    )
+    if ((count.rows[0]?.count || 0) >= 20) {
+      throw Object.assign(new Error('此网络地址 24 小时内最多发送 20 次验证码'), { status: 429 })
+    }
+    const recent = await client.query(
+      `SELECT created_at FROM email_verifications
+       WHERE email = $1 AND purpose = 'register'
+       ORDER BY created_at DESC LIMIT 1`,
+      [email],
+    )
+    if (recent.rows[0]) {
+      const elapsed = Date.now() - new Date(recent.rows[0].created_at).getTime()
+      if (elapsed < CODE_COOLDOWN_MS) {
+        const wait = Math.ceil((CODE_COOLDOWN_MS - elapsed) / 1000)
+        throw Object.assign(new Error(`发送太频繁，请 ${wait} 秒后再试`), { status: 429 })
+      }
+    }
+    await client.query(
+      `INSERT INTO email_verifications (email, purpose, code_hash, expires_at, ip)
+       VALUES ($1, 'register', $2, now() + ($3::text || ' milliseconds')::interval, $4)`,
+      [email, codeHash, String(CODE_TTL_MS), ip],
+    )
+  })
   // QQ SMTP often takes several seconds; respond first, deliver in the background.
   sendQqVerificationEmailSoon(email, code)
   return { ok: true, email, expiresInSec: Math.floor(CODE_TTL_MS / 1000) }
@@ -223,9 +306,12 @@ async function consumeRegisterEmailCode(client, email, codeRaw) {
   }
   await client.query(`UPDATE email_verifications SET attempts = attempts + 1 WHERE id = $1`, [row.id])
   if (row.code_hash !== hashToken(code)) {
-    throw Object.assign(new Error('邮箱验证码不正确'), { status: 400 })
+    // Return the validation failure so the surrounding transaction can commit
+    // the attempt counter before the API responds with the error.
+    return Object.assign(new Error('邮箱验证码不正确'), { status: 400 })
   }
   await client.query(`UPDATE email_verifications SET consumed_at = now() WHERE id = $1`, [row.id])
+  return null
 }
 
 export async function registerWithInvite(
@@ -246,12 +332,30 @@ export async function registerWithInvite(
 
   const qqEmail = emailCheck.email
   const cleanName = nameCheck.name
+  const registrationIp = normalizedIp(meta.ip)
   // Login id = QQ email; keeps one identity for mid-scale accounts.
   const username = qqEmail
-  const passwordHash = await hashPassword(cleanPass)
 
   const result = await withTransaction(async (client) => {
-    await consumeRegisterEmailCode(client, qqEmail, emailCode)
+    // Serialize registrations per client IP so simultaneous requests cannot
+    // race past the rolling 24-hour account creation cap.
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `register-ip:${registrationIp}`,
+    ])
+    const rate = await client.query(
+      `SELECT count(*)::int AS count
+       FROM audit_logs
+       WHERE action = 'user.register'
+         AND ip = $1
+         AND created_at >= now() - interval '24 hours'`,
+      [registrationIp],
+    )
+    if ((rate.rows[0]?.count || 0) >= 5) {
+      throw Object.assign(new Error('此网络地址 24 小时内最多注册 5 个账号'), { status: 429 })
+    }
+
+    const emailCodeError = await consumeRegisterEmailCode(client, qqEmail, emailCode)
+    if (emailCodeError) return { error: emailCodeError }
 
     const inviteRes = await client.query(`SELECT * FROM invite_codes WHERE code = $1 FOR UPDATE`, [
       invite,
@@ -273,6 +377,7 @@ export async function registerWithInvite(
     )
     if (exists.rowCount) throw Object.assign(new Error('该 QQ 邮箱已注册'), { status: 409 })
 
+    const passwordHash = await hashPassword(cleanPass)
     const userRes = await client.query(
       `INSERT INTO users (username, email, password_hash, display_name, role, status)
        VALUES ($1, $2, $3, $4, 'user', 'active')
@@ -295,14 +400,15 @@ export async function registerWithInvite(
         user.id,
         user.id,
         JSON.stringify({ inviteId: inviteRow.id, code: invite, email: qqEmail }),
-        meta.ip || null,
+        registrationIp,
       ],
     )
-    return user
+    return { user }
   })
 
-  const session = await createSession(result.id, meta)
-  return { user: publicUser(result), ...session }
+  if (result.error) throw result.error
+  const session = await createSession(result.user.id, meta)
+  return { user: publicUser(result.user), ...session }
 }
 
 export async function changeDisplayName(userId, displayName) {
@@ -412,20 +518,22 @@ export async function setUserStatus(userId, status, actorId, ip) {
   if (!['active', 'disabled'].includes(status)) {
     throw Object.assign(new Error('无效状态'), { status: 400 })
   }
-  const { rows } = await query(
-    `UPDATE users SET status = $2, updated_at = now() WHERE id = $1 RETURNING *`,
-    [userId, status],
-  )
-  if (!rows[0]) throw Object.assign(new Error('用户不存在'), { status: 404 })
-  if (status === 'disabled') {
-    await query('DELETE FROM sessions WHERE user_id = $1', [userId])
-  }
-  await query(
-    `INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, detail, ip)
-     VALUES ($1, 'user.status', 'user', $2, $3::jsonb, $4)`,
-    [actorId, userId, JSON.stringify({ status }), ip || null],
-  )
-  return publicUser(rows[0])
+  return withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE users SET status = $2, updated_at = now() WHERE id = $1 RETURNING *`,
+      [userId, status],
+    )
+    if (!rows[0]) throw Object.assign(new Error('用户不存在'), { status: 404 })
+    if (status === 'disabled') {
+      await client.query('DELETE FROM sessions WHERE user_id = $1', [userId])
+    }
+    await client.query(
+      `INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, detail, ip)
+       VALUES ($1, 'user.status', 'user', $2, $3::jsonb, $4)`,
+      [actorId, userId, JSON.stringify({ status }), ip || null],
+    )
+    return publicUser(rows[0])
+  })
 }
 
 export async function createInvite({ createdBy, maxUses = 1, note = '', expiresAt = null }, ip) {

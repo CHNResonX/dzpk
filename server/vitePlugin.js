@@ -16,6 +16,7 @@ export function roomServer() {
         getShareUrls: () =>
           (server.resolvedUrls?.network ?? []).map((url) => url.replace(/\/$/, '')),
       })
+      await hub.ready
 
       server.middlewares.use(async (req, res, next) => {
         try {

@@ -122,6 +122,16 @@ export function serializeRoom(room) {
         name: player.name,
         seat: player.seat,
         stack: player.stack + committed,
+        walletReserve: Math.max(0, Math.floor(Number(player.walletReserve) || 0)),
+        rebuySeq: Math.max(0, Math.floor(Number(player.rebuySeq) || 0)),
+        pendingRebuy: player.pendingRebuy && typeof player.pendingRebuy === 'object'
+          ? {
+              key: String(player.pendingRebuy.key || '').slice(0, 160),
+              requested: Math.max(0, Math.floor(Number(player.pendingRebuy.requested) || 0)),
+              cap: Math.max(0, Math.floor(Number(player.pendingRebuy.cap) || 0)),
+              seq: Math.max(0, Math.floor(Number(player.pendingRebuy.seq) || 0)),
+            }
+          : null,
         plaques: Math.max(0, Math.floor(Number(player.plaques) || 0)),
         bot: Boolean(player.bot),
         botStyle: player.botStyle ?? null,
@@ -175,6 +185,16 @@ export function restoreRoom(snapshot) {
       railRows: saved.railRows === 1 ? 1 : 2,
       railSalt: Math.max(1, Math.floor(Number(saved.railSalt) || 1)),
       stack: Math.max(0, Number(saved.stack) || 0),
+      walletReserve: Math.max(0, Number(saved.walletReserve) || 0),
+      rebuySeq: Math.max(0, Math.floor(Number(saved.rebuySeq) || 0)),
+      pendingRebuy: saved.pendingRebuy && typeof saved.pendingRebuy === 'object'
+        ? {
+            key: String(saved.pendingRebuy.key || '').slice(0, 160),
+            requested: Math.max(0, Math.floor(Number(saved.pendingRebuy.requested) || 0)),
+            cap: Math.max(0, Math.floor(Number(saved.pendingRebuy.cap) || 0)),
+            seq: Math.max(0, Math.floor(Number(saved.pendingRebuy.seq) || 0)),
+          }
+        : null,
       plaques: Math.max(0, Math.floor(Number(saved.plaques) || 0)),
       stats: saved.stats ? { ...emptyStats(), ...saved.stats } : emptyStats(),
       avatar: {

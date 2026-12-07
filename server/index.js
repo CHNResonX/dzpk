@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { extname, join, normalize } from 'node:path'
+import { extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bootDatabase } from './boot.js'
 import { handleApiRequest } from './http/api.js'
@@ -24,9 +24,9 @@ const CONTENT_TYPES = {
 }
 
 async function resolveFile(urlPath) {
-  const relative = normalize(decodeURIComponent(urlPath)).replace(/^(\.\.[/\\])+/, '')
-  const candidate = join(DIST_DIR, relative)
-  if (candidate.startsWith(DIST_DIR)) {
+  const relative = normalize(decodeURIComponent(urlPath)).replace(/^[/\\]+/, '')
+  const candidate = resolve(DIST_DIR, relative)
+  if (candidate === DIST_DIR || candidate.startsWith(`${DIST_DIR}${sep}`)) {
     const info = await stat(candidate).catch(() => null)
     if (info?.isFile()) return candidate
   }
@@ -44,36 +44,50 @@ const hub = createRoomHub({
 })
 
 const server = createServer(async (request, response) => {
-  const { pathname } = new URL(request.url ?? '/', 'http://localhost')
-  if (pathname === '/health') {
-    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-    response.end(JSON.stringify({ ok: true }))
-    return
-  }
-  if (await handleApiRequest(request, response, { hub })) return
+  try {
+    const { pathname } = new URL(request.url ?? '/', 'http://localhost')
+    if (pathname === '/health') {
+      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      response.end(JSON.stringify({ ok: true }))
+      return
+    }
+    if (await handleApiRequest(request, response, { hub })) return
 
-  const file = await resolveFile(pathname)
-  const info = await stat(file).catch(() => null)
-  if (!info) {
-    response.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' })
-    response.end('还没有构建，请先运行 npm run build')
-    return
+    const file = await resolveFile(pathname)
+    const info = await stat(file).catch(() => null)
+    if (!info) {
+      response.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' })
+      response.end('还没有构建，请先运行 npm run build')
+      return
+    }
+    response.writeHead(200, {
+      'Content-Type': CONTENT_TYPES[extname(file)] ?? 'application/octet-stream',
+      'Cache-Control': /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/.test(pathname)
+        ? 'public, max-age=31536000, immutable'
+        : extname(file) === '.html'
+          ? 'no-cache'
+          : 'public, max-age=3600',
+    })
+    createReadStream(file).pipe(response)
+  } catch (error) {
+    if (!response.headersSent) {
+      response.writeHead(error instanceof URIError ? 400 : 500, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+      })
+      response.end(error instanceof URIError ? 'Invalid request path' : 'Internal server error')
+    } else {
+      response.destroy()
+    }
   }
-  response.writeHead(200, {
-    'Content-Type': CONTENT_TYPES[extname(file)] ?? 'application/octet-stream',
-    'Cache-Control': /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/.test(pathname)
-      ? 'public, max-age=31536000, immutable'
-      : extname(file) === '.html'
-        ? 'no-cache'
-        : 'public, max-age=3600',
-  })
-  createReadStream(file).pipe(response)
 })
 
 server.on('upgrade', (request, socket, head) => {
   if (isRoomSocketRequest(request)) hub.handleUpgrade(request, socket, head)
   else socket.destroy()
 })
+
+await hub.ready
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`德州扑克练习房已启动: http://localhost:${PORT}`)

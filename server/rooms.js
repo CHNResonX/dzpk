@@ -34,9 +34,11 @@ import { fileURLToPath } from 'node:url'
 import { DEFAULT_PEEK_ANIM, holeLookUntilMs } from '../shared/holeAnimBudget.js'
 import { splitIntegerPot } from '../shared/potSplit.js'
 import { authFromToken, listRecentSessionPresence } from './auth/users.js'
+import { getRoomSecuritySettings, ROOM_SECURITY_DEFAULTS } from './auth/settings.js'
 import { bearerToken } from './http/util.js'
 import { BOT_STYLES, chooseBotAction, pickBotNickname } from './bot.js'
 import { closeRoomByCode, insertHandRecord, upsertLiveRoom } from './db/roomsRepo.js'
+import { grantAccountRebuy, getAccountChipBalance, setAccountChipBalance } from './db/chipsRepo.js'
 import { createStore, recordHand, restoreRoom } from './persist.js'
 import { emptyStats, noteHandResult, statsView } from '../shared/stats.js'
 
@@ -50,6 +52,7 @@ const FOLD_RESULT_HOLD_MS = 3200
 const AWAY_ACTION_MS = HAND_PACE.awayActMs
 const HEARTBEAT_MS = 30 * 1000
 const NAME_MAX_LENGTH = 12
+const MAX_WS_MESSAGE_HARD_KB = 256
 
 /**
  * Client HUD tour beat counts — mirrors PokerScene.collectShowdownStops:
@@ -132,18 +135,127 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   let adminNotifyTimer = null
   const store = createStore()
   store.attach(rooms)
-  store.load().then((saved) => {
+  let securitySettings = { ...ROOM_SECURITY_DEFAULTS }
+  const walletSyncs = new Map()
+  const accountJoinLocks = new Map()
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_MESSAGE_HARD_KB * 1024 })
+  const securityReady = getRoomSecuritySettings()
+    .then((settings) => updateSecuritySettings(settings))
+    .catch((error) => console.error('[dzpk] load room security settings', error))
+
+  function updateSecuritySettings(settings = {}) {
+    const bounded = (value, fallback, min, max) => {
+      const number = Number(value)
+      return Number.isInteger(number) ? Math.min(max, Math.max(min, number)) : fallback
+    }
+    securitySettings = {
+      maxGuestBots: bounded(settings.maxGuestBots, ROOM_SECURITY_DEFAULTS.maxGuestBots, 0, 8),
+      maxOpenRooms: bounded(settings.maxOpenRooms, ROOM_SECURITY_DEFAULTS.maxOpenRooms, 1, 100),
+      maxWsMessageKb: bounded(
+        settings.maxWsMessageKb,
+        ROOM_SECURITY_DEFAULTS.maxWsMessageKb,
+        32,
+        MAX_WS_MESSAGE_HARD_KB,
+      ),
+      dailyRebuyCap: bounded(
+        settings.dailyRebuyCap,
+        ROOM_SECURITY_DEFAULTS.dailyRebuyCap,
+        0,
+        100_000_000,
+      ),
+    }
+    // The WebSocket parser retains a fixed hard cap (256 KB); the per-message
+    // check above applies the admin-selected limit immediately to all sockets.
+    return { ...securitySettings }
+  }
+  function queueAccountWallet(userId, balance) {
+    if (!userId) return Promise.resolve()
+    const nextBalance = Math.max(0, Math.floor(Number(balance) || 0))
+    const previous = walletSyncs.get(userId) || Promise.resolve()
+    const next = previous
+      .catch(() => {})
+      .then(() => setAccountChipBalance(userId, nextBalance))
+    walletSyncs.set(userId, next)
+    const cleanup = () => {
+      if (walletSyncs.get(userId) === next) walletSyncs.delete(userId)
+    }
+    void next.then(cleanup, cleanup)
+    return next
+  }
+
+  function syncPlayerWallet(player) {
+    if (!player?.userId || player.bot) return Promise.resolve()
+    return queueAccountWallet(
+      player.userId,
+      (Number(player.stack) || 0) + (Number(player.walletReserve) || 0),
+    )
+  }
+
+  function syncRoomWallets(room) {
+    for (const player of room.players.values()) {
+      void syncPlayerWallet(player).catch((error) => {
+        console.error('[dzpk] account chip sync failed', error)
+      })
+    }
+  }
+
+  async function flushAccountWallet(userId) {
+    await walletSyncs.get(userId)?.catch(() => {})
+  }
+
+  async function withAccountJoinLock(userId, action) {
+    const previous = accountJoinLocks.get(userId) || Promise.resolve()
+    let release
+    const barrier = new Promise((resolve) => {
+      release = resolve
+    })
+    const current = previous.catch(() => {}).then(() => barrier)
+    accountJoinLocks.set(userId, current)
+    await previous.catch(() => {})
+    try {
+      return await action()
+    } finally {
+      release()
+      if (accountJoinLocks.get(userId) === current) accountJoinLocks.delete(userId)
+    }
+  }
+
+  async function recoverPendingRebuys() {
+    for (const room of rooms.values()) {
+      for (const player of room.players.values()) {
+        const pending = player.pendingRebuy
+        if (!pending || !player.userId || player.bot) continue
+        const granted = await grantAccountRebuy(
+          player.userId,
+          pending.key,
+          pending.requested,
+          pending.cap,
+        )
+        if (granted > 0) {
+          player.stack += granted
+          player.rebuySeq = Math.max(Number(player.rebuySeq) || 0, Number(pending.seq) || 0)
+          syncPlayerPlaques(player, room)
+        }
+        player.pendingRebuy = null
+        store.schedule()
+      }
+    }
+  }
+
+  const roomsReady = store.load().then(async (saved) => {
     for (const snapshot of saved) {
       if (!snapshot?.code || rooms.has(snapshot.code)) continue
       const room = restoreRoom(snapshot)
       rooms.set(snapshot.code, room)
       syncRoomDb(room)
     }
+    await securityReady
+    await recoverPendingRebuys()
+    for (const room of rooms.values()) syncRoomWallets(room)
     if (saved.length) console.log(`[dzpk] restored ${rooms.size} room(s)`)
     scheduleAdminNotify()
-  })
-  const wss = new WebSocketServer({ noServer: true })
-
+  }).catch((error) => console.error('[dzpk] restore rooms', error))
+  const ready = Promise.all([securityReady, roomsReady])
   const heartbeat = setInterval(() => {
     for (const socket of wss.clients) {
       if (socket.isAlive === false) {
@@ -207,15 +319,40 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     // Run one message at a time. Overlapping presence + join was wiping session:
     // presence started with session=null and finished after join, writing null back.
     let inbound = Promise.resolve()
+    let pendingMessages = 0
+    let messageWindowStartedAt = Date.now()
+    let messageWindowCount = 0
     socket.on('message', (raw) => {
+      const now = Date.now()
+      if (now - messageWindowStartedAt >= 10_000) {
+        messageWindowStartedAt = now
+        messageWindowCount = 0
+      }
+      messageWindowCount += 1
+      if (messageWindowCount > 120) {
+        socket.close(1008, 'message rate too high')
+        return
+      }
+      const size = Buffer.isBuffer(raw) ? raw.byteLength : Buffer.byteLength(raw.toString())
+      if (size > securitySettings.maxWsMessageKb * 1024) {
+        socket.close(1009, 'message too large')
+        return
+      }
+      if (pendingMessages >= 64) {
+        socket.close(1008, 'message rate too high')
+        return
+      }
       let message
       try {
         message = JSON.parse(raw.toString())
       } catch {
         return
       }
+      if (!message || typeof message !== 'object' || Array.isArray(message)) return
+      pendingMessages += 1
       inbound = inbound
         .then(async () => {
+          if (socket.readyState !== socket.OPEN) return
           const next = await handleMessage(socket, session, message)
           // undefined = leave session as-is (presence / admin pings).
           if (next !== undefined) session = next
@@ -226,6 +363,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
             type: 'error',
             message: isUserError(error) ? error.message : '服务器出错了',
           })
+        })
+        .finally(() => {
+          pendingMessages = Math.max(0, pendingMessages - 1)
         })
     })
 
@@ -402,6 +542,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   async function handleMessage(socket, session, message) {
+    await ready
     if (message.type === 'presence') {
       const account = await authFromToken(message.token || socket.cookieToken || '')
       if (!account?.user) {
@@ -463,6 +604,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
       let room
       if (message.type === 'create') {
+        if (rooms.size >= securitySettings.maxOpenRooms) {
+          throw new RoomError(`当前开放牌桌已达上限（${securitySettings.maxOpenRooms} 桌）`)
+        }
         if (mode === 'human' && !account?.user) {
           throw new RoomError('需要邀请码注册并登录后，才能创建真人牌局')
         }
@@ -472,7 +616,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
           title: mode === 'bots' ? '人机练习房' : cleanName(message.title || ''),
         })
         if (mode === 'bots') {
-          for (let i = 0; i < 5; i++) {
+          const initialBots = account?.user ? 5 : securitySettings.maxGuestBots
+          for (let i = 0; i < initialBots; i++) {
             try {
               addBot(room)
             } catch {
@@ -488,10 +633,18 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         }
       }
 
-      if (session && session.room !== room) leave(session.room, session.player)
-      if (account?.user?.id) releaseUserFromOtherRooms(account.user.id, room, socket)
-
-      const player = attachPlayer(room, socket, message, account)
+      const join = async () => {
+        if (account?.user?.id && hasUnsettledAllIn(account.user.id, room)) {
+          throw new RoomError('当前牌局正在结算，请稍后再进入其他牌桌')
+        }
+        if (session && session.room !== room) leave(session.room, session.player)
+        if (account?.user?.id) await releaseUserFromOtherRooms(account.user.id, room, socket)
+        await flushAccountWallet(account?.user?.id)
+        return attachPlayer(room, socket, message, account)
+      }
+      const player = account?.user?.id
+        ? await withAccountJoinLock(account.user.id, join)
+        : await join()
       if (account?.user) setPresence(socket, account)
       send(socket, {
         type: 'joined',
@@ -545,6 +698,14 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         break
       case 'addBot':
         requireControl(room, player, '添加电脑对手')
+        if (
+          room.mode === 'bots' &&
+          !player.userId &&
+          [...room.players.values()].filter((candidate) => candidate.bot).length >=
+            securitySettings.maxGuestBots
+        ) {
+          throw new RoomError(`访客人机房最多添加 ${securitySettings.maxGuestBots} 个电脑玩家`)
+        }
         addBot(room, message.seat, message.style)
         break
       case 'removeBot':
@@ -590,7 +751,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         room.turnSeq++
         break
       case 'rebuy':
-        rebuy(room, player)
+        await rebuy(room, player)
         break
       case 'exchangePlaques':
         exchangePlaques(room, player, message.count)
@@ -604,7 +765,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         chipPlay(room, player, message)
         return session
       case 'leave':
-        leave(room, player)
+        await leave(room, player)
         return null
       default:
         throw new RoomError('未知操作')
@@ -1076,13 +1237,42 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     syncPlayerPlaques(player, room)
   }
 
-  function rebuy(room, player) {
+  async function rebuy(room, player) {
     if (isHandLive(room.hand) && room.hand.players.has(player.id)) {
       throw new RoomError('这手牌打完才能补码')
     }
     if (player.stack >= room.config.bigBlind) throw new RoomError('筹码还够，不用补')
-    player.stack = room.config.buyIn
+    if (player.userId && !player.bot) {
+      const requested = Math.max(0, Math.floor(room.config.buyIn - player.stack))
+      const seq = (Number(player.rebuySeq) || 0) + 1
+      const pending = {
+        key: `${player.id}:${seq}`,
+        requested,
+        cap: securitySettings.dailyRebuyCap,
+        seq,
+      }
+      player.pendingRebuy = pending
+      await store.flush()
+      let granted
+      try {
+        granted = await grantAccountRebuy(player.userId, pending.key, requested, pending.cap)
+      } catch (error) {
+        player.pendingRebuy = null
+        store.schedule()
+        throw error
+      }
+      player.pendingRebuy = null
+      player.rebuySeq = seq
+      if (granted <= 0) {
+        store.schedule()
+        throw new RoomError('今日补码额度已用完')
+      }
+      player.stack += granted
+    } else {
+      player.stack = room.config.buyIn
+    }
     player.plaques = 0
+    await syncPlayerWallet(player)
   }
 
   function createRoom({ mode = 'human', hostUserId = null, title = '' } = {}) {
@@ -1187,7 +1377,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
   }
 
-  function attachPlayer(room, socket, message, account = null) {
+  async function attachPlayer(room, socket, message, account = null) {
     const accountName = cleanName(account?.user?.displayName || message.name)
     const name = accountName
     let byUser = null
@@ -1213,7 +1403,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (!player && account?.user?.id) {
       player = findOfflineByName(room, name, { seatedOnly: false, userId: account.user.id })
     }
+    let createdPlayer = false
     if (!player) {
+      createdPlayer = true
       player = {
         id: randomUUID(),
         userId: account?.user?.id || null,
@@ -1222,6 +1414,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         socket: null,
         connected: false,
         stack: 0,
+        walletReserve: 0,
+        rebuySeq: 0,
+        pendingRebuy: null,
         plaques: 0,
         railRows: Math.random() < 0.5 ? 1 : 2,
         railSalt: 1 + Math.floor(Math.random() * 90000),
@@ -1229,6 +1424,15 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         avatar: emptyAvatar(),
       }
       room.players.set(player.id, player)
+    }
+    if (player.walletReserve == null) player.walletReserve = 0
+    if (player.rebuySeq == null) player.rebuySeq = 0
+    if (player.pendingRebuy === undefined) player.pendingRebuy = null
+    if (account?.user?.id) {
+      player.userId = account.user.id
+      if (createdPlayer) {
+        player.walletReserve = await getAccountChipBalance(account.user.id)
+      }
     }
     if (!player.stats) player.stats = emptyStats()
     if (player.plaques == null) player.plaques = 0
@@ -1331,6 +1535,18 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     }
   }
 
+  function hasUnsettledAllIn(userId, keepRoom) {
+    for (const room of rooms.values()) {
+      if (room === keepRoom || !isHandLive(room.hand)) continue
+      for (const player of room.players.values()) {
+        if (player.userId !== userId || player.bot) continue
+        const state = room.hand.players.get(player.id)
+        if (state && !state.folded && state.allIn) return true
+      }
+    }
+    return false
+  }
+
   function leave(room, player) {
     setVoiceActive(room, player, false)
     const handState = isHandLive(room.hand) ? room.hand.players.get(player.id) : null
@@ -1366,6 +1582,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   function removePlayer(room, player) {
     setVoiceActive(room, player, false)
+    void syncPlayerWallet(player).catch((error) => {
+      console.error('[dzpk] account chip cashout failed', error)
+    })
     room.players.delete(player.id)
     player.pendingLeave = false
 
@@ -1418,7 +1637,13 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     room.seats[index] = player.id
     player.seat = index
     if (player.stack <= 0) {
-      player.stack = room.config.buyIn
+      if (player.userId && !player.bot) {
+        const funded = Math.min(room.config.buyIn, Math.max(0, Number(player.walletReserve) || 0))
+        player.stack = funded
+        player.walletReserve -= funded
+      } else {
+        player.stack = room.config.buyIn
+      }
       player.plaques = 0
     }
     if (player.plaques == null) player.plaques = 0
@@ -1735,6 +1960,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     for (const player of room.players.values()) {
       send(player.socket, { type: 'state', state: viewFor(room, player.id) })
     }
+    syncRoomWallets(room)
     syncRoomDb(room)
     store.schedule()
     scheduleAdminNotify()
@@ -2099,7 +2325,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   return {
+    ready,
     handleUpgrade,
+    updateSecuritySettings,
     close,
     forceCloseRoom,
     listLiveRooms,

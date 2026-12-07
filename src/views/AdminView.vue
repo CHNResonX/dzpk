@@ -32,6 +32,10 @@ const settingsBusy = ref(false)
 const masterCodeDraft = ref('')
 const masterCodeSource = ref('none')
 const masterCodeUpdatedAt = ref(null)
+const maxGuestBotsDraft = ref(5)
+const maxOpenRoomsDraft = ref(10)
+const maxWsMessageKbDraft = ref(64)
+const dailyRebuyCapDraft = ref(500000)
 
 const modalStack = ref([]) // [{ type: 'room'|'user', ... }, ...]
 
@@ -431,6 +435,10 @@ function applySettings(settings) {
   masterCodeDraft.value = settings?.registerEmailMasterCode || ''
   masterCodeSource.value = settings?.registerEmailMasterCodeSource || 'none'
   masterCodeUpdatedAt.value = settings?.updatedAt || null
+  maxGuestBotsDraft.value = Number(settings?.maxGuestBots ?? 5)
+  maxOpenRoomsDraft.value = Number(settings?.maxOpenRooms ?? 10)
+  maxWsMessageKbDraft.value = Number(settings?.maxWsMessageKb ?? 64)
+  dailyRebuyCapDraft.value = Number(settings?.dailyRebuyCap ?? 500000)
 }
 
 async function loadSettings({ quiet = false } = {}) {
@@ -451,14 +459,52 @@ async function saveSettings() {
     error.value = '万能验证码需为 6 位数字，或留空关闭'
     return
   }
+  if (
+    !Number.isInteger(maxGuestBotsDraft.value) ||
+    maxGuestBotsDraft.value < 0 ||
+    maxGuestBotsDraft.value > 8
+  ) {
+    error.value = '访客人机房 AI 上限需为 0–8'
+    return
+  }
+  if (
+    !Number.isInteger(maxOpenRoomsDraft.value) ||
+    maxOpenRoomsDraft.value < 1 ||
+    maxOpenRoomsDraft.value > 100
+  ) {
+    error.value = '开放房间上限需为 1–100'
+    return
+  }
+  if (
+    !Number.isInteger(maxWsMessageKbDraft.value) ||
+    maxWsMessageKbDraft.value < 32 ||
+    maxWsMessageKbDraft.value > 256
+  ) {
+    error.value = '单条消息上限需为 32–256 KB'
+    return
+  }
+  if (
+    !Number.isSafeInteger(dailyRebuyCapDraft.value) ||
+    dailyRebuyCapDraft.value < 0 ||
+    dailyRebuyCapDraft.value > 100000000
+  ) {
+    error.value = '每日账号补码上限需为 0–100,000,000'
+    return
+  }
   settingsBusy.value = true
   try {
     const data = await auth.adminFetch('/api/admin/settings', {
       method: 'PATCH',
-      body: { registerEmailMasterCode: next },
+      body: {
+        registerEmailMasterCode: next,
+        maxGuestBots: maxGuestBotsDraft.value,
+        maxOpenRooms: maxOpenRoomsDraft.value,
+        maxWsMessageKb: maxWsMessageKbDraft.value,
+        dailyRebuyCap: dailyRebuyCapDraft.value,
+      },
     })
     applySettings(data.settings)
-    note.value = next ? `万能验证码已更新为 ${next}` : '已关闭万能验证码'
+    note.value = '设置已保存并立即生效'
   } catch (e) {
     error.value = e.message
   } finally {
@@ -794,6 +840,32 @@ onBeforeUnmount(() => {
               · 更新于 {{ new Date(masterCodeUpdatedAt).toLocaleString() }}
             </template>
           </p>
+          <label>
+            访客人机房 AI 数量上限（0–8）
+            <input v-model.number="maxGuestBotsDraft" type="number" min="0" max="8" step="1" />
+          </label>
+          <p class="muted">限制每个访客人机房内的电脑玩家总数，创建房间时也会按此上限配置。</p>
+          <label>
+            最大开放房间数量（1–100）
+            <input v-model.number="maxOpenRoomsDraft" type="number" min="1" max="100" step="1" />
+          </label>
+          <p class="muted">达到上限后将暂时不能创建新房间，关闭或清理房间后可继续创建。</p>
+          <label>
+            WebSocket 单条消息上限（32–256 KB）
+            <input v-model.number="maxWsMessageKbDraft" type="number" min="32" max="256" step="1" />
+          </label>
+          <p class="muted">默认 64 KB，最大值受服务器 256 KB 硬上限保护；保存后立即应用于所有连接。</p>
+          <label>
+            每个账号每日补码上限（0–100,000,000）
+            <input
+              v-model.number="dailyRebuyCapDraft"
+              type="number"
+              min="0"
+              max="100000000"
+              step="10000"
+            />
+          </label>
+          <p class="muted">按滚动 24 小时累计计算；设为 0 即关闭账号补码。首次入桌筹码不计入补码额度。</p>
           <button class="primary" type="submit" :disabled="settingsBusy">保存设置</button>
         </form>
       </section>

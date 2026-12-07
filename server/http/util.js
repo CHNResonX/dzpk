@@ -1,3 +1,5 @@
+import { isIP } from 'node:net'
+
 export function readBody(req, limit = 1_000_000) {
   return new Promise((resolve, reject) => {
     const chunks = []
@@ -34,9 +36,33 @@ export function sendJson(res, status, body) {
 }
 
 export function clientIp(req) {
-  const xf = req.headers['x-forwarded-for']
-  if (typeof xf === 'string' && xf.trim()) return xf.split(',')[0].trim()
-  return req.socket?.remoteAddress || ''
+  const parseAddress = (raw) => {
+    const value = String(raw || '').trim()
+    const normalizeMapped = (address) => address.replace(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i, '$1')
+    const bracketed = value.match(/^\[([^\]]+)\](?::\d+)?$/)
+    if (bracketed && isIP(bracketed[1])) return normalizeMapped(bracketed[1])
+    if (isIP(value)) return normalizeMapped(value)
+    const ipv4WithPort = value.match(/^((?:\d{1,3}\.){3}\d{1,3}):\d+$/)
+    return ipv4WithPort && isIP(ipv4WithPort[1]) ? normalizeMapped(ipv4WithPort[1]) : ''
+  }
+  // The origin is bound behind the reverse proxy in production; prefer the
+  // canonical client-IP headers that the proxy overwrites.
+  const cloudflareIp = parseAddress(req.headers['cf-connecting-ip'])
+  if (cloudflareIp) return cloudflareIp
+  const realIp = parseAddress(req.headers['x-real-ip'])
+  if (realIp) return realIp
+
+  // Proxies should append their peer address to X-Forwarded-For. Taking the
+  // rightmost valid hop avoids trusting a client-supplied leftmost value.
+  const forwarded = req.headers['x-forwarded-for']
+  if (typeof forwarded === 'string') {
+    const hops = forwarded.split(',').map((value) => value.trim()).filter(Boolean)
+    for (let i = hops.length - 1; i >= 0; i--) {
+      const address = parseAddress(hops[i])
+      if (address) return address
+    }
+  }
+  return parseAddress(req.socket?.remoteAddress) || ''
 }
 
 export function bearerToken(req) {
