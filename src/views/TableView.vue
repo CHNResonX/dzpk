@@ -710,14 +710,14 @@ function dealManual() {
 
     <header class="hud hud-top">
       <div class="top-actions">
-        <button
+        <!-- <button
           v-if="room"
           type="button"
           class="ghost mobile-switch"
           @click="router.push({ name: 'mobile-table', params: { code: code } })"
         >
           手机端
-        </button>
+        </button> -->
         <button
           v-if="room"
           type="button"
@@ -795,7 +795,9 @@ function dealManual() {
           :title="rosterPanelOpen ? '收起名单' : '展开在座名单'"
           @click="toggleRosterPanel"
         >
-          <span class="roster-heading-desktop">{{ rosterPanelOpen ? "收起名单" : `在座 ${seated.length} / 9` }}</span>
+          <span class="roster-heading-desktop">{{
+            rosterPanelOpen ? "收起名单" : `在座 ${seated.length} / 9`
+          }}</span>
           <span class="roster-heading-mobile">名单</span>
         </button>
         <button
@@ -2270,14 +2272,22 @@ function dealManual() {
     width: min(360px, calc(100vw - 24px));
     min-width: 0;
     max-width: none;
-    max-height: calc(100dvh - max(24px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) + 24px));
+    max-height: calc(
+      100dvh -
+        max(
+          24px,
+          env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) +
+            24px
+        )
+    );
     height: auto;
     padding: 12px;
     border-radius: 14px;
     opacity: 0;
     visibility: hidden;
     transform: translate(-50%, -48%) scale(0.98);
-    transition: opacity 0.16s ease-out, transform 0.16s ease-out, visibility 0.16s;
+    transition: opacity 0.16s ease-out, transform 0.16s ease-out,
+      visibility 0.16s;
     pointer-events: none;
     font-size: 13px;
   }
