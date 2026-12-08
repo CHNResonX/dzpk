@@ -264,6 +264,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="room-voice" :class="{ 'is-live': joined, 'is-muted': muted }">
+    <button type="button" class="voice-button speaker-button" :class="{ active: joined }" :disabled="!joined && !canConnect" :aria-pressed="joined" :title="error || (joined ? '断开语音' : '连接语音')" @click="connectVoice">
+      <img src="/svgs/laba.svg" alt="" />
+    </button>
+    <button type="button" class="voice-button mic-button" :class="{ active: joined && !muted }" :disabled="!joined" :aria-pressed="joined && !muted" :title="joined ? (muted ? '开启麦克风' : '关闭麦克风') : '先连接语音'" @click="toggleMicrophone">
+      <img src="/svgs/mai.svg" alt="" />
+    </button>
     <div v-if="joined && peerRows.length" class="voice-list" aria-label="房间语音成员">
       <div v-for="peer in peerRows" :key="peer.id" class="voice-peer" :class="{ speaking: peer.speaking }">
         <button type="button" class="peer-speaker" :class="{ muted: peer.muted, speaking: peer.speaking }" :aria-label="peer.muted ? `取消静音${peer.name}` : `静音${peer.name}`" @click="togglePeerMute(peer.id)">
@@ -272,12 +278,6 @@ onBeforeUnmount(() => {
         <span>{{ peer.name }}</span>
       </div>
     </div>
-    <button type="button" class="voice-button speaker-button" :class="{ active: joined }" :disabled="!joined && !canConnect" :aria-pressed="joined" :title="error || (joined ? '断开语音' : '连接语音')" @click="connectVoice">
-      <img src="/svgs/laba.svg" alt="" />
-    </button>
-    <button type="button" class="voice-button mic-button" :class="{ active: joined && !muted }" :disabled="!joined" :aria-pressed="joined && !muted" :title="joined ? (muted ? '开启麦克风' : '关闭麦克风') : '先连接语音'" @click="toggleMicrophone">
-      <img src="/svgs/mai.svg" alt="" />
-    </button>
     <span v-if="error || playbackBlocked" class="voice-error" role="status">{{ error || '声音被拦截，请重新连接语音' }}</span>
   </div>
 </template>
@@ -286,6 +286,7 @@ onBeforeUnmount(() => {
 .room-voice {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 5px;
 }
@@ -310,13 +311,11 @@ onBeforeUnmount(() => {
 .voice-button:disabled { filter: brightness(.72); }
 
 .voice-list {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 6px);
   display: grid;
   justify-items: end;
   gap: 3px;
   min-width: max-content;
+  align-self: flex-end;
 }
 .voice-peer { display: flex; align-items: center; gap: 3px; color: #fff; font-size: 12px; line-height: 1.3; }
 .voice-peer.speaking { color: #61ce89; }
