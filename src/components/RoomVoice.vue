@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoomStore } from '../stores/room.js'
 
 const store = useRoomStore()
@@ -231,7 +231,7 @@ function handleVoiceEvent(event) {
   }
 }
 
-async function toggleConnection({ preserveError = false } = {}) {
+function toggleConnection({ preserveError = false } = {}) {
   if (!preserveError) error.value = ''
   if (!joined.value) {
     if (!canConnect.value) return
@@ -260,22 +260,26 @@ async function toggleConnection({ preserveError = false } = {}) {
     return
   }
 
-  if (playbackBlocked.value) {
-    try {
-      await audioContext?.resume?.()
-      await Promise.all(
-        [...peers.values()]
-          .filter((peer) => peer.audio?.srcObject)
-          .map((peer) => peer.audio.play()),
-      )
-      playbackBlocked.value = false
-      return
-    } catch {
-      playbackBlocked.value = true
-      return
-    }
-  }
   clearVoice()
+}
+
+async function unlockPlayback() {
+  if (!joined.value || !playbackBlocked.value) return
+  try {
+    await audioContext?.resume?.()
+    await Promise.all(
+      [...peers.values()]
+        .filter((peer) => peer.audio?.srcObject)
+        .map((peer) => peer.audio.play()),
+    )
+    playbackBlocked.value = false
+  } catch {
+    playbackBlocked.value = true
+  }
+}
+
+function handlePlaybackGesture() {
+  void unlockPlayback()
 }
 
 async function startMicrophone() {
@@ -368,7 +372,16 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(clearVoice)
+onMounted(() => {
+  document.addEventListener('pointerdown', handlePlaybackGesture, true)
+  document.addEventListener('keydown', handlePlaybackGesture, true)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', handlePlaybackGesture, true)
+  document.removeEventListener('keydown', handlePlaybackGesture, true)
+  clearVoice()
+})
 </script>
 
 <template>
