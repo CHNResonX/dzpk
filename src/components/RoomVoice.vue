@@ -289,16 +289,25 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   gap: 5px;
+  width: 36px;
+  flex: 0 0 36px;
 }
 
 .voice-button {
   display: grid;
   place-items: center;
+  box-sizing: border-box;
   width: 36px;
   height: 36px;
   min-height: 36px;
+  min-width: 36px;
   flex: 0 0 36px;
   padding: 0;
+  margin: 0;
+  line-height: 0;
+  appearance: none;
+  transform: none;
+  transition: none;
   border: 1px solid var(--brand-outline, #7896a5);
   border-radius: 9px;
   background: var(--brand-info-surface, rgba(15, 27, 37, 0.88));
@@ -309,6 +318,7 @@ onBeforeUnmount(() => {
 .voice-button.active { border-color: #7acb98; }
 .mic-button:not(.active) img { opacity: .72; }
 .voice-button:disabled { filter: brightness(.72); }
+.voice-button:active { transform: none; }
 
 .voice-list {
   display: grid;
