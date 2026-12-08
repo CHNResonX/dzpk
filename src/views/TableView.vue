@@ -26,6 +26,7 @@ import { useAuthStore } from "../stores/auth";
 import { useRoomStore } from "../stores/room";
 import { PokerScene } from "../three/PokerScene";
 import { usePanelOpen } from "../ui/panelOpen.js";
+import { watchPortraitToLandscapeReload } from "../ui/orientationReload.js";
 
 const route = useRoute();
 const router = useRouter();
@@ -74,6 +75,7 @@ const phoneLandscape = ref(false);
 const touchGame = ref(false);
 let landscapeMq = null;
 let touchGameMq = null;
+let stopOrientationReload = null;
 /** Desktop roster body; default collapsed so it doesn't cover the table. */
 const { open: rosterPanelOpen, toggle: toggleRosterPanel } = usePanelOpen(
   "roster",
@@ -601,6 +603,7 @@ async function exitFullscreen() {
 }
 
 onMounted(async () => {
+  stopOrientationReload = watchPortraitToLandscapeReload();
   document.addEventListener("fullscreenchange", syncFullscreen);
   document.addEventListener("webkitfullscreenchange", syncFullscreen);
   landscapeMq = window.matchMedia(
@@ -662,6 +665,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  stopOrientationReload?.();
+  stopOrientationReload = null;
   document.documentElement.classList.remove("mobile-table-lock");
   document.removeEventListener("fullscreenchange", syncFullscreen);
   document.removeEventListener("webkitfullscreenchange", syncFullscreen);

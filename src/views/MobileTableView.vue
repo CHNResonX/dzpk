@@ -6,6 +6,7 @@ import { DEFAULT_PLAQUE_VALUE, formatChipValue, looseChipValue } from '../../sha
 import CharacterPicker from '../components/CharacterPicker.vue'
 import RoomVoice from '../components/RoomVoice.vue'
 import { useRoomStore } from '../stores/room.js'
+import { watchPortraitToLandscapeReload } from '../ui/orientationReload.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -20,6 +21,7 @@ const raiseOpen = ref(false)
 const copied = ref(false)
 const recovering = ref(false)
 let recoveryTimer = null
+let stopOrientationReload = null
 
 const room = computed(() => store.room)
 const game = computed(() => room.value?.game ?? null)
@@ -163,6 +165,7 @@ function recoverTable() {
 }
 
 onMounted(async () => {
+  stopOrientationReload = watchPortraitToLandscapeReload()
   const code = String(route.params.code ?? '')
   if (code && store.playerName && !room.value) {
     roomCode.value = code
@@ -179,6 +182,8 @@ watch(() => route.params.code, (code) => {
 })
 
 onBeforeUnmount(() => {
+  stopOrientationReload?.()
+  stopOrientationReload = null
   clearTimeout(recoveryTimer)
   // Pinia room socket stays alive during in-app route changes; normal lobby leave is explicit.
 })
