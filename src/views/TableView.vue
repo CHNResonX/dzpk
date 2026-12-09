@@ -73,6 +73,22 @@ const exchangeOpen = ref(false);
 /** 放大后的聊天面板。 */
 const chatOpen = ref(false);
 const chatListEl = ref(null);
+/**
+ * 聊天区文案自动隐藏：最后一条消息之后静默这么久就收起文案，
+ * 只留一块可点区域，点一下才进聊天弹框。
+ */
+const CHAT_HUD_IDLE_MS = 15000;
+const chatHudIdle = ref(false);
+let chatHudIdleTimer = null;
+
+/** 显示聊天文案并重新计时；鼠标移入 / 来新消息都会刷新。 */
+function keepChatHudAwake() {
+  chatHudIdle.value = false;
+  clearTimeout(chatHudIdleTimer);
+  chatHudIdleTimer = setTimeout(() => {
+    chatHudIdle.value = true;
+  }, CHAT_HUD_IDLE_MS);
+}
 const calloutVolume = ref(getCalloutVolume());
 const exchangeCount = ref(1);
 const B_LONG_MS = 420;
@@ -483,10 +499,11 @@ watch(
   }
 );
 
-// 聊天列表：来新消息就贴到底部，保证最新的 5 条可见。
+// 聊天列表：来新消息就贴到底部，保证最新的 5 条可见；同时把文案重新亮起来。
 watch(
   () => store.chatLog.length,
   async () => {
+    keepChatHudAwake();
     await nextTick();
     const el = chatListEl.value;
     if (el) el.scrollTop = el.scrollHeight;
@@ -727,6 +744,8 @@ onMounted(async () => {
   }
   window.addEventListener("keydown", onExchangeKeyDown);
   window.addEventListener("keyup", onExchangeKeyUp);
+  // 进桌先把聊天文案亮一会儿，之后按静默时间自动隐藏。
+  keepChatHudAwake();
 
   if (!store.playerName) {
     router.replace({ name: "lobby", query: { code: code.value } });
@@ -753,6 +772,8 @@ onBeforeUnmount(() => {
   landscapeMq = null;
   touchGameMq = null;
   clearTimeout(bKeyTimer);
+  clearTimeout(chatHudIdleTimer);
+  chatHudIdleTimer = null;
   window.removeEventListener("keydown", onExchangeKeyDown);
   window.removeEventListener("keyup", onExchangeKeyUp);
   clearTimeout(fullscreenNoteTimer);
@@ -1103,12 +1124,20 @@ function dealManual() {
       </div>
     </aside>
 
-    <!-- 聊天常驻在「名单」触发器下面，不跟着名单弹框开合；只展示 5 行，放大后进独立的输入面板。 -->
+    <!-- 聊天常驻在「名单」触发器下面，位置固定；整块可点，点击打开聊天弹框。
+         文案静默一段时间后自动隐藏，隐藏后这块区域仍然可点。 -->
     <section
       v-if="room"
       class="hud chat-hud"
-      :class="{ 'is-shifted': rosterPanelOpen }"
-      aria-label="聊天"
+      :class="{ 'is-idle': chatHudIdle }"
+      role="button"
+      tabindex="0"
+      title="打开聊天"
+      aria-label="打开聊天"
+      @click="chatOpen = true"
+      @keydown.enter.prevent="chatOpen = true"
+      @keydown.space.prevent="chatOpen = true"
+      @mouseenter="keepChatHudAwake"
     >
       <span class="chat-hud-title">聊天</span>
       <ul ref="chatListEl" class="chat-list" aria-live="polite">
@@ -1125,14 +1154,6 @@ function dealManual() {
           还没有人说话
         </li>
       </ul>
-      <UiButton
-        class="chat-expand"
-        title="放大聊天"
-        aria-label="放大聊天"
-        @click="chatOpen = true"
-      >
-        <span class="chat-expand-icon" aria-hidden="true"></span>
-      </UiButton>
     </section>
 
     <ChatPanel
@@ -2136,22 +2157,24 @@ function dealManual() {
   display: none;
 }
 
-/* 聊天常驻块：贴在「名单」触发器下面，直接压在场景上，不套卡片。 */
+/* 聊天常驻块：贴在「名单」触发器下面，直接压在场景上，不套卡片。整块可点开弹框。 */
 .chat-hud {
   top: 78px;
   left: 16px;
-  z-index: 3;
+  /* 压在场景之上，但低于名单弹框：名单展开时直接盖住聊天区。 */
+  z-index: 1;
   display: grid;
   justify-items: stretch;
   gap: 2px;
   width: 220px;
   max-width: calc(100vw - 32px);
-  transition: left 160ms ease;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
-/* PC 名单展开时把聊天挪到名单右侧，避免互相遮挡。 */
-.chat-hud.is-shifted {
-  left: 246px;
+.chat-hud:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
 }
 
 /* 只留「聊天」两个字做标识，不带头条背景、不带条数。 */
@@ -2161,6 +2184,15 @@ function dealManual() {
   font-weight: 600;
   line-height: 1.4;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 6px rgba(0, 0, 0, 0.55);
+}
+
+/* 静默一段时间后消息列表自动淡出（「聊天」二字保留做入口）；盒子尺寸不变，所以这块区域仍然可点。 */
+.chat-hud .chat-list {
+  transition: opacity 220ms ease;
+}
+
+.chat-hud.is-idle .chat-list {
+  opacity: 0;
 }
 
 .chat-hud .chat-list {
@@ -2217,41 +2249,6 @@ function dealManual() {
 .chat-hud .chat-empty {
   color: #a3ada3;
   font-size: 12px;
-}
-
-/* 放大按钮：只要一个正方形图标位，无底色无边框，图标颜色对齐上方「聊天」标题。 */
-.chat-expand {
-  justify-self: start;
-  width: 26px;
-  min-width: 26px;
-  height: 26px;
-  min-height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--gold);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-}
-
-.chat-expand:hover {
-  background: transparent;
-  opacity: 0.8;
-}
-
-.chat-expand-icon {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  background: currentColor;
-  -webkit-mask-image: url("/svgs/expand.svg");
-  mask-image: url("/svgs/expand.svg");
-  -webkit-mask-position: center;
-  -webkit-mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-position: center;
-  mask-size: contain;
-  mask-repeat: no-repeat;
 }
 
 .roster-title {
@@ -2800,13 +2797,13 @@ function dealManual() {
     font-size: 0.85em;
   }
 
-  /* 手机聊天常驻块：屏幕小，只留 2 行，压在名单触发器正下方，尽量不盖牌桌。 */
+  /* 手机聊天常驻块：屏幕小，只留 2 行，压在大按钮正下方，宽度再收窄一些不压牌桌。 */
   .chat-hud {
     --chat-rows: 2;
     top: max(56px, calc(env(safe-area-inset-top, 0px) + 50px));
     left: max(8px, env(safe-area-inset-left, 0px));
-    width: 190px;
-    max-width: calc(66vw - 8px);
+    width: 148px;
+    max-width: calc(48vw - 8px);
     font-size: 12px;
   }
 
@@ -2818,17 +2815,9 @@ function dealManual() {
     font-size: 11px;
   }
 
-  /* 手机手指粗，图标按钮给到 30px 仍然是无底色无边框。 */
-  .chat-expand {
-    width: 30px;
-    min-width: 30px;
-    height: 30px;
-    min-height: 30px;
-  }
-
-  /* 手机上名单是整屏弹框，聊天跟着一起被遮住，不需要横移。 */
-  .chat-hud.is-shifted {
-    left: max(8px, env(safe-area-inset-left, 0px));
+  /* 手机名字列再收紧一点，给消息正文留出省略空间。 */
+  .chat-name {
+    max-width: 52px;
   }
 
   /* Decorative card faces — exception to font-min; slightly larger on phone. */
@@ -3235,7 +3224,7 @@ function dealManual() {
   --chat-rows: 2;
   top: max(52px, calc(env(safe-area-inset-top, 0px) + 46px));
   left: max(8px, env(safe-area-inset-left, 0px));
-  width: 186px;
+  width: 150px;
   max-height: calc(100dvh - 64px);
 }
 

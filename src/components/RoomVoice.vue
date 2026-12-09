@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoomStore } from '../stores/room.js'
+import { PrefKey, getFlag, setFlag } from '../prefs.js'
 import UiButton from './UiButton.vue'
 
 const store = useRoomStore()
@@ -9,7 +10,17 @@ const props = defineProps({
   autoJoin: { type: Boolean, default: true },
 })
 const joined = ref(false)
-const muted = ref(false)
+/**
+ * 麦克风开关：开=正常说话，关=仍然待在语音里但本端静音。
+ * 记住上次选择（localStorage），默认开麦，所以 muted 由它推导。
+ */
+const micOn = ref(getFlag(PrefKey.voiceMicOn, true))
+const muted = computed(() => !micOn.value)
+
+/** 把持久化的麦克风状态套到本地音轨上。 */
+function applyMicToTracks() {
+  for (const track of localStream?.getAudioTracks?.() ?? []) track.enabled = micOn.value
+}
 /** 语音链路正在自愈（重连 / 重新协商），UI 只显示旋转动画，不弹文字。 */
 const reconnecting = ref(false)
 const peerRows = ref([])
@@ -251,7 +262,6 @@ function clearVoice(notifyServer = true) {
   if (joined.value && notifyServer && store.roomCode) store.leaveVoice()
   stopLoops()
   joined.value = false
-  muted.value = false
   reconnecting.value = false
   reconnectingUntil = 0
   reconnectingSince = 0
@@ -753,7 +763,8 @@ async function startVoice({ silent = false } = {}) {
       video: false,
     })
     joined.value = true
-    muted.value = false
+    // 沿用上次的麦克风开关：上次关麦就静音进语音。
+    applyMicToTracks()
     store.joinVoice()
     sendPing()
     markReconnecting(4000)
@@ -796,8 +807,10 @@ watch(
 
 function toggleMicrophone() {
   if (!joined.value) return
-  muted.value = !muted.value
-  for (const track of localStream?.getAudioTracks?.() ?? []) track.enabled = !muted.value
+  micOn.value = !micOn.value
+  // 记住这次选择，下次进桌 / 刷新后沿用。
+  setFlag(PrefKey.voiceMicOn, micOn.value)
+  applyMicToTracks()
 }
 
 watch(() => store.voiceEvent, handleVoiceEvent)

@@ -86,6 +86,8 @@ export const PrefKey = {
   liveHandHint: 'dzpk.liveHandHint',
   /** Auto-join the table voice channel when entering a room. */
   voiceAutoJoin: 'dzpk.voiceAutoJoin',
+  /** 语音麦克风开关：记住上次选择（默认开麦）。 */
+  voiceMicOn: 'dzpk.voiceMicOn',
   panel: (id) => `dzpk.panel.${id}`,
   /** 术语提示语音（荷官喊话）音量，0–1，默认 0.5。 */
   calloutVolume: 'dzpk.calloutVolume',
