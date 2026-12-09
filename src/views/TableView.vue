@@ -1629,14 +1629,14 @@ function dealManual() {
 
 .room-label {
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1;
   white-space: nowrap;
 }
 
 .room-code {
   /* 与两侧文案同字号，只靠金色区分主次。 */
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1;
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
@@ -1647,9 +1647,9 @@ function dealManual() {
 .room-meta {
   display: flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 5px;
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -2873,11 +2873,6 @@ function dealManual() {
   pointer-events: auto;
 }
 
-.table-page.phone-landscape .room-label {
-  color: #fff;
-  font-size: 12px;
-}
-
 .table-page.phone-landscape .room-chip {
   gap: 5px;
   padding: 2px 0;
@@ -2885,12 +2880,6 @@ function dealManual() {
   border-radius: 6px;
   background: transparent;
   backdrop-filter: none;
-}
-
-.table-page.phone-landscape .room-meta {
-  display: flex;
-  font-size: 11px;
-  gap: 4px;
 }
 
 .table-page.phone-landscape .room-chip-br {
@@ -2912,6 +2901,7 @@ function dealManual() {
 
 .table-page.phone-landscape .room-label {
   writing-mode: horizontal-tb;
+  color: #fff;
   font-size: 12px;
 }
 
