@@ -27,6 +27,8 @@ function voiceSnapshot(peer) {
     iceConnectionState: connection.iceConnectionState,
     iceGatheringState: connection.iceGatheringState,
     signalingState: connection.signalingState,
+    /** 实际打通的通路：host=局域网直连，srflx=STUN 打洞，relay=走 TURN。 */
+    path: peer.path || null,
     restarts: peer.restarts,
     rebuilds: peer.rebuilds,
     mediaStalls: peer.mediaStalls,
@@ -81,7 +83,7 @@ function iceConfig() {
     seen.add(key)
     iceServers.push(server)
   }
-  return { iceServers, iceCandidatePoolSize: 2 }
+  return { iceServers }
 }
 
 let localStream = null
@@ -213,6 +215,7 @@ function closePeer(peerId) {
   if (!peer) return
   peer.connection.ontrack = null
   peer.connection.onicecandidate = null
+  peer.connection.onicegatheringstatechange = null
   peer.connection.onconnectionstatechange = null
   try {
     peer.connection.close()
@@ -310,6 +313,24 @@ function createPeer(peerId, name = '') {
         candidate: candidate.toJSON?.() ?? candidate,
       })
     }
+  }
+  // 收集完成后提示本端有哪些候选类型；没有 relay 说明没配 TURN，跨网络会连不上。
+  connection.onicegatheringstatechange = () => {
+    if (connection.iceGatheringState !== 'complete') return
+    connection
+      .getStats()
+      .then((stats) => {
+        const types = new Set()
+        stats.forEach((report) => {
+          if (report.type === 'local-candidate') types.add(report.candidateType)
+        })
+        const list = [...types]
+        const hint = types.has('relay')
+          ? ''
+          : '（没有 relay 候选：跨网络/手机流量下可能连不上，需要在服务器配 TURN）'
+        voiceLog('info', `本端 ICE 候选类型：${list.join('/') || '无'}${hint}`)
+      })
+      .catch(() => {})
   }
   connection.ontrack = ({ streams, track }) => {
     if (streams?.[0]) audio.srcObject = streams[0]
@@ -620,7 +641,13 @@ async function runPeerPoll() {
     let energy = null
     let duration = null
     let level = null
+    let selectedPairId = null
+    const candidates = new Map()
     stats.forEach((report) => {
+      if (report.type === 'candidate') candidates.set(report.id, report)
+      if (report.type === 'transport' && report.selectedCandidatePairId) {
+        selectedPairId = report.selectedCandidatePairId
+      }
       if (report.type !== 'inbound-rtp') return
       if (report.kind !== 'audio' && report.mediaType !== 'audio') return
       if (report.bytesReceived != null) bytes = Number(report.bytesReceived)
@@ -628,6 +655,23 @@ async function runPeerPoll() {
       if (report.totalSamplesDuration != null) duration = report.totalSamplesDuration
       if (report.audioLevel != null) level = report.audioLevel
     })
+
+    // 记录实际打通的通路类型：host 直连 / srflx 打洞 / relay 中继。
+    let pair = selectedPairId ? stats.get(selectedPairId) : null
+    if (!pair) {
+      stats.forEach((report) => {
+        if (!pair && report.type === 'candidate-pair' && report.state === 'succeeded') pair = report
+      })
+    }
+    if (pair) {
+      const local = candidates.get(pair.localCandidateId)
+      const remote = candidates.get(pair.remoteCandidateId)
+      const path = [local?.candidateType, remote?.candidateType].filter(Boolean).join('<->')
+      if (path && peer.path !== path) {
+        peer.path = path
+        voiceLog('info', `语音通路已建立：${path}`, voiceSnapshot(peer))
+      }
+    }
 
     // 媒体流心跳：只要能持续收到 RTP，就认为链路活着（静音时也有静音包）。
     const mediaChanged = bytes !== peer.lastInboundBytes
