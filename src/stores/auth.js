@@ -99,10 +99,15 @@ async function api(path, { method = 'GET', body, token } = {}) {
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
   if (cookieConsentAllowed()) headers['X-Dzpk-Cookie'] = '1'
-  const res = await fetch(path, {
+  // Keep API requests bound to the current hostname and bypass browser-cached
+  // permanent redirects from when the alternate domain pointed at the primary.
+  const requestUrl = new URL(path, window.location.origin)
+  requestUrl.searchParams.set('_site', window.location.hostname)
+  const res = await fetch(requestUrl, {
     method,
     headers,
     credentials: 'same-origin',
+    cache: 'no-store',
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const data = await res.json().catch(() => ({}))
