@@ -309,11 +309,13 @@ onBeforeUnmount(() => {
         <button type="button" title="整理筹码" @click="tidyChips">整理</button>
         <button type="button" title="兑换筹码" :disabled="active || (!canBuyPlaques && !(me?.plaques > 0))" @click="exchangeChips">兑换</button>
         <button type="button" title="起身离桌" @click="store.stand()">起身</button>
-        <button type="button" title="玩法介绍" @click="rulesOpen = true">玩法</button>
       </nav>
 
       <div v-if="room" class="mobile-bottom-right-controls">
         <RoomVoice />
+        <button type="button" class="recovery-button" title="玩法介绍" @click="rulesOpen = true">
+          玩法
+        </button>
         <button type="button" class="recovery-button" :disabled="recovering" @click="recoverTable">
           {{ recovering ? '正在恢复…' : '脱离卡死' }}
         </button>
