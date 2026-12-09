@@ -10,11 +10,11 @@ function createFloorTexture() {
   canvas.width = size
   canvas.height = size
   const ctx = canvas.getContext('2d')
-  ctx.fillStyle = themeColor('--brand-floor', '#0b1c2a')
+  ctx.fillStyle = themeColor('--brand-floor', '#0c0e11')
   ctx.fillRect(0, 0, size, size)
 
   SUIT_ORDER.forEach((suit, i) => {
-    ctx.fillStyle = suit === 'h' || suit === 'd' ? '#302837' : themeColor('--brand-floor-mark', '#153149')
+    ctx.fillStyle = suit === 'h' || suit === 'd' ? '#2a1114' : themeColor('--brand-floor-mark', '#171a20')
     drawSuit(ctx, suit, (i % 2) * 128 + 64, Math.floor(i / 2) * 128 + 64, 30)
   })
 

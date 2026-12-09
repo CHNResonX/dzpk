@@ -163,11 +163,11 @@ function createFeltTexture() {
   canvas.height = height
   const ctx = canvas.getContext('2d')
 
-  // Light blue felt with a gentle edge falloff so the table stays readable.
+  // Early casino green baize: warmer mid-green centre, deeper edge.
   const glow = ctx.createRadialGradient(width / 2, height / 2, 60, width / 2, height / 2, width * 0.58)
-  glow.addColorStop(0, '#4385a5')
-  glow.addColorStop(0.45, '#2c6b8a')
-  glow.addColorStop(1, '#1b4964')
+  glow.addColorStop(0, '#1f8a58')
+  glow.addColorStop(0.45, '#146b42')
+  glow.addColorStop(1, '#0b3a24')
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, width, height)
 
@@ -287,9 +287,9 @@ function createBettingLine(height) {
   const mesh = new THREE.Mesh(
     new THREE.ShapeGeometry(ring, 96),
     new THREE.MeshBasicMaterial({
-      color: 0xe6a957,
+      color: 0xf0d070,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.75,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -312,9 +312,9 @@ export const RAIL_PROFILE = {
   bevelSegments: 4,
   /** Extrude origin relative to felt Y (world). */
   yOffset: -0.008,
-  /** Light gray padded rail and table skirt. */
-  color: 0xc8c9ca,
-  skirtColor: 0xc8c9ca,
+  /** Early brown leather padded rail / table skirt. */
+  color: 0x5c342e,
+  skirtColor: 0x5c342e,
   /** Thin leather fascia under the cushion (m). 0 = none. */
   skirtDepth: 0.055,
   skirtThickness: 0.045,
@@ -438,7 +438,7 @@ export function createTable(options = {}) {
         bevelEnabled: false,
         curveSegments,
       }),
-      createLeatherMaterial(skirtColor ?? 0x777777),
+      createLeatherMaterial(skirtColor ?? 0x5c342e),
     )
     skirt.rotation.x = -Math.PI / 2
     skirt.position.y = height + yOffset - skirtDepth

@@ -8,16 +8,16 @@
 }
 
 :root {
-  /* Shared table brand palette: DOM UI and the Three.js scene read these tokens. */
-  --brand-navy: #173d59;
-  --brand-navy-light: #2a6485;
-  --brand-floor: #1b354a;
-  --brand-floor-mark: #2b4c63;
-  --brand-info-surface: rgba(10, 29, 44, 0.9);
-  --brand-info-hover: rgba(18, 48, 69, 0.94);
-  --brand-outline: rgba(111, 162, 190, 0.32);
-  --bg: #0b1117;
-  --surface: rgba(13, 25, 34, 0.88);
+  /* Shared table brand palette: restored early green-felt theme (pre-navy). */
+  --brand-navy: #1f7a50;
+  --brand-navy-light: #26905f;
+  --brand-floor: #0c0e11;
+  --brand-floor-mark: #171a20;
+  --brand-info-surface: rgba(9, 17, 13, 0.9);
+  --brand-info-hover: rgba(15, 28, 21, 0.94);
+  --brand-outline: rgba(255, 255, 255, 0.14);
+  --bg: #0b0f0d;
+  --surface: rgba(16, 22, 19, 0.82);
   --line: rgba(255, 255, 255, 0.12);
   --text: #f2f4ef;
   --text-dim: #a3ada3;

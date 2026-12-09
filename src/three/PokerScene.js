@@ -642,7 +642,7 @@ export class PokerScene {
     this.boardDetached = false
 
     this.scene = new THREE.Scene()
-    const floorColor = themeColor('--brand-floor', '#0b1c2a')
+    const floorColor = themeColor('--brand-floor', '#0c0e11')
     this.scene.background = new THREE.Color(floorColor)
     // Locked overview only frames the table — tight fog / far plane culls the rest.
     this.scene.fog = LOCK_PUBLIC_VIEW
@@ -680,12 +680,7 @@ export class PokerScene {
 
   buildWorld() {
     const { scene } = this
-    const floorColor = themeColor('--brand-floor', '#0b1c2a')
-    this.hemi = new THREE.HemisphereLight(
-      themeColor('--brand-navy-light', '#2a6485'),
-      floorColor,
-      0.5,
-    )
+    this.hemi = new THREE.HemisphereLight(0x8899aa, 0x0a0806, 0.5)
     scene.add(this.hemi)
 
     const spot = new THREE.SpotLight(0xfff1d6, 68, 0, 0.72, 0.6, 2)
