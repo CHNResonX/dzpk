@@ -929,28 +929,26 @@ function dealManual() {
       aria-label="名单"
       :class="{ open: rosterOpen, collapsed: !rosterPanelOpen }"
     >
-      <div class="roster-head">
+      <div
+        class="roster-head"
+        role="button"
+        tabindex="0"
+        :aria-expanded="rosterPanelOpen ? 'true' : 'false'"
+        :title="rosterPanelOpen ? '收起名单' : '展开名单'"
+        @click="toggleRosterPanel"
+        @keydown.enter.prevent="toggleRosterPanel"
+        @keydown.space.prevent="toggleRosterPanel"
+      >
         <div class="roster-head-title">
           <h2>名单</h2>
           <span class="roster-head-count">{{ seated.length }} / 9</span>
         </div>
-        <div
-          class="roster-collapse"
-          role="button"
-          tabindex="0"
-          :aria-expanded="rosterPanelOpen"
-          :title="rosterPanelOpen ? '收起名单' : '展开名单'"
-          @click="toggleRosterPanel"
-          @keydown.enter.prevent="toggleRosterPanel"
-          @keydown.space.prevent="toggleRosterPanel"
-        >
-          <span class="roster-chevron" :class="{ open: rosterPanelOpen }" aria-hidden="true"></span>
-        </div>
+        <span class="roster-chevron" :class="{ open: rosterPanelOpen }" aria-hidden="true"></span>
         <UiButton
           class="ghost roster-close icon-close"
           aria-label="关闭名单"
           title="关闭"
-          @click="rosterOpen = false"
+          @click.stop="rosterOpen = false"
         >
           <span class="close-icon" aria-hidden="true"></span>
         </UiButton>
@@ -1790,14 +1788,27 @@ function dealManual() {
 .room-copy {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
-  min-height: 34px;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  margin-left: -2px;
   padding: 0;
+  border-radius: 6px;
+  color: var(--text-dim);
   cursor: pointer;
   user-select: none;
-  transform: translateX(-18px);
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.room-copy .toolbar-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.room-copy:hover {
+  color: var(--gold);
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .board-pip {
@@ -1944,6 +1955,14 @@ function dealManual() {
   gap: 8px;
   padding: 0;
   border-bottom: 0;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.roster-head:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
 }
 
 .roster-head-title {
@@ -1965,32 +1984,19 @@ function dealManual() {
   font-size: 12px;
 }
 
-.roster-collapse {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 30px;
-  height: 30px;
-  min-height: 30px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 8px;
-  background: rgba(14, 20, 17, 0.62);
-  color: var(--gold);
-  cursor: pointer;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
+/* 展开/收起箭头：只留一个无底色、无边框的 chevron，整个名单头部都可点。 */
 .roster-chevron {
   display: block;
+  flex: none;
   width: 8px;
   height: 8px;
+  margin-right: 4px;
+  color: var(--gold);
   border-right: 1.6px solid currentColor;
   border-bottom: 1.6px solid currentColor;
   transform: translateY(-2px) rotate(45deg);
   transition: transform 160ms ease;
+  opacity: 0.85;
 }
 
 .roster-chevron.open {
@@ -2513,11 +2519,11 @@ function dealManual() {
   }
 
   .room-copy {
-    width: 34px;
-    height: 34px;
-    min-width: 34px;
-    min-height: 34px;
-    transform: translateX(-12px);
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    margin-left: -6px;
   }
 
   .top-actions {
@@ -2550,8 +2556,8 @@ function dealManual() {
     border: 0;
     border-radius: 0;
     background: transparent;
-    color: var(--text-dim);
-    font-size: var(--font-label, 14px);
+    color: #ffffff;
+    font-size: 12px;
     font-weight: 600;
     line-height: 1.2;
     cursor: pointer;
@@ -2560,23 +2566,23 @@ function dealManual() {
 
   .roster-toggle:hover,
   .roster-toggle:active {
-    color: var(--gold);
+    color: #ffffff;
     background: transparent;
   }
 
   .roster-toggle-label {
     text-decoration: underline;
-    text-decoration-color: rgba(232, 201, 121, 0.42);
+    text-decoration-color: rgba(255, 255, 255, 0.4);
     text-underline-offset: 3px;
   }
 
   .roster-toggle-count {
-    color: var(--gold);
+    color: #ffffff;
     font-variant-numeric: tabular-nums;
   }
 
   .roster-toggle-total {
-    color: var(--text-dim);
+    color: rgba(255, 255, 255, 0.55);
     font-size: 0.85em;
   }
 
@@ -2698,7 +2704,7 @@ function dealManual() {
     display: block;
   }
 
-  .roster-collapse {
+  .roster-chevron {
     display: none;
   }
 
@@ -2898,12 +2904,12 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .room-copy {
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  margin-left: -10px;
   padding: 0;
-  transform: translateX(-12px);
 }
 
 .table-page.phone-landscape .top-actions .ghost {
@@ -2968,8 +2974,8 @@ function dealManual() {
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--text-dim);
-  font-size: var(--font-label, 14px);
+  color: #ffffff;
+  font-size: 12px;
   line-height: 1.2;
 }
 
@@ -3044,10 +3050,8 @@ function dealManual() {
   backdrop-filter: blur(10px);
 }
 
-.table-page.phone-landscape .roster-collapse {
+.table-page.phone-landscape .roster-chevron {
   display: none;
-  pointer-events: none;
-  font-size: 13px;
 }
 
 .table-page.phone-landscape .roster-heading-desktop {
