@@ -90,7 +90,8 @@ const terms = [
 </script>
 
 <template>
-  <div v-if="open" class="rules-root">
+  <Teleport to="body">
+    <div v-if="open" class="rules-root">
     <button type="button" class="rules-scrim" aria-label="关闭玩法介绍" @click="emit('close')" />
     <section class="rules-card" role="dialog" aria-modal="true" aria-label="玩法介绍">
       <header class="rules-head">
@@ -138,12 +139,13 @@ const terms = [
         </dl>
       </div>
     </section>
-  </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
 .rules-root {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 2027;
   display: grid;
