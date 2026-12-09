@@ -23,6 +23,7 @@ import CoachPanel from "../components/CoachPanel.vue";
 import SettingsPanel from "../components/SettingsPanel.vue";
 import RulesPanel from "../components/RulesPanel.vue";
 import RoomVoice from "../components/RoomVoice.vue";
+import UiButton from "../components/UiButton.vue";
 import { PrefKey, getFlag, setFlag } from "../prefs.js";
 import { useAuthStore } from "../stores/auth";
 import { useRoomStore } from "../stores/room";
@@ -265,7 +266,7 @@ const buyInExact = computed(() =>
   game.value?.buyIn != null ? formatChipValue(game.value.buyIn) : ""
 );
 const buyInCompact = computed(() => buyInLabel.value);
-const deckCompact = computed(() => (game.value?.deckMode === "short" ? "6+" : "52"));
+const deckCompact = computed(() => (game.value?.deckMode === "short" ? "短牌" : "长牌"));
 const coach = computed(() => {
   const seat = mySeatState.value;
   if (!handLive.value || !seat?.inHand || seat.cards.length !== 2) return null;
@@ -794,27 +795,24 @@ function dealManual() {
 
     <header class="hud hud-top">
       <div class="top-actions">
-        <!-- <button
+        <!-- <UiButton
           v-if="room"
-          type="button"
           class="ghost mobile-switch"
           @click="router.push({ name: 'mobile-table', params: { code: code } })"
         >
           手机端
-        </button> -->
-        <button
+        </UiButton> -->
+        <UiButton
           v-if="room"
-          type="button"
           class="icon-btn rules-btn"
           aria-label="玩法介绍"
           title="玩法介绍"
           @click="rulesOpen = true"
         >
           ?
-        </button>
-        <button
+        </UiButton>
+        <UiButton
           v-if="room"
-          type="button"
           class="icon-btn"
           aria-label="设置"
           title="设置"
@@ -824,9 +822,8 @@ function dealManual() {
             class="toolbar-icon toolbar-icon-setting"
             aria-hidden="true"
           ></span>
-        </button>
-        <button
-          type="button"
+        </UiButton>
+        <UiButton
           class="icon-btn"
           aria-label="离开房间"
           title="离开房间"
@@ -836,12 +833,16 @@ function dealManual() {
             class="toolbar-icon toolbar-icon-exit"
             aria-hidden="true"
           ></span>
-        </button>
+        </UiButton>
         <RoomVoice v-if="room" class="top-room-voice" :auto-join="voiceAutoJoin" />
       </div>
       <p v-if="streetPauseHint" class="street-pause" aria-live="polite">
         {{ streetPauseHint }}
       </p>
+    </header>
+
+    <div v-if="room" class="bottom-right-controls">
+      <!-- 账户总筹码 + 买入 / 牌组：从顶部中间挪到右下角，压在「脱卡」上面。 -->
       <div
         v-if="walletDisplay != null"
         class="wallet-badge"
@@ -851,36 +852,32 @@ function dealManual() {
             : '账户总筹码（桌上 + 桌外）'
         "
       >
-        <span v-if="buyInLabel" class="wallet-side wallet-side-full" :title="`买入 ${buyInExact}`">
-          买入 {{ buyInLabel }}
-        </span>
-        <span v-if="buyInCompact" class="wallet-side wallet-side-compact" :title="`买入 ${buyInExact}`">
-          {{ buyInCompact }}
-        </span>
         <span class="wallet-total" :title="`账户总筹码 ${walletExact}`">
           <span class="chip-ico" aria-hidden="true"></span>
           <strong>{{ formatChipsShort(walletDisplay) }}</strong>
           <span v-if="store.walletPractice" class="wallet-practice">练习</span>
         </span>
+        <span v-if="buyInLabel" class="wallet-side wallet-side-full" :title="`买入 ${buyInExact}`">
+          买入 {{ buyInLabel }}
+        </span>
+        <span v-if="buyInCompact" class="wallet-side wallet-side-compact" :title="`买入 ${buyInExact}`">
+          买入 {{ buyInCompact }}
+        </span>
         <span v-if="game" class="wallet-side wallet-side-full">{{ deckLabel }}</span>
         <span v-if="game" class="wallet-side wallet-side-compact">{{ deckCompact }}</span>
       </div>
-    </header>
-
-    <div v-if="room" class="bottom-right-controls">
-      <button
-        type="button"
+      <UiButton
         class="deadlock-recover"
         :disabled="recoveringTable"
         @click="recoverTable"
       >
         {{ recoveringTable ? "恢复中" : "脱卡" }}
-      </button>
+      </UiButton>
     </div>
 
     <div v-if="sceneInitError" class="scene-init-error" role="alert">
       <p>{{ sceneInitError }}</p>
-      <button type="button" class="primary" @click="reloadPage">重新加载</button>
+      <UiButton class="primary" @click="reloadPage">重新加载</UiButton>
     </div>
 
     <div class="hud room-chip room-chip-br">
@@ -902,18 +899,24 @@ function dealManual() {
         <span class="toolbar-icon toolbar-icon-copy" aria-hidden="true"></span>
       </div>
     </div>
-    <button
+    <!-- 手机上用一段可点的文案代替按钮：名单 + 在座人数。 -->
+    <div
       v-if="room"
-      type="button"
-      class="ghost roster-toggle"
+      class="roster-toggle"
+      role="button"
+      tabindex="0"
+      :aria-expanded="rosterOpen ? 'true' : 'false'"
+      aria-label="查看名单"
       @click="rosterOpen = !rosterOpen"
+      @keydown.enter.prevent="rosterOpen = !rosterOpen"
+      @keydown.space.prevent="rosterOpen = !rosterOpen"
     >
-      名单
-    </button>
+      <span class="roster-toggle-label">名单</span>
+      <span class="roster-toggle-count">{{ seated.length }}<span class="roster-toggle-total">/{{ SEAT_COUNT }}</span></span>
+    </div>
 
-    <button
+    <UiButton
       v-if="rosterOpen"
-      type="button"
       class="roster-scrim"
       aria-label="关闭名单"
       @click="rosterOpen = false"
@@ -931,24 +934,26 @@ function dealManual() {
           <h2>名单</h2>
           <span class="roster-head-count">{{ seated.length }} / 9</span>
         </div>
-        <button
-          type="button"
+        <div
           class="roster-collapse"
+          role="button"
+          tabindex="0"
           :aria-expanded="rosterPanelOpen"
-          :title="rosterPanelOpen ? '收起名单' : '展开在座名单'"
+          :title="rosterPanelOpen ? '收起名单' : '展开名单'"
           @click="toggleRosterPanel"
+          @keydown.enter.prevent="toggleRosterPanel"
+          @keydown.space.prevent="toggleRosterPanel"
         >
-          {{ rosterPanelOpen ? "收起" : "展开" }}
-        </button>
-        <button
-          type="button"
+          <span class="roster-chevron" :class="{ open: rosterPanelOpen }" aria-hidden="true"></span>
+        </div>
+        <UiButton
           class="ghost roster-close icon-close"
           aria-label="关闭名单"
           title="关闭"
           @click="rosterOpen = false"
         >
           <span class="close-icon" aria-hidden="true"></span>
-        </button>
+        </UiButton>
       </div>
       <div v-if="rosterPanelOpen || rosterOpen" class="roster-scroll">
         <p v-if="store.wallet != null" class="roster-wallet">
@@ -958,14 +963,13 @@ function dealManual() {
             （桌外 {{ formatChipValue(store.walletReserve) }}）
           </template>
         </p>
-        <button
+        <UiButton
           v-if="room.canControl && room.mode === 'bots' && seated.length < 9"
-          type="button"
           class="ghost add-bot"
           @click="addRandomBot"
         >
           + 加电脑
-        </button>
+        </UiButton>
         <ul class="roster-list">
           <li
             v-for="seat in seated"
@@ -996,29 +1000,27 @@ function dealManual() {
                 statsLine(seat.stats)
               }}</span>
             </span>
-            <button
+            <UiButton
               v-if="seat.bot && room.canControl && !(handLive && seat.inHand)"
-              type="button"
               class="roster-remove"
               title="移除这个电脑玩家"
               @click="store.removeBot(seat.playerId)"
             >
               ×
-            </button>
-            <button
+            </UiButton>
+            <UiButton
               v-else-if="
                 !seat.bot &&
                 !seat.connected &&
                 room.canControl &&
                 seat.playerId !== store.playerId
               "
-              type="button"
               class="roster-remove"
               title="踢掉离线玩家"
               @click="store.kick(seat.playerId)"
             >
               ×
-            </button>
+            </UiButton>
           </li>
         </ul>
         <template v-if="room.records?.length">
@@ -1028,8 +1030,7 @@ function dealManual() {
               v-for="entry in room.records.slice(-5).reverse()"
               :key="entry.handId"
             >
-              <button
-                type="button"
+              <UiButton
                 class="record-entry"
                 @click="openRecordDetail(entry)"
               >
@@ -1037,7 +1038,7 @@ function dealManual() {
                 <span class="record-entry-summary">{{
                   recordSummary(entry) || "结算记录"
                 }}</span>
-              </button>
+              </UiButton>
             </li>
           </ul>
         </template>
@@ -1055,19 +1056,18 @@ function dealManual() {
                   <span v-if="!p.connected" class="roster-tag warn">离线</span>
                 </span>
               </span>
-              <button
+              <UiButton
                 v-if="
                   !p.connected &&
                   room.canControl &&
                   p.playerId !== store.playerId
                 "
-                type="button"
                 class="roster-remove"
                 title="踢掉离线旁观"
                 @click="store.kick(p.playerId)"
               >
                 ×
-              </button>
+              </UiButton>
             </li>
           </ul>
         </template>
@@ -1108,8 +1108,7 @@ function dealManual() {
     />
 
     <div v-if="exchangeOpen" class="exchange-layer">
-      <button
-        type="button"
+      <UiButton
         class="exchange-scrim"
         aria-label="关闭兑换"
         @click="exchangeOpen = false"
@@ -1117,15 +1116,14 @@ function dealManual() {
       <div class="exchange-card" role="dialog" aria-label="荷官兑换">
         <header class="exchange-head">
           <h2>荷官兑换</h2>
-          <button
-            type="button"
+          <UiButton
             class="ghost icon-close"
             aria-label="关闭兑换"
             title="关闭"
             @click="exchangeOpen = false"
           >
             <span class="close-icon" aria-hidden="true"></span>
-          </button>
+          </UiButton>
         </header>
         <p class="exchange-note">
           大面额 = <strong>{{ plaqueLabel }}</strong> 方形牌片；小面额 =
@@ -1154,22 +1152,20 @@ function dealManual() {
           </div>
         </dl>
         <div class="exchange-actions">
-          <button
-            type="button"
+          <UiButton
             class="primary"
             :disabled="!canExchange || canBuyPlaques < 1"
             @click="exchangeAllLarge"
           >
             全部换成大面额（{{ canBuyPlaques }} 张）
-          </button>
-          <button
-            type="button"
+          </UiButton>
+          <UiButton
             class="ghost"
             :disabled="!canExchange || myPlaques < 1"
             @click="exchangeAllSmall"
           >
             全部换成小面额（拆 {{ myPlaques }} 张）
-          </button>
+          </UiButton>
         </div>
         <label class="exchange-count">
           <span>自定义数量</span>
@@ -1181,22 +1177,20 @@ function dealManual() {
           />
         </label>
         <div class="exchange-actions">
-          <button
-            type="button"
+          <UiButton
             class="ghost"
             :disabled="!canExchange || canBuyPlaques < 1"
             @click="buyPlaques"
           >
             换 {{ exchangeCount }} 张方形
-          </button>
-          <button
-            type="button"
+          </UiButton>
+          <UiButton
             class="ghost"
             :disabled="!canExchange || myPlaques < 1"
             @click="breakPlaques"
           >
             拆 {{ exchangeCount }} 张方形
-          </button>
+          </UiButton>
         </div>
         <p class="exchange-hint">
           短按 B：有零钱则全部换大，否则全部拆小 · 长按 B
@@ -1230,67 +1224,60 @@ function dealManual() {
 
     <div v-if="showChipPlayHud || showSeatSide" class="utility-dock">
       <div v-if="showChipPlayHud" class="chip-play-dock">
-        <button
-          type="button"
+        <UiButton
           class="ghost chip-hud-btn"
           :disabled="shuffleDisabled"
           :title="shuffleTitle"
           @click="doChipShuffle"
         >
           {{ shuffleLabel }}
-        </button>
-        <button
-          type="button"
+        </UiButton>
+        <UiButton
           class="ghost chip-hud-btn"
           title="整理筹码（G）"
           @click="doChipTidy"
         >
           整理
-        </button>
+        </UiButton>
       </div>
 
       <div v-if="showSeatSide" class="seat-side">
         <div class="seat-tools">
-          <button
+          <UiButton
             v-if="store.mySeat !== null"
-            type="button"
             class="ghost"
             @click="openExchange"
           >
             兑换
-          </button>
-          <button
+          </UiButton>
+          <UiButton
             v-if="canRebuy"
-            type="button"
             class="primary"
             @click="store.rebuy()"
           >
             补码
-          </button>
-          <button
+          </UiButton>
+          <UiButton
             v-if="canSecureChips"
-            type="button"
             class="ghost"
             title="把桌上超过买入上限的筹码挪到桌外，仍算在你的总账里"
             @click="secureMyChips()"
           >
             封存超额
-          </button>
-          <button
+          </UiButton>
+          <UiButton
             v-if="showDeal"
-            type="button"
             class="primary"
             @click="dealManual"
           >
             发牌
-          </button>
-          <button
+          </UiButton>
+          <UiButton
             v-if="store.mySeat !== null"
-            type="button"
             @click="store.stand()"
           >
             起身
-          </button>
+          </UiButton>
         </div>
       </div>
     </div>
@@ -1331,15 +1318,14 @@ function dealManual() {
               }}
             </p>
           </div>
-          <button
-            type="button"
+          <UiButton
             class="ghost record-detail-close icon-close"
             aria-label="关闭战绩详情"
             title="关闭"
             @click="recordDetail = null"
           >
             <span class="close-icon" aria-hidden="true"></span>
-          </button>
+          </UiButton>
         </header>
         <section class="record-detail-board">
           <h3>公共牌</h3>
@@ -1454,10 +1440,10 @@ function dealManual() {
           退出后将离开座位；若牌局进行中，可能被记为弃牌。
         </p>
         <div class="leave-confirm-actions">
-          <button type="button" class="ghost" @click="leaveConfirmOpen = false">
+          <UiButton class="ghost" @click="leaveConfirmOpen = false">
             再想想
-          </button>
-          <button type="button" class="primary" @click="leave">退出房间</button>
+          </UiButton>
+          <UiButton class="primary" @click="leave">退出房间</UiButton>
         </div>
       </div>
     </div>
@@ -1480,7 +1466,7 @@ function dealManual() {
               : `进不去这张牌桌：${joinError}`
           }}
         </p>
-        <button type="button" class="primary" @click="leave">回到大厅</button>
+        <UiButton class="primary" @click="leave">回到大厅</UiButton>
       </div>
     </div>
   </div>
@@ -1606,8 +1592,8 @@ function dealManual() {
 .room-chip {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 8px 8px 16px;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -1624,13 +1610,13 @@ function dealManual() {
 
 .room-label {
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
 .room-code {
-  font-size: 22px;
-  letter-spacing: 0.18em;
+  font-size: 17px;
+  letter-spacing: 0.12em;
   font-variant-numeric: tabular-nums;
   color: var(--gold);
 }
@@ -1664,37 +1650,30 @@ function dealManual() {
   white-space: nowrap;
 }
 
-/* 自己的账户总筹码 — 屏幕顶端中间，PC 显示买入额度与牌组模式。 */
+/* 自己的账户总筹码 + 买入 / 牌组：挂在右下角「脱卡」上方。 */
 .wallet-badge {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  z-index: 3;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
   margin: 0;
-  padding: 5px 14px;
+  padding: 4px 9px;
   border: 1px solid var(--brand-outline);
-  border-radius: 999px;
-  background: rgba(6, 14, 22, 0.6);
+  border-radius: 8px;
+  background: var(--brand-info-surface);
   backdrop-filter: blur(6px);
   color: var(--gold);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: auto;
-  transform: translateX(-50%);
 }
 
 .wallet-badge .wallet-total {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
-  border-right: 1px solid rgba(255, 255, 255, 0.14);
+  gap: 5px;
 }
 
 /* 左侧买入额度、右侧牌组模式：次要信息，压低对比度。 */
@@ -1703,6 +1682,12 @@ function dealManual() {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+/* 买入和牌组用竖线跟总额分开。 */
+.wallet-badge .wallet-side {
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 /* 极简写法只在手机断点启用。 */
@@ -1895,15 +1880,18 @@ function dealManual() {
   left: 16px;
   z-index: 3;
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 76px;
-  min-height: 36px;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  min-height: 0;
   margin: 0;
-  padding: 3px 5px;
+  padding: 2px 4px;
+  border: 0;
   border-radius: 4px;
+  background: transparent;
   font-size: 12px;
   line-height: 1;
+  cursor: pointer;
 }
 
 /* Desktop has one roster control in the panel header; the separate toggle is for phones. */
@@ -1960,6 +1948,7 @@ function dealManual() {
 
 .roster-head-title {
   display: flex;
+  flex: 1 1 auto;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
@@ -1979,21 +1968,33 @@ function dealManual() {
 .roster-collapse {
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: auto;
-  min-width: 0;
-  min-height: 40px;
-  padding: 8px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: var(--radius-btn, 12px);
-  background: rgba(14, 20, 17, 0.72);
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: rgba(14, 20, 17, 0.62);
   color: var(--gold);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  font-size: 13px;
-  font-weight: 600;
   cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.roster-chevron {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 160ms ease;
+}
+
+.roster-chevron.open {
+  transform: translateY(2px) rotate(-135deg);
 }
 
 .roster-heading-mobile { display: none; }
@@ -2340,7 +2341,7 @@ function dealManual() {
   width: auto;
 }
 
-.hud-bottom :deep(.action-choice-row > button) {
+.hud-bottom :deep(.action-choice-row > .ui-btn) {
   height: 38px;
   min-height: 38px;
   padding-right: 4px;
@@ -2372,7 +2373,7 @@ function dealManual() {
 .chip-play-dock {
   gap: 6px;
 }
-.chip-play-dock button {
+.chip-play-dock .ui-btn {
   border-color: var(--brand-outline);
   background: var(--brand-info-surface);
   font-size: 13px;
@@ -2384,7 +2385,7 @@ function dealManual() {
   gap: 6px;
 }
 
-.seat-tools button,
+.seat-tools .ui-btn,
 .chip-hud-btn {
   box-sizing: border-box;
   width: 56px;
@@ -2396,27 +2397,27 @@ function dealManual() {
   border-radius: 8px;
 }
 
-.seat-tools button {
+.seat-tools .ui-btn {
   border-color: var(--brand-outline);
   background: var(--brand-info-surface);
   font-size: 13px;
 }
 
-.seat-tools button:hover:not(:disabled) {
+.seat-tools .ui-btn:hover:not(.is-disabled) {
   background: var(--brand-info-hover);
 }
 
-.seat-tools button.primary,
-.seat-tools button.primary:hover:not(:disabled) {
+.seat-tools .ui-btn.primary,
+.seat-tools .ui-btn.primary:hover:not(.is-disabled) {
   border-color: var(--brand-outline);
   background: var(--felt);
 }
 
-.seat-tools button.primary:hover:not(:disabled) {
+.seat-tools .ui-btn.primary:hover:not(.is-disabled) {
   background: var(--brand-navy-light);
 }
 
-.seat-tools button.active {
+.seat-tools .ui-btn.active {
   border-color: var(--gold);
   color: var(--gold);
 }
@@ -2478,14 +2479,13 @@ function dealManual() {
     bottom: auto;
   }
 
-  /* 竖屏手机：顶端中间放不下（左边牌号、右边按钮），挪到第二行居中。 */
+  /* 账户筹码挪到右下角（脱卡上方），手机上再收紧一点。 */
   .wallet-badge {
-    top: 38px;
-    padding: 3px 10px;
-    font-size: 12px;
+    padding: 3px 8px;
+    font-size: 11px;
   }
 
-  /* 手机上换成「10万 / 6+」极简写法，顶栏才放得下。 */
+  /* 手机上换成「买入 10万 / 长牌」极简写法。 */
   .wallet-badge .wallet-side {
     font-size: 10px;
   }
@@ -2535,22 +2535,49 @@ function dealManual() {
     display: none;
   }
 
+  /* 名单入口：只是一段可点的文案 + 人数，不再是按钮。 */
   .roster-toggle {
     top: max(46px, calc(env(safe-area-inset-top, 0px) + 40px));
     left: max(8px, env(safe-area-inset-left, 0px));
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 56px;
-    min-width: 56px;
-    height: 44px;
-    min-height: 44px;
-    padding: 4px;
-    border: 1px solid var(--brand-outline);
-    border-radius: 8px;
-    background: var(--brand-info-surface);
-    font-size: 13px;
-    line-height: 1;
+    align-items: baseline;
+    gap: 5px;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    min-height: 0;
+    padding: 2px 4px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: var(--font-label, 14px);
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .roster-toggle:hover,
+  .roster-toggle:active {
+    color: var(--gold);
+    background: transparent;
+  }
+
+  .roster-toggle-label {
+    text-decoration: underline;
+    text-decoration-color: rgba(232, 201, 121, 0.42);
+    text-underline-offset: 3px;
+  }
+
+  .roster-toggle-count {
+    color: var(--gold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .roster-toggle-total {
+    color: var(--text-dim);
+    font-size: 0.85em;
   }
 
   /* Decorative card faces — exception to font-min; slightly larger on phone. */
@@ -2712,7 +2739,7 @@ function dealManual() {
     gap: 5px;
   }
 
-  .seat-tools button,
+  .seat-tools .ui-btn,
   .chip-hud-btn {
     height: 44px;
     min-height: 44px;
@@ -2723,7 +2750,7 @@ function dealManual() {
     max-width: calc(100vw - 16px);
   }
 
-  .hud-bottom :deep(.action-choice-row > button) {
+  .hud-bottom :deep(.action-choice-row > .ui-btn) {
     height: 32px;
     min-height: 32px;
     padding-top: 2px;
@@ -2848,11 +2875,10 @@ function dealManual() {
   font-size: 12px;
 }
 
-/* 横屏手机：顶端中间，跟 PC 一致但更紧凑。 */
+/* 横屏手机：同样挂在右下角「脱卡」上方，压缩字号。 */
 .table-page.phone-landscape .wallet-badge {
-  top: max(6px, env(safe-area-inset-top, 0px));
-  padding: 3px 10px;
-  font-size: 12px;
+  padding: 3px 8px;
+  font-size: 11px;
 }
 
 .table-page.phone-landscape .wallet-badge .wallet-side {
@@ -2928,23 +2954,23 @@ function dealManual() {
 
 .table-page.phone-landscape .roster-toggle {
   position: absolute;
-  top: max(50px, calc(env(safe-area-inset-top, 0px) + 44px));
+  top: max(56px, calc(env(safe-area-inset-top, 0px) + 50px));
   left: max(8px, env(safe-area-inset-left, 0px));
   right: auto;
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  align-items: baseline;
+  gap: 5px;
   width: auto;
-  width: 56px;
-  min-width: 56px;
-  height: 42px;
-  min-height: 42px;
-  padding: 4px;
-  border: 1px solid var(--brand-outline);
-  border-radius: 8px;
-  background: var(--brand-info-surface);
-  font-size: 13px;
-  line-height: 1;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: var(--font-label, 14px);
+  line-height: 1.2;
 }
 
 .table-page.phone-landscape .roster-scrim {
@@ -3111,7 +3137,7 @@ function dealManual() {
   width: auto;
 }
 
-.table-page.phone-landscape .hud-bottom :deep(.action-choice-row > button) {
+.table-page.phone-landscape .hud-bottom :deep(.action-choice-row > .ui-btn) {
   height: 32px;
   min-height: 32px;
   padding-top: 2px;

@@ -62,6 +62,7 @@ body {
 }
 
 button,
+.ui-btn,
 input,
 textarea {
   font: inherit;
@@ -84,6 +85,7 @@ textarea::-moz-placeholder {
   opacity: 1;
 }
 
+/* Button chrome — shared by real <button> and the div-based .ui-btn (see UiButton.vue). */
 button {
   display: inline-flex;
   align-items: center;
@@ -101,7 +103,36 @@ button {
   cursor: pointer;
 }
 
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+.ui-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
 button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.ui-btn:hover:not(.is-disabled) {
   background: rgba(255, 255, 255, 0.12);
 }
 
@@ -110,7 +141,29 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.ui-btn.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ui-btn.is-disabled:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
 button.icon-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  line-height: 0;
+}
+
+.ui-btn.icon-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -139,6 +192,20 @@ button.icon-close {
     min-width: 44px;
     min-height: 44px;
   }
+
+  .ui-btn.icon-close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+.ui-btn.icon-close {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
 }
 
 button.primary {
@@ -150,7 +217,20 @@ button.primary:hover:not(:disabled) {
   background: var(--brand-navy-light);
 }
 
+.ui-btn.primary {
+  border-color: transparent;
+  background: var(--felt);
+}
+
+.ui-btn.primary:hover:not(.is-disabled) {
+  background: var(--brand-navy-light);
+}
+
 button.ghost {
+  padding: 10px 18px;
+}
+
+.ui-btn.ghost {
   padding: 10px 18px;
 }
 
@@ -963,16 +1043,19 @@ button.ghost {
   }
 
   /* Mobile: same chrome as PC, plus min touch heights / body font. */
-  button {
+  button,
+  .ui-btn {
     min-height: var(--touch-min);
     font-size: var(--font-button);
   }
 
-  button.primary {
+  button.primary,
+  .ui-btn.primary {
     min-height: var(--touch-cta);
   }
 
-  button.ghost {
+  button.ghost,
+  .ui-btn.ghost {
     min-height: var(--touch-min);
   }
 

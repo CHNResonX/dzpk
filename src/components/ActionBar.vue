@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatChipValue } from '../../shared/chips.js'
 import { unlockSpeech } from '../audio/callouts.js'
+import UiButton from './UiButton.vue'
 
 const props = defineProps({
   legal: { type: Object, default: null },
@@ -365,18 +366,17 @@ onBeforeUnmount(() => {
   >
     <div v-if="raisePanelOpen" class="raise-panel">
       <div class="raise-shortcuts" aria-label="快捷加注额度">
-        <button
+        <UiButton
           v-for="item in quickRaises"
           :key="item.id"
-          type="button"
           :class="{ selected: raiseTo === item.amount }"
           @click="activatePreset(item.id)"
         >
           {{ item.label }}
-        </button>
+        </UiButton>
         <div class="nudge-buttons" aria-label="微调加注金额">
-          <button type="button" aria-label="增加加注金额" @click="nudgeRaise(1)">＋</button>
-          <button type="button" aria-label="减少加注金额" @click="nudgeRaise(-1)">−</button>
+          <UiButton aria-label="增加加注金额" @click="nudgeRaise(1)">＋</UiButton>
+          <UiButton aria-label="减少加注金额" @click="nudgeRaise(-1)">−</UiButton>
         </div>
       </div>
       <div class="raise-control">
@@ -418,15 +418,14 @@ onBeforeUnmount(() => {
               @change="setPreAction(cell.kind, $event.target.checked)"
             />
           </label>
-          <button
-            type="button"
+          <UiButton
             :class="[cell.className, { focused: focus === col, 'is-armed': armedAction === cell.kind, 'is-confirming': cell.kind === 'raise' && raisePanelOpen, 'is-confirming-bright': cell.kind === 'raise' && confirmBlinkOn }]"
             :disabled="actionPending || cell.disabled || (cell.kind !== 'raise' && !canAct)"
             @mouseenter="focus = col"
             @click="focus = col; confirmCell(cell)"
           >
             <span class="action-label">{{ cell.label }}</span>
-          </button>
+          </UiButton>
         </div>
       </div>
     </div>
@@ -466,9 +465,9 @@ onBeforeUnmount(() => {
   align-items: center;
 }
 
-.action-choice-row > button,
-.raise-shortcuts button,
-.nudge-buttons button {
+.action-choice-row > .ui-btn,
+.raise-shortcuts .ui-btn,
+.nudge-buttons .ui-btn {
   width: 100%;
   height: 38px;
   min-height: 38px;
@@ -497,7 +496,7 @@ onBeforeUnmount(() => {
   transition: filter 120ms ease, transform 100ms ease, box-shadow 100ms ease;
 }
 
-.action-choice-row > button {
+.action-choice-row > .ui-btn {
   flex: 1;
   width: 100%;
   min-width: 0;
@@ -515,35 +514,35 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-.action-choice-row.has-preselect > button { padding-left: 31px; }
+.action-choice-row.has-preselect > .ui-btn { padding-left: 31px; }
 
-.action-choice-row > button:hover:not(:disabled),
-.raise-shortcuts button:hover:not(:disabled),
-.nudge-buttons button:hover:not(:disabled) {
+.action-choice-row > .ui-btn:hover:not(.is-disabled),
+.raise-shortcuts .ui-btn:hover:not(.is-disabled),
+.nudge-buttons .ui-btn:hover:not(.is-disabled) {
   filter: brightness(1.12);
 }
 
-.action-choice-row > button:active:not(:disabled),
-.raise-shortcuts button:active:not(:disabled),
-.nudge-buttons button:active:not(:disabled) {
+.action-choice-row > .ui-btn:active:not(.is-disabled),
+.raise-shortcuts .ui-btn:active:not(.is-disabled),
+.nudge-buttons .ui-btn:active:not(.is-disabled) {
   transform: translateY(2px);
   box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.72), 0 1px 0 #07131c;
 }
 
-.action-choice-row > button.fold,
-.action-choice-row > button.call,
-.action-choice-row > button.check,
-.action-choice-row > button.raise {
+.action-choice-row > .ui-btn.fold,
+.action-choice-row > .ui-btn.call,
+.action-choice-row > .ui-btn.check,
+.action-choice-row > .ui-btn.raise {
   color: #fff;
   border-color: transparent;
 }
 
-.action-choice-row > button.allin {
+.action-choice-row > .ui-btn.allin {
   color: #fff;
   border-color: transparent;
 }
 
-.action-choice-row > button:disabled {
+.action-choice-row > .ui-btn.is-disabled {
   color: #fff;
   border-color: transparent;
   background:
@@ -557,15 +556,15 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 
-.action-choice-row > button.is-armed {
+.action-choice-row > .ui-btn.is-armed {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.85);
 }
 
-.action-choice-row > button.is-confirming {
+.action-choice-row > .ui-btn.is-confirming {
   transition: filter 70ms linear, box-shadow 70ms linear;
 }
 
-.action-choice-row > button.is-confirming-bright {
+.action-choice-row > .ui-btn.is-confirming-bright {
   filter: brightness(1.8);
   box-shadow: 0 0 14px rgba(112, 187, 224, 0.9), 0 0 25px rgba(41, 115, 157, 0.62);
 }
@@ -632,7 +631,7 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-.raise-shortcuts button {
+.raise-shortcuts .ui-btn {
   width: 92px;
   height: 34px;
   min-height: 34px;
@@ -650,7 +649,7 @@ onBeforeUnmount(() => {
   color: #fff;
 }
 
-.raise-shortcuts button.selected {
+.raise-shortcuts .ui-btn.selected {
   border-color: transparent;
   background:
     repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.13) 0 1px, transparent 1px 9px),
@@ -695,7 +694,7 @@ onBeforeUnmount(() => {
   margin-top: 2px;
 }
 
-.nudge-buttons button {
+.nudge-buttons .ui-btn {
   width: 92px;
   height: 32px;
   min-height: 32px;
@@ -782,7 +781,7 @@ onBeforeUnmount(() => {
     height: 18px;
   }
 
-  .action-choice-row > button {
+  .action-choice-row > .ui-btn {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -795,7 +794,7 @@ onBeforeUnmount(() => {
     text-align: center;
   }
 
-  .action-choice-row.has-preselect > button { padding-left: 28px; }
+  .action-choice-row.has-preselect > .ui-btn { padding-left: 28px; }
 
   .raise-panel {
     grid-template-columns: 82px 132px;
@@ -803,11 +802,11 @@ onBeforeUnmount(() => {
     width: 222px;
   }
 
-  .raise-shortcuts button { width: 82px; height: 32px; min-height: 32px; font-size: 12px; }
+  .raise-shortcuts .ui-btn { width: 82px; height: 32px; min-height: 32px; font-size: 12px; }
   .raise-control { width: 132px; }
   .stack-display, .min-raise-display { font-size: 12px; }
   .slider-wrap { height: 130px; }
   .raise-slider { height: 122px; }
-  .nudge-buttons button { width: 82px; height: 30px; min-height: 30px; }
+  .nudge-buttons .ui-btn { width: 82px; height: 30px; min-height: 30px; }
 }
 </style>
