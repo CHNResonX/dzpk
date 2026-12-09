@@ -37,7 +37,6 @@ const auth = useAuthStore();
 const store = useRoomStore();
 const stageEl = ref(null);
 const joinError = ref("");
-const copied = ref(false);
 const leaveConfirmOpen = ref(false);
 const recordDetail = ref(null);
 const showReconnectOverlay = computed(() => {
@@ -255,9 +254,16 @@ const walletDisplay = computed(() =>
 const buyInLabel = computed(() =>
   game.value?.buyIn != null ? formatChipsShort(game.value.buyIn) : ""
 );
-const deckLabel = computed(() =>
-  game.value?.deckMode === "short" ? "短牌 6+" : "长牌 52"
-);
+const deckNowMode = computed(() => (game.value?.deckMode === "short" ? "short" : "long"));
+/** 手牌进行中改设置会进 pendingConfig，本手仍用原牌组，下一手才生效。 */
+const deckNextMode = computed(() => {
+  const pending = game.value?.pendingConfig?.deckMode;
+  if (pending !== "short" && pending !== "long") return null;
+  return pending === deckNowMode.value ? null : pending;
+});
+const deckModeText = (mode) => (mode === "short" ? "短牌 6+" : "长牌 52");
+const deckLabel = computed(() => deckModeText(deckNowMode.value));
+const deckNextLabel = computed(() => (deckNextMode.value ? deckModeText(deckNextMode.value) : ""));
 /** 精确数值放 title，避免缩写后看不准。 */
 const walletExact = computed(() =>
   walletDisplay.value != null ? formatChipValue(walletDisplay.value) : ""
@@ -265,8 +271,6 @@ const walletExact = computed(() =>
 const buyInExact = computed(() =>
   game.value?.buyIn != null ? formatChipValue(game.value.buyIn) : ""
 );
-const buyInCompact = computed(() => buyInLabel.value);
-const deckCompact = computed(() => (game.value?.deckMode === "short" ? "短牌" : "长牌"));
 const coach = computed(() => {
   const seat = mySeatState.value;
   if (!handLive.value || !seat?.inHand || seat.cards.length !== 2) return null;
@@ -734,17 +738,6 @@ onBeforeUnmount(() => {
   scene = null;
 });
 
-async function copyInvite() {
-  const text = code.value;
-  try {
-    await navigator.clipboard.writeText(text);
-    copied.value = true;
-    setTimeout(() => (copied.value = false), 1500);
-  } catch {
-    window.prompt("复制牌桌编号", text);
-  }
-}
-
 function askLeave() {
   leaveConfirmOpen.value = true;
 }
@@ -794,14 +787,15 @@ function dealManual() {
     </p>
 
     <header class="hud hud-top">
-      <div class="top-actions">
-        <!-- <UiButton
-          v-if="room"
-          class="ghost mobile-switch"
-          @click="router.push({ name: 'mobile-table', params: { code: code } })"
-        >
-          手机端
-        </UiButton> -->
+      <div class="top-right-stack">
+        <div class="top-actions">
+          <!-- <UiButton
+            v-if="room"
+            class="ghost mobile-switch"
+            @click="router.push({ name: 'mobile-table', params: { code: code } })"
+          >
+            手机端
+          </UiButton> -->
         <UiButton
           v-if="room"
           class="icon-btn rules-btn"
@@ -835,6 +829,24 @@ function dealManual() {
           ></span>
         </UiButton>
         <RoomVoice v-if="room" class="top-room-voice" :auto-join="voiceAutoJoin" />
+        </div>
+        <!-- 账户总筹码：PC 放在右上角操作区下方，跟牌桌参数分开。 -->
+        <div
+          v-if="walletDisplay != null"
+          class="wallet-badge"
+          :title="
+            store.walletPractice
+              ? '练习筹码：人机房的输赢不计入账户'
+              : '账户总筹码（桌上 + 桌外）'
+          "
+        >
+          <span class="wallet-total" :title="`账户总筹码 ${walletExact}`">
+            <span class="wallet-caption">余额</span>
+            <span class="chip-ico" aria-hidden="true"></span>
+            <strong>{{ formatChipsShort(walletDisplay) }}</strong>
+            <span v-if="store.walletPractice" class="wallet-practice">练习</span>
+          </span>
+        </div>
       </div>
       <p v-if="streetPauseHint" class="street-pause" aria-live="polite">
         {{ streetPauseHint }}
@@ -842,36 +854,19 @@ function dealManual() {
     </header>
 
     <div v-if="room" class="bottom-right-controls">
-      <!-- 账户总筹码 + 买入 / 牌组：从顶部中间挪到右下角，压在「脱卡」上面。 -->
-      <div
-        v-if="walletDisplay != null"
-        class="wallet-badge"
-        :title="
-          store.walletPractice
-            ? '练习筹码：人机房的输赢不计入账户'
-            : '账户总筹码（桌上 + 桌外）'
-        "
-      >
-        <span class="wallet-total" :title="`账户总筹码 ${walletExact}`">
-          <span class="chip-ico" aria-hidden="true"></span>
-          <strong>{{ formatChipsShort(walletDisplay) }}</strong>
-          <span v-if="store.walletPractice" class="wallet-practice">练习</span>
-        </span>
-        <span v-if="buyInLabel" class="wallet-side wallet-side-full" :title="`买入 ${buyInExact}`">
-          买入 {{ buyInLabel }}
-        </span>
-        <span v-if="buyInCompact" class="wallet-side wallet-side-compact" :title="`买入 ${buyInExact}`">
-          买入 {{ buyInCompact }}
-        </span>
-        <span v-if="game" class="wallet-side wallet-side-full">{{ deckLabel }}</span>
-        <span v-if="game" class="wallet-side wallet-side-compact">{{ deckCompact }}</span>
-      </div>
       <UiButton
         class="deadlock-recover"
         :disabled="recoveringTable"
+        :aria-label="recoveringTable ? '牌桌恢复中' : '修复牌桌'"
+        :title="recoveringTable ? '牌桌恢复中' : '修复牌桌'"
         @click="recoverTable"
       >
-        {{ recoveringTable ? "恢复中" : "脱卡" }}
+        <span
+          v-if="!recoveringTable"
+          class="toolbar-icon toolbar-icon-wrench"
+          aria-hidden="true"
+        ></span>
+        <span v-else class="deadlock-recover-text">恢复中</span>
       </UiButton>
     </div>
 
@@ -881,22 +876,25 @@ function dealManual() {
     </div>
 
     <div class="hud room-chip room-chip-br">
-      <span class="room-label">
-        <span class="full">牌桌编号</span>
-        <span class="short">牌桌:</span>
-      </span>
+      <span class="room-label">牌桌:</span>
       <strong class="room-code">{{ code }}</strong>
-      <div
-        class="room-copy"
-        role="button"
-        tabindex="0"
-        aria-label="复制牌桌编号"
-        title="复制牌桌编号"
-        @click="copyInvite"
-        @keydown.enter.prevent="copyInvite"
-        @keydown.space.prevent="copyInvite"
-      >
-        <span class="toolbar-icon toolbar-icon-copy" aria-hidden="true"></span>
+      <!-- 买入与牌组用圆点跟牌桌号隔开，PC 与移动端同一套写法。 -->
+      <div v-if="game" class="room-meta">
+        <span class="room-meta-dot" aria-hidden="true">·</span>
+        <span class="room-meta-item" :title="`买入 ${buyInExact}`">买入 {{ buyInLabel }}</span>
+        <span class="room-meta-dot" aria-hidden="true">·</span>
+        <span
+          class="room-meta-item"
+          :class="{ 'is-pending': deckNextLabel }"
+          :title="
+            deckNextLabel
+              ? `本手 ${deckLabel}，下一手 ${deckNextLabel}`
+              : deckLabel
+          "
+        >
+          {{ deckNextLabel || deckLabel }}
+          <span v-if="deckNextLabel" class="room-meta-pending">待生效</span>
+        </span>
       </div>
     </div>
     <!-- 手机上用一段可点的文案代替按钮：名单 + 在座人数。 -->
@@ -913,6 +911,11 @@ function dealManual() {
     >
       <span class="roster-toggle-label">名单</span>
       <span class="roster-toggle-count">{{ seated.length }}<span class="roster-toggle-total">/{{ SEAT_COUNT }}</span></span>
+      <span
+        class="roster-chevron roster-toggle-chevron"
+        :class="{ open: rosterOpen }"
+        aria-hidden="true"
+      ></span>
     </div>
 
     <UiButton
@@ -1518,7 +1521,7 @@ function dealManual() {
 .bottom-right-controls {
   position: absolute;
   z-index: 4;
-  right: max(12px, env(safe-area-inset-right, 0px));
+  right: 16px;
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
@@ -1532,18 +1535,39 @@ function dealManual() {
 }
 
 .deadlock-recover {
-  min-width: 56px;
-  height: 42px;
-  min-height: 36px;
-  padding: 4px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
   border: 1px solid var(--brand-outline);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--brand-info-surface);
   color: #fff;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35);
   cursor: pointer;
+}
+
+/* 跟右上角设置按钮同尺寸：34px 按钮 + 18px 图标。 */
+.deadlock-recover .toolbar-icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* 恢复中：图标换成极短文案，按钮宽度自适应。 */
+.deadlock-recover-text {
+  padding: 0 4px;
+  line-height: 1;
+}
+
+.deadlock-recover:has(.deadlock-recover-text) {
+  width: auto;
+  min-width: 34px;
+  padding: 0 6px;
 }
 
 .scene-init-error {
@@ -1568,10 +1592,6 @@ function dealManual() {
   cursor: wait;
 }
 
-.short {
-  display: none;
-}
-
 .hud-top {
   top: 16px;
   left: 16px;
@@ -1589,9 +1609,10 @@ function dealManual() {
 
 .room-chip {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px 4px 10px;
+  align-items: baseline;
+  gap: 5px;
+  /* 左内距归零：牌桌号与下方名单左边缘对齐。 */
+  padding: 4px 0;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -1609,17 +1630,61 @@ function dealManual() {
 .room-label {
   color: var(--text-dim);
   font-size: 11px;
+  line-height: 1;
   white-space: nowrap;
 }
 
 .room-code {
-  font-size: 17px;
-  letter-spacing: 0.12em;
+  /* 与两侧文案同字号，只靠金色区分主次。 */
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
   color: var(--gold);
 }
 
+/* 买入 / 牌组：紧贴牌桌号，全部靠圆点分隔。 */
+.room-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.room-meta-dot {
+  opacity: 0.45;
+}
+
+/* 牌组改成「下一手生效」时提示一下，避免以为没保存成功。 */
+.room-meta-item.is-pending {
+  color: var(--gold);
+}
+
+.room-meta-pending {
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(226, 191, 114, 0.16);
+  color: var(--gold);
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .top-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* 右上角：操作图标列 + 账户总筹码。 */
+.top-right-stack {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -1648,20 +1713,21 @@ function dealManual() {
   white-space: nowrap;
 }
 
-/* 自己的账户总筹码 + 买入 / 牌组：挂在右下角「脱卡」上方。 */
+/* 账户总筹码：PC 也放在右上角最顶上（操作图标列之上）。 */
 .wallet-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  order: -1;
   max-width: calc(100vw - 24px);
   margin: 0;
-  padding: 4px 9px;
+  padding: 4px 11px;
   border: 1px solid var(--brand-outline);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--brand-info-surface);
   backdrop-filter: blur(6px);
   color: var(--gold);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1674,23 +1740,12 @@ function dealManual() {
   gap: 5px;
 }
 
-/* 左侧买入额度、右侧牌组模式：次要信息，压低对比度。 */
-.wallet-badge .wallet-side {
+/* 余额二字：跟金额区分层级，压成次要色。 */
+.wallet-badge .wallet-caption {
   color: var(--text-dim);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
-}
-
-/* 买入和牌组用竖线跟总额分开。 */
-.wallet-badge .wallet-side {
-  padding-left: 6px;
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
-}
-
-/* 极简写法只在手机断点启用。 */
-.wallet-badge .wallet-side-compact {
-  display: none;
 }
 
 .wallet-badge .chip-ico {
@@ -1780,35 +1835,9 @@ function dealManual() {
   line-height: 1;
 }
 
-.toolbar-icon-copy {
-  -webkit-mask-image: url("/svgs/copy.svg");
-  mask-image: url("/svgs/copy.svg");
-}
-
-.room-copy {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  min-width: 26px;
-  min-height: 26px;
-  margin-left: -2px;
-  padding: 0;
-  border-radius: 6px;
-  color: var(--text-dim);
-  cursor: pointer;
-  user-select: none;
-  transition: color 120ms ease, background-color 120ms ease;
-}
-
-.room-copy .toolbar-icon {
-  width: 15px;
-  height: 15px;
-}
-
-.room-copy:hover {
-  color: var(--gold);
-  background: rgba(255, 255, 255, 0.08);
+.toolbar-icon-wrench {
+  -webkit-mask-image: url("/svgs/wrench.svg");
+  mask-image: url("/svgs/wrench.svg");
 }
 
 .board-pip {
@@ -1887,16 +1916,17 @@ function dealManual() {
 
 .roster-toggle {
   position: absolute;
-  top: 62px;
+  top: 42px;
   left: 16px;
   z-index: 3;
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 5px;
   min-width: 0;
   min-height: 0;
   margin: 0;
-  padding: 2px 4px;
+  /* 左内距归零：跟牌桌号左边缘对齐。 */
+  padding: 2px 0;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -1921,14 +1951,14 @@ function dealManual() {
 }
 
 .roster {
-  top: 62px;
+  top: 44px;
   left: 16px;
   right: auto;
   display: flex;
   flex-direction: column;
   min-width: 220px;
-  max-height: calc(100vh - 124px);
-  max-height: calc(100dvh - 124px);
+  max-height: calc(100vh - 106px);
+  max-height: calc(100dvh - 106px);
   overflow: hidden;
   padding: 12px 14px;
   border: 1px solid var(--line);
@@ -1991,7 +2021,7 @@ function dealManual() {
   width: 8px;
   height: 8px;
   margin-right: 4px;
-  color: var(--gold);
+  color: #ffffff;
   border-right: 1.6px solid currentColor;
   border-bottom: 1.6px solid currentColor;
   transform: translateY(-2px) rotate(45deg);
@@ -2001,6 +2031,17 @@ function dealManual() {
 
 .roster-chevron.open {
   transform: translateY(2px) rotate(-135deg);
+}
+
+/* 手机名单文案右侧的箭头：不参与基线偏移，跟着 flex 居中。 */
+.roster-toggle .roster-chevron {
+  display: block;
+  margin: 0 0 0 1px;
+  transform: rotate(45deg);
+}
+
+.roster-toggle .roster-chevron.open {
+  transform: rotate(-135deg);
 }
 
 .roster-heading-mobile { display: none; }
@@ -2454,14 +2495,6 @@ function dealManual() {
       env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
   }
 
-  .full {
-    display: none;
-  }
-
-  .short {
-    display: inline;
-  }
-
   .hud-top {
     top: max(8px, env(safe-area-inset-top, 0px));
     left: 8px;
@@ -2470,8 +2503,8 @@ function dealManual() {
   }
 
   .room-chip {
-    gap: 6px;
-    padding: 2px 8px;
+    gap: 5px;
+    padding: 2px 0;
     border: 0;
     border-radius: 6px;
     background: transparent;
@@ -2485,27 +2518,24 @@ function dealManual() {
     bottom: auto;
   }
 
-  /* 账户筹码挪到右下角（脱卡上方），手机上再收紧一点。 */
+  /* 手机：账户总额放右上角、排在玩法按钮上面；买入 / 牌组跟牌桌号走。 */
   .wallet-badge {
+    position: static;
+    order: -1;
     padding: 3px 8px;
-    font-size: 11px;
-  }
-
-  /* 手机上换成「买入 10万 / 长牌」极简写法。 */
-  .wallet-badge .wallet-side {
-    font-size: 10px;
-  }
-
-  .wallet-badge .wallet-side-full {
-    display: none;
-  }
-
-  .wallet-badge .wallet-side-compact {
-    display: inline;
+    border-radius: 9px;
+    font-size: 12px;
   }
 
   .wallet-badge .chip-ico {
     font-size: 14px;
+  }
+
+  /* 牌桌参数在手机上也跟着牌桌号，字号压到 11px 保持单行。 */
+  .room-meta {
+    display: flex;
+    font-size: 11px;
+    gap: 4px;
   }
 
   .room-label {
@@ -2514,16 +2544,8 @@ function dealManual() {
   }
 
   .room-code {
-    font-size: var(--font-body, 16px);
-    letter-spacing: 0.1em;
-  }
-
-  .room-copy {
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
-    min-height: 32px;
-    margin-left: -6px;
+    font-size: 12px;
+    letter-spacing: 0.04em;
   }
 
   .top-actions {
@@ -2541,18 +2563,18 @@ function dealManual() {
     display: none;
   }
 
-  /* 名单入口：只是一段可点的文案 + 人数，不再是按钮。 */
+  /* 名单入口：只是一段可点的文案 + 人数 + 右侧箭头，不再是按钮。 */
   .roster-toggle {
-    top: max(46px, calc(env(safe-area-inset-top, 0px) + 40px));
+    top: max(32px, calc(env(safe-area-inset-top, 0px) + 26px));
     left: max(8px, env(safe-area-inset-left, 0px));
     display: inline-flex;
-    align-items: baseline;
-    gap: 5px;
+    align-items: center;
+    gap: 4px;
     width: auto;
     min-width: 0;
     height: auto;
     min-height: 0;
-    padding: 2px 4px;
+    padding: 2px 0;
     border: 0;
     border-radius: 0;
     background: transparent;
@@ -2665,11 +2687,17 @@ function dealManual() {
   }
 
   .deadlock-recover {
-    min-width: 56px;
-    height: 42px;
-    min-height: 42px;
-    padding: 4px;
-    font-size: 11px;
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 9px;
+  }
+
+  .deadlock-recover .toolbar-icon {
+    width: 17px;
+    height: 17px;
   }
 
   .roster-scroll {
@@ -2822,24 +2850,24 @@ function dealManual() {
     env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
 }
 
-.table-page.phone-landscape .full {
-  display: none;
-}
-
-.table-page.phone-landscape .short {
-  display: inline;
-}
-
 .table-page.phone-landscape .hud-top {
   inset: 0;
   display: block;
   pointer-events: none;
 }
 
-.table-page.phone-landscape .top-actions {
+/* 横屏：右上角整组（总额 + 操作图标）绝对定位，总额在最上面。 */
+.table-page.phone-landscape .top-right-stack {
   position: absolute;
   top: max(6px, env(safe-area-inset-top, 0px));
   right: max(8px, env(safe-area-inset-right, 0px));
+  gap: 6px;
+  margin: 0;
+  pointer-events: auto;
+}
+
+.table-page.phone-landscape .top-actions {
+  position: static;
   align-items: flex-end;
   gap: 5px;
   pointer-events: auto;
@@ -2851,12 +2879,18 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .room-chip {
-  gap: 6px;
-  padding: 2px 8px;
+  gap: 5px;
+  padding: 2px 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   backdrop-filter: none;
+}
+
+.table-page.phone-landscape .room-meta {
+  display: flex;
+  font-size: 11px;
+  gap: 4px;
 }
 
 .table-page.phone-landscape .room-chip-br {
@@ -2871,8 +2905,8 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .room-code {
-  font-size: var(--font-min, 14px);
-  letter-spacing: 0.08em;
+  font-size: 12px;
+  letter-spacing: 0.04em;
   writing-mode: horizontal-tb;
 }
 
@@ -2881,35 +2915,39 @@ function dealManual() {
   font-size: 12px;
 }
 
-/* 横屏手机：同样挂在右下角「脱卡」上方，压缩字号。 */
+/* 横屏手机：同样固定在右下角「脱卡」上方，压缩字号。 */
+.table-page.phone-landscape .deadlock-recover {
+  right: auto;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 10px;
+}
+
+.table-page.phone-landscape .bottom-right-controls {
+  right: max(8px, env(safe-area-inset-right, 0px));
+  bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  gap: 6px;
+}
+
 .table-page.phone-landscape .wallet-badge {
+  position: static;
+  order: -1;
   padding: 3px 8px;
-  font-size: 11px;
-}
-
-.table-page.phone-landscape .wallet-badge .wallet-side {
-  font-size: 10px;
-}
-
-.table-page.phone-landscape .wallet-badge .wallet-side-full {
-  display: none;
-}
-
-.table-page.phone-landscape .wallet-badge .wallet-side-compact {
-  display: inline;
+  font-size: 12px;
 }
 
 .table-page.phone-landscape .wallet-badge .chip-ico {
   font-size: 14px;
 }
 
-.table-page.phone-landscape .room-copy {
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  min-height: 40px;
-  margin-left: -10px;
-  padding: 0;
+/* 横屏：买入 / 牌组回到牌桌号这一行，单行显示。 */
+.table-page.phone-landscape .room-meta {
+  display: flex;
+  font-size: 11px;
+  gap: 4px;
 }
 
 .table-page.phone-landscape .top-actions .ghost {
@@ -2922,12 +2960,12 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .top-actions {
-  position: absolute;
-  top: max(6px, env(safe-area-inset-top, 0px));
-  right: max(6px, env(safe-area-inset-right, 0px));
+  position: static;
+  top: auto;
+  right: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   margin: 0;
 }
 
@@ -2960,17 +2998,17 @@ function dealManual() {
 
 .table-page.phone-landscape .roster-toggle {
   position: absolute;
-  top: max(56px, calc(env(safe-area-inset-top, 0px) + 50px));
+  top: max(30px, calc(env(safe-area-inset-top, 0px) + 24px));
   left: max(8px, env(safe-area-inset-left, 0px));
   right: auto;
   display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
+  align-items: center;
+  gap: 4px;
   width: auto;
   min-width: 0;
   height: auto;
   min-height: 0;
-  padding: 2px 4px;
+  padding: 2px 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -3052,6 +3090,11 @@ function dealManual() {
 
 .table-page.phone-landscape .roster-chevron {
   display: none;
+}
+
+/* 横屏名单文案右侧的箭头也要保留（上面这条只针对面板头部）。 */
+.table-page.phone-landscape .roster-toggle .roster-chevron {
+  display: block;
 }
 
 .table-page.phone-landscape .roster-heading-desktop {

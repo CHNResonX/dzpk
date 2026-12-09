@@ -950,15 +950,28 @@ onBeforeUnmount(() => {
   gap: 3px;
   min-width: max-content;
   align-self: flex-end;
+  /* 满员（最多 9 人）时封顶，避免长列表压到牌桌；超出部分内部滚动。 */
+  max-height: min(46vh, 210px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .voice-peer { display: flex; align-items: center; gap: 3px; color: #fff; font-size: 12px; line-height: 1.3; }
 .voice-peer.speaking { color: #61ce89; }
-.peer-speaker { display: grid; place-items: center; width: 20px; height: 20px; padding: 2px; border: 0; background: transparent; }
+.peer-speaker { display: grid; place-items: center; width: 20px; height: 20px; min-height: 20px; padding: 2px; border: 0; background: transparent; }
 .peer-speaker img { width: 15px; height: 15px; object-fit: contain; filter: brightness(0) invert(1); }
 .peer-speaker.muted img { filter: brightness(0) saturate(100%) invert(22%) sepia(85%) saturate(4400%) hue-rotate(340deg) brightness(95%); }
 .peer-speaker.speaking img { filter: brightness(0) saturate(100%) invert(76%) sepia(29%) saturate(726%) hue-rotate(85deg) brightness(96%); }
 
 @media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   .voice-button { width: 36px; height: 36px; flex-basis: 36px; }
+  /* 小屏：列表只占顶部一小块，满员时内部滚动，不压到牌桌。 */
+  .voice-list { max-height: 104px; scrollbar-width: none; }
+  .voice-list::-webkit-scrollbar { display: none; }
+}
+
+/* 横屏高度更紧张：再收一档，保证不压到右下角「修复」按钮。 */
+@media ((orientation: landscape) and (max-height: 520px)) {
+  .voice-list { max-height: 72px; }
 }
 </style>
