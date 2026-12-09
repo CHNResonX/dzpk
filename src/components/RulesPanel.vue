@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { RED_SUITS, SUIT_SYMBOLS } from '../../shared/cards.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -13,35 +14,51 @@ const tab = ref('play')
 
 const shortDeck = computed(() => props.deckMode === 'short')
 
-/** 牌型从大到小；短牌里同花压葫芦，A 可作 5。 */
-const handRankings = computed(() => {
-  if (!shortDeck.value) {
-    return [
-      ['皇家同花顺', '同花色的 A-K-Q-J-10'],
-      ['同花顺', '五张同花色连牌'],
-      ['四条', '四张同点数'],
-      ['葫芦', '三条 + 一对'],
-      ['同花', '五张同花色'],
-      ['顺子', '五张连牌，A 可作大也可作小'],
-      ['三条', '三张同点数'],
-      ['两对', '两组对子'],
-      ['一对', '两张同点数'],
-      ['高牌', '以上都没有，比最大的单张'],
-    ]
-  }
-  return [
-    ['皇家同花顺', '同花色的 A-K-Q-J-10'],
-    ['同花顺', '五张同花色连牌，A-6-7-8-9 也算'],
-    ['四条', '四张同点数'],
-    ['同花', '五张同花色 · 短牌里压过葫芦'],
-    ['葫芦', '三条 + 一对'],
-    ['顺子', '五张连牌，A 可当 5 用'],
-    ['三条', '三张同点数'],
-    ['两对', '两组对子'],
-    ['一对', '两张同点数'],
-    ['高牌', '以上都没有，比最大的单张'],
-  ]
-})
+/**
+ * 牌型示例用真实牌面展示，key 里是构成该牌型、需要金色高亮的牌。
+ * 长牌和短牌分开写：短牌只有 6 以上，且同花压葫芦。
+ */
+const RANKINGS_LONG = [
+  { name: '皇家同花顺', note: '同花色的 A-K-Q-J-10', cards: ['As', 'Ks', 'Qs', 'Js', 'Ts'], key: [0, 1, 2, 3, 4] },
+  { name: '同花顺', note: '五张同花色连牌', cards: ['9h', '8h', '7h', '6h', '5h'], key: [0, 1, 2, 3, 4] },
+  { name: '四条', note: '四张同点数', cards: ['7s', '7h', '7d', '7c', 'As'], key: [0, 1, 2, 3] },
+  { name: '葫芦', note: '三条 + 一对', cards: ['Ks', 'Kh', 'Kd', '4c', '4s'], key: [0, 1, 2, 3, 4] },
+  { name: '同花', note: '五张同花色', cards: ['Ad', 'Jd', '9d', '6d', '3d'], key: [0, 1, 2, 3, 4] },
+  { name: '顺子', note: '五张连牌，A 可作大也可作小', cards: ['9c', '8d', '7s', '6h', '5c'], key: [0, 1, 2, 3, 4] },
+  { name: '三条', note: '三张同点数', cards: ['Qs', 'Qh', 'Qd', '9c', '2s'], key: [0, 1, 2] },
+  { name: '两对', note: '两组对子', cards: ['Js', 'Jh', '5d', '5c', 'Ah'], key: [0, 1, 2, 3] },
+  { name: '一对', note: '两张同点数', cards: ['Ts', 'Td', 'Ac', '7h', '3s'], key: [0, 1] },
+  { name: '高牌', note: '以上都没有，比最大的单张', cards: ['As', 'Qd', '9c', '6h', '3s'], key: [0] },
+]
+
+const RANKINGS_SHORT = [
+  { name: '皇家同花顺', note: '同花色的 A-K-Q-J-10', cards: ['As', 'Ks', 'Qs', 'Js', 'Ts'], key: [0, 1, 2, 3, 4] },
+  { name: '同花顺', note: 'A 可当 5 用，A-6-7-8-9 也算', cards: ['Ah', '9h', '8h', '7h', '6h'], key: [0, 1, 2, 3, 4] },
+  { name: '四条', note: '四张同点数', cards: ['9s', '9h', '9d', '9c', 'As'], key: [0, 1, 2, 3] },
+  { name: '同花', note: '五张同花色 · 短牌里压过葫芦', cards: ['Kd', 'Jd', '9d', '8d', '7d'], key: [0, 1, 2, 3, 4] },
+  { name: '葫芦', note: '三条 + 一对 · 短牌里输给同花', cards: ['As', 'Ah', 'Ad', 'Kc', 'Ks'], key: [0, 1, 2, 3, 4] },
+  { name: '顺子', note: 'A 与 6 相连，A-6-7-8-9', cards: ['Ac', '6d', '7s', '8h', '9c'], key: [0, 1, 2, 3, 4] },
+  { name: '三条', note: '三张同点数', cards: ['Qs', 'Qh', 'Qd', '9c', '7s'], key: [0, 1, 2] },
+  { name: '两对', note: '两组对子', cards: ['Js', 'Jh', '8d', '8c', 'Ah'], key: [0, 1, 2, 3] },
+  { name: '一对', note: '两张同点数', cards: ['Ts', 'Td', 'Ac', '9h', '8s'], key: [0, 1] },
+  { name: '高牌', note: '以上都没有，比最大的单张', cards: ['As', 'Qd', '9c', '8h', '6s'], key: [0] },
+]
+
+const handRankings = computed(() => (shortDeck.value ? RANKINGS_SHORT : RANKINGS_LONG))
+
+/** 'Ts' → '10'；'As' → 'A'。 */
+function rankLabel(code) {
+  const rank = String(code || '')[0] || ''
+  return rank === 'T' ? '10' : rank
+}
+
+function suitLabel(code) {
+  return SUIT_SYMBOLS[String(code || '')[1]] || ''
+}
+
+function isRedCard(code) {
+  return RED_SUITS.has(String(code || '')[1])
+}
 
 const playSteps = [
   '每人两张底牌，桌面上最多五张公共牌；用「两张底牌 + 五张公共牌」里最大的五张牌决胜。',
@@ -124,10 +141,23 @@ const terms = [
         </template>
 
         <ul v-else-if="tab === 'ranks'" class="rules-ranks">
-          <li v-for="(item, index) in handRankings" :key="item[0]">
+          <li v-for="(item, index) in handRankings" :key="item.name">
             <span class="rank-num">{{ index + 1 }}</span>
-            <strong>{{ item[0] }}</strong>
-            <span class="rank-note">{{ item[1] }}</span>
+            <span class="rank-main">
+              <strong>{{ item.name }}</strong>
+              <span class="rank-note">{{ item.note }}</span>
+            </span>
+            <span class="rank-cards" aria-hidden="true">
+              <span
+                v-for="(card, i) in item.cards"
+                :key="`${item.name}-${card}-${i}`"
+                class="hand-card"
+                :class="{ red: isRedCard(card), key: item.key.includes(i) }"
+              >
+                <b>{{ rankLabel(card) }}</b>
+                <i>{{ suitLabel(card) }}</i>
+              </span>
+            </span>
           </li>
         </ul>
 
@@ -276,36 +306,105 @@ const terms = [
 
 .rules-ranks {
   display: grid;
-  gap: 5px;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .rules-ranks li {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.16);
 }
 
 .rank-num {
   flex: none;
-  width: 18px;
+  width: 16px;
   color: var(--gold);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
+.rank-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
 .rules-ranks strong {
-  flex: none;
-  min-width: 82px;
   color: var(--text);
+  font-size: 13px;
   font-weight: 600;
 }
 
 .rank-note {
   color: var(--text-dim);
-  font-size: 12.5px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* 牌面沿用 HUD 手牌的样子：白底、上点数、下花色。 */
+.rank-cards {
+  display: flex;
+  flex: none;
+  gap: 3px;
+}
+
+.hand-card {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 36px;
+  padding: 2px 0;
+  border: 1px solid rgba(20, 24, 22, 0.22);
+  border-radius: 4px;
+  background: #f7f5ed;
+  color: #202522;
+  line-height: 1;
+}
+
+.hand-card b {
+  font: 700 13px/1 Georgia, serif;
+}
+
+.hand-card i {
+  font-style: normal;
+  font-size: 11px;
+}
+
+.hand-card.red {
+  color: #c53b3b;
+}
+
+/* 构成该牌型的牌用金色描边高亮，和牌局记录里的最佳组合一致。 */
+.hand-card.key {
+  border-color: #e6c35a;
+  box-shadow: inset 0 0 0 1.5px #e6c35a, 0 0 8px rgba(230, 195, 90, 0.35);
+}
+
+@media (max-width: 420px) {
+  .rules-ranks li {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 6px;
+  }
+
+  .rank-cards {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    padding-left: 26px;
+  }
+
+  .hand-card {
+    width: 24px;
+    height: 34px;
+  }
 }
 
 .rules-terms {
