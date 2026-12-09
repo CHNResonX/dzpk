@@ -42,6 +42,20 @@ const canSecureChips = computed(() => {
 const walletDisplay = computed(() => (store.wallet != null ? store.wallet : auth.chipBalance))
 const isMyTurn = computed(() => Boolean(legal.value && game.value?.toAct === store.mySeat))
 const connectionLabel = computed(() => store.linkHint || (store.connection === 'open' ? '在线' : '连接中'))
+/** 手机第二行信息位很窄：买入、牌组一律用「10万 / 短牌」这种极简写法。 */
+function compactChips(value) {
+  const v = Math.max(0, Math.floor(Number(value) || 0))
+  const trim = (x) => String(Math.round(x * 10) / 10)
+  if (v >= 1e8) return `${trim(v / 1e8)}亿`
+  if (v >= 1e4) return `${trim(v / 1e4)}万`
+  return String(v)
+}
+const tableMeta = computed(() => {
+  if (!game.value) return ''
+  const buyIn = game.value.buyIn != null ? `买入 ${compactChips(game.value.buyIn)}` : ''
+  const deck = game.value.deckMode === 'short' ? '短牌' : '长牌'
+  return buyIn ? `${buyIn} · ${deck}` : deck
+})
 const title = computed(() => ({
   idle: '等待开局', preflop: '翻牌前', flop: '翻牌', turn: '转牌', river: '河牌', showdown: '摊牌',
 }[room.value?.stage] || '德州扑克'))
@@ -243,6 +257,7 @@ onBeforeUnmount(() => {
       <div class="room-strip">
         <span class="live-pill"><i />{{ connectionLabel }}</span>
         <span>{{ seated }}/9 人</span>
+        <span v-if="tableMeta" class="table-meta">{{ tableMeta }}</span>
         <button type="button" @click="copyCode">{{ copied ? '已复制' : `桌号 ${route.params.code}` }}</button>
       </div>
 
@@ -359,7 +374,7 @@ onBeforeUnmount(() => {
 .mobile-app{--gold:#e8c979;--ink:#111512;--muted:#93a098;position:fixed;inset:0;min-height:100dvh;overflow:auto;background:radial-gradient(ellipse at 50% 44%,#173d59 0,#0b1c2a 55%,#080f16 100%);color:#f5f5ef;font-family:system-ui,-apple-system,'PingFang SC',sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);}
 .mobile-header{height:58px;padding:0 18px;display:flex;align-items:center;gap:11px;border-bottom:1px solid #ffffff12;background:#0b100d9c;backdrop-filter:blur(14px)}.brand-mark{width:34px;height:34px;border:1px solid #e8c97977;border-radius:11px;display:grid;place-items:center;color:var(--gold);font-weight:900}.header-title{display:grid;line-height:1.15}.header-title strong{font-size:15px}.header-title span{font-size:11px;color:var(--muted);margin-top:3px}.header-icon{margin-left:auto;width:36px;height:36px;border:0;border-radius:50%;background:#ffffff10;color:#ddd;font-size:19px}.connection{margin-left:auto;font-size:11px;color:var(--muted)}.connection i,.live-pill i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#61ce89;margin-right:6px;box-shadow:0 0 9px #61ce8977}
 .join-screen{width:min(100% - 44px,420px);margin:clamp(16px,5vh,52px) auto 24px}.join-art{height:140px;position:relative;display:flex;align-items:center;justify-content:center}.demo-card{width:82px;height:112px;border-radius:13px;background:linear-gradient(145deg,#fff,#deded8);color:#202721;display:grid;place-items:center;font:700 30px Georgia,serif;box-shadow:0 14px 36px #0008;transform:rotate(10deg);margin-left:-15px}.demo-card.red{color:#c64442;transform:rotate(-12deg) translateY(4px)}.join-chip{position:absolute;right:calc(50% - 90px);bottom:8px;width:49px;height:49px;border:5px dashed #f6db8f;border-radius:50%;background:#bc8c38;display:grid;place-items:center;color:#263c27;font-size:24px;box-shadow:0 7px 18px #0008}.eyebrow{margin:12px 0 4px;color:#c7a85d;font-size:10px;font-weight:800;letter-spacing:.17em;text-transform:uppercase}.join-screen h1{font-size:34px;line-height:1.14;letter-spacing:-.05em;margin:0 0 25px}.field-label{display:block;margin:14px 0 6px;color:#c5cec8;font-size:12px}.join-screen input:not([type=range]){display:block;width:100%;height:49px;border:1px solid #ffffff19;border-radius:13px;background:#ffffff0b;color:#fff;padding:0 15px;font-size:16px;outline:none}.join-screen input:focus{border-color:#ddbf70}.join-screen input::placeholder{color:#748078}.join-button{width:100%;height:52px;margin-top:21px;border:0;border-radius:14px;background:linear-gradient(110deg,#d3b15f,#edda9a);color:#1c2119;font-weight:850;font-size:15px;box-shadow:0 10px 26px #d0aa5230}.join-button span{margin-left:12px;font-size:19px}.join-button:disabled{opacity:.6}.install-note{text-align:center;color:#77837b;font-size:11px;margin-top:14px}.form-error{color:#ff9591;font-size:12px;margin:10px 0 0}
-.room-strip{height:37px;padding:0 17px;display:flex;align-items:center;gap:15px;color:#9eaaa2;font-size:11px}.live-pill{color:#c6d3c8}.room-strip button{margin-left:auto;border:0;background:transparent;color:var(--gold);font-size:11px;padding:6px}
+.room-strip{height:37px;padding:0 17px;display:flex;align-items:center;gap:15px;color:#9eaaa2;font-size:11px}.room-strip .table-meta{color:#8b9890;font-size:10.5px;white-space:nowrap}.live-pill{color:#c6d3c8}.room-strip button{margin-left:auto;border:0;background:transparent;color:var(--gold);font-size:11px;padding:6px}
 .mobile-header .wallet-pill{margin-left:auto;display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px;border:1px solid #e8c97944;border-radius:999px;background:#ffffff0d;color:var(--gold);font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mobile-header .wallet-pill .chip-ico{font-size:14px}
 .mobile-header .wallet-pill em{font-style:normal;padding:0 4px;border-radius:999px;background:#ffffff1f;color:#d8e2dc;font-size:9px;font-weight:600;line-height:14px}

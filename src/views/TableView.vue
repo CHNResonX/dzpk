@@ -249,6 +249,18 @@ const buyInLabel = computed(() =>
 const deckLabel = computed(() =>
   game.value?.deckMode === "short" ? "短牌 6+" : "长牌 52"
 );
+/** 手机顶栏空间小：买入和牌组用「10万 / 6+」这种极简写法。 */
+function compactChips(value) {
+  const v = Math.max(0, Math.floor(Number(value) || 0));
+  const trim = (x) => String(Math.round(x * 10) / 10);
+  if (v >= 1e8) return `${trim(v / 1e8)}亿`;
+  if (v >= 1e4) return `${trim(v / 1e4)}万`;
+  return String(v);
+}
+const buyInCompact = computed(() =>
+  game.value?.buyIn != null ? compactChips(game.value.buyIn) : ""
+);
+const deckCompact = computed(() => (game.value?.deckMode === "short" ? "6+" : "52"));
 const coach = computed(() => {
   const seat = mySeatState.value;
   if (!handLive.value || !seat?.inHand || seat.cards.length !== 2) return null;
@@ -824,13 +836,15 @@ function dealManual() {
             : '账户总筹码（桌上 + 桌外）'
         "
       >
-        <span v-if="buyInLabel" class="wallet-side">买入 {{ buyInLabel }}</span>
+        <span v-if="buyInLabel" class="wallet-side wallet-side-full">买入 {{ buyInLabel }}</span>
+        <span v-if="buyInCompact" class="wallet-side wallet-side-compact">{{ buyInCompact }}</span>
         <span class="wallet-total">
           <span class="chip-ico" aria-hidden="true"></span>
           <strong>{{ formatChipValue(walletDisplay) }}</strong>
           <span v-if="store.walletPractice" class="wallet-practice">练习</span>
         </span>
-        <span v-if="game" class="wallet-side">{{ deckLabel }}</span>
+        <span v-if="game" class="wallet-side wallet-side-full">{{ deckLabel }}</span>
+        <span v-if="game" class="wallet-side wallet-side-compact">{{ deckCompact }}</span>
       </div>
     </header>
 
@@ -1663,6 +1677,11 @@ function dealManual() {
   letter-spacing: 0.02em;
 }
 
+/* 极简写法只在手机断点启用。 */
+.wallet-badge .wallet-side-compact {
+  display: none;
+}
+
 .wallet-badge .chip-ico {
   font-size: 17px;
 }
@@ -2430,9 +2449,17 @@ function dealManual() {
     font-size: 12px;
   }
 
-  /* 手机上只保留总额，买入/牌组收进设置面板，避免顶栏挤爆。 */
+  /* 手机上换成「10万 / 6+」极简写法，顶栏才放得下。 */
   .wallet-badge .wallet-side {
+    font-size: 10px;
+  }
+
+  .wallet-badge .wallet-side-full {
     display: none;
+  }
+
+  .wallet-badge .wallet-side-compact {
+    display: inline;
   }
 
   .wallet-badge .chip-ico {
@@ -2793,7 +2820,15 @@ function dealManual() {
 }
 
 .table-page.phone-landscape .wallet-badge .wallet-side {
+  font-size: 10px;
+}
+
+.table-page.phone-landscape .wallet-badge .wallet-side-full {
   display: none;
+}
+
+.table-page.phone-landscape .wallet-badge .wallet-side-compact {
+  display: inline;
 }
 
 .table-page.phone-landscape .wallet-badge .chip-ico {
