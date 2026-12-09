@@ -15,6 +15,8 @@ const props = defineProps({
   liveHandHint: { type: Boolean, default: true },
   /** Client-local: join the voice channel automatically when seated at a table. */
   voiceAutoJoin: { type: Boolean, default: true },
+  /** Server: 房主是否把这张桌从大厅列表里隐藏。 */
+  hiddenToLobby: { type: Boolean, default: false },
   config: { type: Object, required: true },
 })
 
@@ -28,6 +30,7 @@ const emit = defineEmits([
   'toggle-term-hints',
   'toggle-live-hand-hint',
   'toggle-voice-auto-join',
+  'toggle-room-hidden',
 ])
 
 const draft = reactive({
@@ -251,6 +254,32 @@ function save() {
                 @click="emit('toggle-auto-ready', !autoReady)"
               >
                 {{ autoReady ? '自动' : '手动' }}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="block">
+          <h3 class="block-title">大厅可见性</h3>
+          <div class="rows">
+            <div class="row">
+              <div class="row-text">
+                <p class="row-title">在「查看牌桌」里显示这张桌</p>
+                <p class="row-hint">
+                  {{ canEdit
+                    ? (hiddenToLobby ? '已隐藏，只有知道桌号的人能加入' : '大厅列表里能看到桌号，点一下即可加入')
+                    : '只有房主可以切换' }}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="toggle"
+                :class="{ on: !hiddenToLobby }"
+                :disabled="!canEdit"
+                :aria-pressed="!hiddenToLobby"
+                @click="emit('toggle-room-hidden', !hiddenToLobby)"
+              >
+                {{ hiddenToLobby ? '关' : '开' }}
               </button>
             </div>
           </div>

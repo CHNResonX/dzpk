@@ -640,6 +640,8 @@ export const useRoomStore = defineStore('room', () => {
     setConfig: (config) => send({ type: 'setConfig', config }),
     setAutoDeal: (on) => send({ type: 'setAutoDeal', on }),
     setAutoReady: (on) => send({ type: 'setAutoReady', on }),
+    /** 房主切换「大厅可见」：hidden=true 时不在查看牌桌列表里出现。 */
+    setRoomHidden: (hidden) => send({ type: 'setRoomHidden', hidden }),
     readyNextHand: () => send({ type: 'readyNextHand' }),
     joinVoice: () => send({ type: 'voiceJoin' }),
     leaveVoice: () => send({ type: 'voiceLeave' }),

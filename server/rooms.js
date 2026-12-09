@@ -857,6 +857,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         requireControl(room, player, '修改设置')
         setConfig(room, message.config)
         break
+      case 'setRoomHidden':
+        requireControl(room, player, '修改大厅可见性')
+        room.publicHidden = Boolean(message.hidden)
+        store.schedule()
+        break
       case 'setAutoDeal':
         requireControl(room, player, '修改发牌')
         room.config.autoDeal = Boolean(message.on)
@@ -1475,6 +1480,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       hand: emptyHand(),
       config: { ...DEFAULT_CONFIG },
       pendingConfig: null,
+      /** 房主关掉「大厅可见」后，这张桌不出现在查看牌桌列表里。 */
+      publicHidden: false,
       records: [],
       recordedHandId: null,
       cleanupTimer: null,
@@ -2011,6 +2018,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       hostUserId: room.hostUserId || null,
       wallet,
       canControl: viewerId === room.hostId || !host?.connected,
+      /** 房主可在大厅「查看牌桌」里隐藏/放出这张桌。 */
+      hiddenToLobby: Boolean(room.publicHidden),
       stage: viewStage,
       handId: hand.id,
       board: viewBoard,
@@ -2390,6 +2399,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
    */
   function listPublicRooms() {
     return [...rooms.values()]
+      .filter((room) => !room.publicHidden)
       .map((room) => {
         const counts = roomCounts(room)
         const host = room.hostId ? room.players.get(room.hostId) : null

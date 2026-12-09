@@ -156,6 +156,11 @@ function setVoiceAutoJoin(on) {
   setFlag(PrefKey.voiceAutoJoin, voiceAutoJoin.value);
 }
 
+/** 设置面板给的是「在大厅可见」，服务端收的是 hidden，这里取反。 */
+function setRoomVisible(visible) {
+  store.setRoomHidden(!visible);
+}
+
 function act(action) {
   unlockAudio();
   // Must speak synchronously in this click/space handler or the browser mutes it.
@@ -1089,6 +1094,7 @@ function dealManual() {
       :term-hints="termHints"
       :live-hand-hint="liveHandHint"
       :voice-auto-join="voiceAutoJoin"
+      :hidden-to-lobby="Boolean(room.hiddenToLobby)"
       @close="settingsOpen = false"
       @save="store.setConfig($event)"
       @toggle-auto-deal="store.setAutoDeal($event)"
@@ -1098,6 +1104,7 @@ function dealManual() {
       @toggle-term-hints="setTermHints"
       @toggle-live-hand-hint="setLiveHandHint"
       @toggle-voice-auto-join="setVoiceAutoJoin"
+      @toggle-room-hidden="setRoomVisible"
     />
 
     <div v-if="exchangeOpen" class="exchange-layer">

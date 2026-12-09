@@ -111,6 +111,8 @@ export function serializeRoom(room) {
     button: room.button,
     config: { ...room.config },
     pendingConfig: room.pendingConfig ? { ...room.pendingConfig } : null,
+    /** 房主选择「不在大厅显示」时为 true。 */
+    publicHidden: Boolean(room.publicHidden),
     handId: room.hand.id,
     seats: [...room.seats],
     records: room.records ?? [],
@@ -157,6 +159,7 @@ export function restoreRoom(snapshot) {
     button: snapshot.button ?? -1,
     config: { ...DEFAULT_CONFIG, ...(snapshot.config ?? {}) },
     pendingConfig: snapshot.pendingConfig ? { ...snapshot.pendingConfig } : null,
+    publicHidden: Boolean(snapshot.publicHidden),
     hand: emptyHand(snapshot.handId ?? 0),
     seats: Array.isArray(snapshot.seats) ? snapshot.seats.map((id) => id ?? null) : Array(9).fill(null),
     players: new Map(),
