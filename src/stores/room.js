@@ -75,6 +75,12 @@ export const useRoomStore = defineStore('room', () => {
   const replaced = ref(false)
   const roomClosedReason = ref('')
   const clockOffset = ref(0)
+  /** Viewer's account chip balance (table + reserved), pushed with room state. */
+  const wallet = ref(null)
+  /** Part of the account balance not currently on the felt. */
+  const walletReserve = ref(0)
+  /** 人机练习房：上面的 wallet 是练习筹码，不写回账户。 */
+  const walletPractice = ref(false)
   /** True while entering/rejoining until the next room state lands. */
   const syncing = ref(false)
   /** How many reconnect tries since the last good link. */
@@ -183,10 +189,34 @@ export const useRoomStore = defineStore('room', () => {
         syncWatchdogTimer = null
         clockOffset.value = message.state.serverNow - Date.now()
         room.value = message.state
+        if (message.state.wallet) {
+          wallet.value = Math.max(0, Math.floor(Number(message.state.wallet.balance) || 0))
+          walletReserve.value = Math.max(0, Math.floor(Number(message.state.wallet.reserve) || 0))
+          walletPractice.value = Boolean(message.state.wallet.practice)
+          if (!walletPractice.value) {
+            try {
+              useAuthStore().setChipBalance(wallet.value)
+            } catch {
+              // ignore
+            }
+          }
+        } else {
+          wallet.value = null
+          walletReserve.value = 0
+          walletPractice.value = false
+        }
         syncing.value = false
         reconnectAttempt.value = 0
         if (connection.value !== 'open' && socket?.readyState === WebSocket.OPEN) {
           connection.value = 'open'
+        }
+        break
+      case 'wallet':
+        wallet.value = Math.max(0, Math.floor(Number(message.balance) || 0))
+        try {
+          useAuthStore().setChipBalance(wallet.value)
+        } catch {
+          // ignore
         }
         break
       case 'chipPlay':
@@ -231,6 +261,9 @@ export const useRoomStore = defineStore('room', () => {
     roomClosedReason.value = String(reason || '这张牌桌已被关闭')
     room.value = null
     roomCode.value = ''
+    wallet.value = null
+    walletReserve.value = 0
+    walletPractice.value = false
   }
 
   function bindNetListeners() {
@@ -536,6 +569,9 @@ export const useRoomStore = defineStore('room', () => {
     room.value = null
     roomCode.value = ''
     roomClosedReason.value = ''
+    wallet.value = null
+    walletReserve.value = 0
+    walletPractice.value = false
     try {
       const auth = useAuthStore()
       if (leavingCode) auth.suppressResume(leavingCode)
@@ -557,6 +593,9 @@ export const useRoomStore = defineStore('room', () => {
     roomClosedReason,
     clockOffset,
     syncing,
+    wallet,
+    walletReserve,
+    walletPractice,
     reconnecting,
     reconnectAttempt,
     linkHint,
@@ -582,6 +621,8 @@ export const useRoomStore = defineStore('room', () => {
     startHand: () => send({ type: 'startHand' }),
     act: (action) => send({ type: 'act', action }),
     rebuy: () => send({ type: 'rebuy' }),
+    /** 把桌上超过买入上限的筹码挪到桌外（总账不变）。 */
+    secureChips: () => send({ type: 'secureChips' }),
     /** Positive count buys plaques; negative breaks plaques into round chips. */
     exchangePlaques: (count) => send({ type: 'exchangePlaques', count }),
     /** Local flourish mirror for peers: shuffle | tidy. */

@@ -42,6 +42,7 @@ import {
   addAccountChipBalance,
   grantAccountRebuy,
   getAccountChipBalance,
+  getAccountChipWallet,
   setAccountChipBalance,
 } from './db/chipsRepo.js'
 import { createStore, recordHand, restoreRoom } from './persist.js'
@@ -223,7 +224,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   function syncPlayerWallet(player) {
-    if (!player?.userId || player.bot) return Promise.resolve()
+    if (!player?.userId || player.bot || player.practice) return Promise.resolve()
     return queueAccountWallet(
       player.userId,
       (Number(player.stack) || 0) + (Number(player.walletReserve) || 0),
@@ -242,6 +243,18 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     await walletSyncs.get(userId)?.catch(() => {})
   }
 
+  /** Push the latest account balance to a lobby/presence socket (if any). */
+  function notifyWallet(userId, balance, delta = 0) {
+    if (!userId) return
+    const row = presenceByUser.get(userId)
+    if (!row?.socket) return
+    send(row.socket, {
+      type: 'wallet',
+      balance: Math.max(0, Math.floor(Number(balance) || 0)),
+      delta: Math.floor(Number(delta) || 0),
+    })
+  }
+
   async function grantAccountChips(userId, amount) {
     const chips = Math.floor(Number(amount))
     if (!Number.isSafeInteger(chips) || chips <= 0 || chips > 1_000_000_000) {
@@ -253,19 +266,25 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
           room,
           player: [...room.players.values()].find((candidate) => candidate.userId === userId && !candidate.bot),
         }))
-        .find((entry) => entry.player)
+        // 人机练习房不挂账户，补码直接记进账户余额即可。
+        .find((entry) => entry.player && entry.room.mode !== 'bots')
       if (!active) {
         await flushAccountWallet(userId)
-        return { balance: await addAccountChipBalance(userId, chips), activeRoom: null }
+        const balance = await addAccountChipBalance(userId, chips)
+        notifyWallet(userId, balance, chips)
+        return { balance, activeRoom: null }
       }
-      active.player.walletReserve = Math.max(0, Number(active.player.walletReserve) || 0) + chips
-      await syncPlayerWallet(active.player)
+      const target = active.player
+      // 账户筹码只记到账户（桌外余额），不直接撑大桌上筹码，保持买入上限公平；
+      // 客户端「账户」数字会随广播即时变化，入座/补码时再按买入上限带入。
+      target.walletReserve = Math.max(0, Math.floor(Number(target.walletReserve) || 0)) + chips
+      syncPlayerPlaques(target, active.room)
+      await syncPlayerWallet(target)
       store.schedule()
       broadcast(active.room)
-      return {
-        balance: (Number(active.player.stack) || 0) + active.player.walletReserve,
-        activeRoom: active.room.code,
-      }
+      const balance = (Number(target.stack) || 0) + (Number(target.walletReserve) || 0)
+      notifyWallet(userId, balance, chips)
+      return { balance, activeRoom: active.room.code }
     })
   }
 
@@ -312,6 +331,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     for (const snapshot of saved) {
       if (!snapshot?.code || rooms.has(snapshot.code)) continue
       const room = restoreRoom(snapshot)
+      for (const player of room.players.values()) {
+        player.practice = room.mode === 'bots'
+      }
       rooms.set(snapshot.code, room)
       syncRoomDb(room)
     }
@@ -623,6 +645,13 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         ok: true,
         activeRoom: findActiveRoomForUser(account.user.id),
       })
+      // 一上线就把账户余额推给大厅，首页不必等 20s 轮询。
+      try {
+        const wallet = await getAccountChipWallet(account.user.id)
+        send(socket, { type: 'wallet', balance: wallet.balance, delta: 0 })
+      } catch (error) {
+        console.error('[dzpk] presence wallet push failed', error)
+      }
       return undefined
     }
 
@@ -829,6 +858,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         break
       case 'rebuy':
         await rebuy(room, player)
+        break
+      case 'secureChips':
+        await secureChips(room, player)
         break
       case 'exchangePlaques':
         exchangePlaques(room, player, message.count)
@@ -1216,6 +1248,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   function addBot(room, seat, styleId) {
+    // 真人牌局只允许真实玩家；电脑对手仅限人机练习房。
+    if (room.mode !== 'bots') throw new RoomError('真人牌局不允许加入电脑玩家')
     const index = seat === undefined || seat === null ? room.seats.findIndex((s) => !s) : Number(seat)
     if (index < 0) throw new RoomError('座位已经坐满了')
     if (!Number.isInteger(index) || index >= SEAT_COUNT) throw new RoomError('没有这个座位')
@@ -1319,36 +1353,75 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       throw new RoomError('这手牌打完才能补码')
     }
     if (player.stack >= room.config.bigBlind) throw new RoomError('筹码还够，不用补')
-    if (player.userId && !player.bot) {
+    if (player.userId && !player.bot && !player.practice) {
       const requested = Math.max(0, Math.floor(room.config.buyIn - player.stack))
-      const seq = (Number(player.rebuySeq) || 0) + 1
-      const pending = {
-        key: `${player.id}:${seq}`,
-        requested,
-        cap: securitySettings.dailyRebuyCap,
-        seq,
+      let granted = 0
+      // 先用自己的账户余额（桌外部分），不够再用每日免费补码额度。
+      const reserve = Math.max(0, Math.floor(Number(player.walletReserve) || 0))
+      const fromWallet = Math.min(requested, reserve)
+      if (fromWallet > 0) {
+        player.walletReserve = reserve - fromWallet
+        player.stack += fromWallet
+        granted += fromWallet
       }
-      player.pendingRebuy = pending
-      await store.flush()
-      let granted
-      try {
-        granted = await grantAccountRebuy(player.userId, pending.key, requested, pending.cap)
-      } catch (error) {
+      const remaining = requested - fromWallet
+      if (remaining > 0) {
+        const seq = (Number(player.rebuySeq) || 0) + 1
+        const pending = {
+          key: `${player.id}:${seq}`,
+          requested: remaining,
+          cap: securitySettings.dailyRebuyCap,
+          seq,
+        }
+        player.pendingRebuy = pending
+        await store.flush()
+        let free = 0
+        try {
+          free = await grantAccountRebuy(player.userId, pending.key, remaining, pending.cap)
+        } catch (error) {
+          player.pendingRebuy = null
+          // 已经用账户余额补上的部分保留；余额不够、完全没补到时才把错误抛给客户端。
+          if (fromWallet <= 0) {
+            store.schedule()
+            throw error
+          }
+          console.error('[dzpk] rebuy grant failed, kept wallet-funded part', error)
+        }
         player.pendingRebuy = null
-        store.schedule()
-        throw error
+        player.rebuySeq = seq
+        // 每日免费补码要真正加到桌上筹码，否则额度被消耗却打不了牌。
+        if (free > 0) player.stack += free
+        granted += free
       }
-      player.pendingRebuy = null
-      player.rebuySeq = seq
       if (granted <= 0) {
         store.schedule()
         throw new RoomError('今日补码额度已用完')
       }
-      player.stack += granted
     } else {
+      // 人机练习房与游客：免费补满买入上限，不消耗账户余额与每日额度。
       player.stack = room.config.buyIn
     }
     player.plaques = 0
+    await syncPlayerWallet(player)
+  }
+
+  /**
+   * 把桌上超出买入上限的筹码挪到桌外（仍算总账）。
+   * 只动超出 buyIn 的部分；不够 buyIn 就什么都不做，不算补码也不算输赢。
+   */
+  async function secureChips(room, player) {
+    if (player.seat === null) throw new RoomError('入座后才能封存超额筹码')
+    if (!player.userId || player.bot) throw new RoomError('游客没有账户，无法封存')
+    if (player.practice) throw new RoomError('练习房筹码不计入账户，无需封存')
+    if (isHandLive(room.hand) && room.hand.players.has(player.id)) {
+      throw new RoomError('这手牌打完才能封存')
+    }
+    const excess = Math.max(0, Math.floor((Number(player.stack) || 0) - room.config.buyIn))
+    if (excess <= 0) throw new RoomError('桌上筹码没超过买入额度，无需封存')
+    player.stack = Math.max(0, Math.floor(Number(player.stack) || 0)) - excess
+    player.walletReserve = Math.max(0, Math.floor(Number(player.walletReserve) || 0)) + excess
+    syncPlayerPlaques(player, room)
+    // 总额不变，只是从桌上挪到桌外。
     await syncPlayerWallet(player)
   }
 
@@ -1505,9 +1578,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     if (player.walletReserve == null) player.walletReserve = 0
     if (player.rebuySeq == null) player.rebuySeq = 0
     if (player.pendingRebuy === undefined) player.pendingRebuy = null
+    // 人机练习房：不挂账户余额，输赢与补码都不影响总账。
+    player.practice = room.mode === 'bots'
     if (account?.user?.id) {
       player.userId = account.user.id
-      if (createdPlayer) {
+      if (createdPlayer && !player.practice) {
         player.walletReserve = await getAccountChipBalance(account.user.id)
       }
     }
@@ -1659,9 +1734,19 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   function removePlayer(room, player) {
     setVoiceActive(room, player, false)
-    void syncPlayerWallet(player).catch((error) => {
-      console.error('[dzpk] account chip cashout failed', error)
-    })
+    if (!player.practice) {
+      const cashoutBalance =
+        (Number(player.stack) || 0) + (Number(player.walletReserve) || 0)
+      const cashoutUserId = player.userId
+      void syncPlayerWallet(player)
+        .then(() => {
+          // 离桌后把最终余额推回大厅，避免首页显示结算前的旧数字。
+          notifyWallet(cashoutUserId, cashoutBalance)
+        })
+        .catch((error) => {
+          console.error('[dzpk] account chip cashout failed', error)
+        })
+    }
     room.players.delete(player.id)
     player.pendingLeave = false
 
@@ -1714,11 +1799,13 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     room.seats[index] = player.id
     player.seat = index
     if (player.stack <= 0) {
-      if (player.userId && !player.bot) {
-        const funded = Math.min(room.config.buyIn, Math.max(0, Number(player.walletReserve) || 0))
+      if (player.userId && !player.bot && !player.practice) {
+        // 账户筹码按房间买入上限带入；多出来的留在账户里（离桌时赢的也都写回账户）。
+        const funded = Math.min(room.config.buyIn, Math.max(0, Math.floor(Number(player.walletReserve) || 0)))
         player.stack = funded
-        player.walletReserve -= funded
+        player.walletReserve = Math.max(0, Math.floor(Number(player.walletReserve) || 0)) - funded
       } else {
+        // 人机练习房免费上桌，不占用账户余额。
         player.stack = room.config.buyIn
       }
       player.plaques = 0
@@ -1861,6 +1948,36 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       linger && hand.streetLingerBoardLen != null
         ? hand.board.slice(0, hand.streetLingerBoardLen)
         : hand.board
+    const viewer = room.players.get(viewerId)
+    const practice = room.mode === 'bots'
+    // 账户 = 桌上筹码 + 桌外余额（+ 本手已下注，让一手牌进行中数字保持稳定）
+    const committed =
+      viewer && isHandLive(hand) ? Math.max(0, Number(hand.players.get(viewer.id)?.total) || 0) : 0
+    const wallet =
+      viewer && !viewer.bot && viewer.userId
+        ? practice
+          ? {
+              // 练习房只看桌上练习筹码，不写回账户；前端会标「练习」。
+              balance: Math.max(
+                0,
+                Math.floor((Number(viewer.stack) || 0) + committed),
+              ),
+              reserve: 0,
+              practice: true,
+            }
+          : {
+              balance: Math.max(
+                0,
+                Math.floor(
+                  (Number(viewer.stack) || 0) +
+                    (Number(viewer.walletReserve) || 0) +
+                    committed,
+                ),
+              ),
+              reserve: Math.max(0, Math.floor(Number(viewer.walletReserve) || 0)),
+              practice: false,
+            }
+        : null
 
     return {
       code: room.code,
@@ -1868,6 +1985,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       title: room.title || '',
       hostId: room.hostId,
       hostUserId: room.hostUserId || null,
+      wallet,
       canControl: viewerId === room.hostId || !host?.connected,
       stage: viewStage,
       handId: hand.id,

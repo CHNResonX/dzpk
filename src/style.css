@@ -531,7 +531,8 @@ button.ghost {
 /* Shared chip glyph — SVG so dash count stays 6 at every size. */
 .seat-stack::before,
 .bet-pill::before,
-.pot-chip-icon {
+.pot-chip-icon,
+.chip-ico {
   display: inline-block;
   width: 1em;
   height: 1em;

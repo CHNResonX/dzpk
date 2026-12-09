@@ -124,6 +124,8 @@ export const useAuthStore = defineStore('auth', () => {
   const kickNotice = ref('')
   /** Live table still holding this account (from /me or presence). */
   const activeRoom = ref(null)
+  /** Account chip balance (total on table + reserved), from /me or room state. */
+  const chipBalance = ref(null)
   /** After an intentional leave, ignore auto-resume for this code briefly. */
   const resumeSuppressedCode = ref('')
   let resumeSuppressTimer = null
@@ -144,6 +146,11 @@ export const useAuthStore = defineStore('auth', () => {
       return
     }
     activeRoom.value = /^\d{6}$/.test(code) ? next : null
+  }
+
+  function setChipBalance(value) {
+    const n = Number(value)
+    chipBalance.value = Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
   }
 
   function suppressResume(code, ms = 120000) {
@@ -203,6 +210,7 @@ export const useAuthStore = defineStore('auth', () => {
           }
           user.value = data.user
           setActiveRoom(data.activeRoom)
+          if (data.chipWallet) setChipBalance(data.chipWallet.balance)
         })
         .catch(() => {})
     }, SESSION_PING_MS)
@@ -227,6 +235,7 @@ export const useAuthStore = defineStore('auth', () => {
     syncPresence(false)
     user.value = null
     activeRoom.value = null
+    chipBalance.value = null
     persistToken('')
   }
 
@@ -255,14 +264,17 @@ export const useAuthStore = defineStore('auth', () => {
         await dropRemoteSession()
         user.value = null
         activeRoom.value = null
+        chipBalance.value = null
         syncPresence(false)
         return null
       }
       user.value = data.user
       setActiveRoom(data.activeRoom)
+      if (data.chipWallet) setChipBalance(data.chipWallet.balance)
       if (!data.user) {
         if (token.value) persistToken('')
         activeRoom.value = null
+        chipBalance.value = null
         syncPresence(false)
         return null
       }
@@ -271,6 +283,7 @@ export const useAuthStore = defineStore('auth', () => {
     } catch {
       user.value = null
       activeRoom.value = null
+      chipBalance.value = null
       if (token.value) persistToken('')
       syncPresence(false)
       return null
@@ -290,6 +303,7 @@ export const useAuthStore = defineStore('auth', () => {
       })
       persistToken(data.token, data.expiresAt)
       user.value = data.user
+      if (data.chipWallet) setChipBalance(data.chipWallet.balance)
       syncPresence(true)
       return data.user
     } catch (e) {
@@ -352,6 +366,7 @@ export const useAuthStore = defineStore('auth', () => {
       })
       persistToken(data.token, data.expiresAt)
       user.value = data.user
+      if (data.chipWallet) setChipBalance(data.chipWallet.balance)
       kickNotice.value = ''
       syncPresence(true)
       return data.user
@@ -433,11 +448,13 @@ export const useAuthStore = defineStore('auth', () => {
     error,
     kickNotice,
     activeRoom,
+    chipBalance,
     resumeSuppressedCode,
     isLoggedIn,
     isAdmin,
     canCreateHumanRoom,
     setActiveRoom,
+    setChipBalance,
     suppressResume,
     refreshMe,
     applyCookieConsent,

@@ -224,6 +224,19 @@ const canRebuy = computed(() => {
   if (!seat || !game.value) return false;
   return seat.stack < game.value.bigBlind && !(handLive.value && seat.inHand);
 });
+// 桌上超过买入上限的筹码可挪到桌外封存（总额不变）。
+const canSecureChips = computed(() => {
+  const seat = mySeatState.value;
+  if (!seat || !game.value || store.wallet == null || store.walletPractice) {
+    return false;
+  }
+  if (handLive.value && seat.inHand) return false;
+  return Number(seat.stack) > Number(game.value.buyIn);
+});
+// 房间推了账户就直接用；极少数情况（旧服务端）退回 /me 拿到的余额。
+const walletDisplay = computed(() =>
+  store.wallet != null ? store.wallet : auth.chipBalance
+);
 const coach = computed(() => {
   const seat = mySeatState.value;
   if (!handLive.value || !seat?.inHand || seat.cards.length !== 2) return null;
@@ -716,6 +729,17 @@ function addRandomBot() {
   store.addBot();
 }
 
+function secureMyChips() {
+  if (
+    !window.confirm(
+      "把桌上超过买入上限的筹码挪到桌外（总账不变，桌上筹码会变少）？"
+    )
+  ) {
+    return;
+  }
+  store.secureChips();
+}
+
 function dealManual() {
   store.startHand();
 }
@@ -778,6 +802,19 @@ function dealManual() {
       <p v-if="streetPauseHint" class="street-pause" aria-live="polite">
         {{ streetPauseHint }}
       </p>
+      <div
+        v-if="walletDisplay != null"
+        class="wallet-badge"
+        :title="
+          store.walletPractice
+            ? '练习筹码：人机房的输赢不计入账户'
+            : '账户总筹码（桌上 + 桌外）'
+        "
+      >
+        <span class="chip-ico" aria-hidden="true"></span>
+        <strong>{{ formatChipValue(walletDisplay) }}</strong>
+        <span v-if="store.walletPractice" class="wallet-practice">练习</span>
+      </div>
     </header>
 
     <div v-if="room" class="bottom-right-controls">
@@ -864,8 +901,15 @@ function dealManual() {
         </button>
       </div>
       <div v-if="rosterPanelOpen || rosterOpen" class="roster-scroll">
+        <p v-if="store.wallet != null" class="roster-wallet">
+          {{ store.walletPractice ? '练习筹码' : '账户筹码' }}
+          <strong>{{ formatChipValue(store.wallet) }}</strong>
+          <template v-if="!store.walletPractice && store.walletReserve > 0">
+            （桌外 {{ formatChipValue(store.walletReserve) }}）
+          </template>
+        </p>
         <button
-          v-if="room.canControl && seated.length < 9"
+          v-if="room.canControl && room.mode === 'bots' && seated.length < 9"
           type="button"
           class="ghost add-bot"
           @click="addRandomBot"
@@ -1032,6 +1076,13 @@ function dealManual() {
             <dt>总筹码</dt>
             <dd>{{ formatChipValue(mySeatState?.stack ?? 0) }}</dd>
           </div>
+          <div v-if="store.wallet != null">
+            <dt>{{ store.walletPractice ? '练习筹码' : '账户余额' }}</dt>
+            <dd>
+              {{ formatChipValue(store.wallet) }}
+              <template v-if="!store.walletPractice && store.walletReserve > 0">（桌外 {{ formatChipValue(store.walletReserve) }}）</template>
+            </dd>
+          </div>
           <div>
             <dt>零碎圆形</dt>
             <dd>{{ myLoose }}</dd>
@@ -1154,6 +1205,15 @@ function dealManual() {
             @click="store.rebuy()"
           >
             补码
+          </button>
+          <button
+            v-if="canSecureChips"
+            type="button"
+            class="ghost"
+            title="把桌上超过买入上限的筹码挪到桌外，仍算在你的总账里"
+            @click="secureMyChips()"
+          >
+            封存超额
           </button>
           <button
             v-if="showDeal"
@@ -1541,6 +1601,48 @@ function dealManual() {
   pointer-events: none;
   transform: translateX(-50%);
   white-space: nowrap;
+}
+
+/* 自己的账户总筹码 — 屏幕顶端中间，PC / 手机共用。 */
+.wallet-badge {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--brand-outline);
+  border-radius: 999px;
+  background: rgba(6, 14, 22, 0.6);
+  backdrop-filter: blur(6px);
+  color: var(--gold);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: auto;
+  transform: translateX(-50%);
+}
+
+.wallet-badge .chip-ico {
+  font-size: 17px;
+}
+
+.wallet-badge strong {
+  font-weight: 700;
+}
+
+.wallet-badge .wallet-practice {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #d8e2dc;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
 }
 
 .icon-btn {
@@ -2228,6 +2330,17 @@ function dealManual() {
   color: var(--gold);
 }
 
+.roster-wallet {
+  margin: 0 0 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.roster-wallet strong {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
 .chip-hud-btn {
   display: inline-flex;
   align-items: center;
@@ -2272,6 +2385,17 @@ function dealManual() {
     left: max(8px, env(safe-area-inset-left, 0px));
     right: auto;
     bottom: auto;
+  }
+
+  /* 竖屏手机：顶端中间放不下（左边牌号、右边按钮），挪到第二行居中。 */
+  .wallet-badge {
+    top: 38px;
+    padding: 3px 10px;
+    font-size: 12px;
+  }
+
+  .wallet-badge .chip-ico {
+    font-size: 14px;
   }
 
   .room-label {
@@ -2618,6 +2742,17 @@ function dealManual() {
 .table-page.phone-landscape .room-label {
   writing-mode: horizontal-tb;
   font-size: 12px;
+}
+
+/* 横屏手机：顶端中间，跟 PC 一致但更紧凑。 */
+.table-page.phone-landscape .wallet-badge {
+  top: max(6px, env(safe-area-inset-top, 0px));
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.table-page.phone-landscape .wallet-badge .chip-ico {
+  font-size: 14px;
 }
 
 .table-page.phone-landscape .room-copy {

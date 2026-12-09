@@ -454,6 +454,26 @@ export async function changePassword(userId, currentPassword, nextPassword) {
   return true
 }
 
+/**
+ * Admin-only direct reset: overwrite the password without the old one.
+ * Old sessions are wiped; the caller should kick live sockets afterwards.
+ */
+export async function resetPasswordByAdmin(userId, nextPassword) {
+  const user = await findUserById(userId)
+  if (!user) throw Object.assign(new Error('用户不存在'), { status: 404 })
+  const next = String(nextPassword || '')
+  if (next.length < 8 || next.length > 72) {
+    throw Object.assign(new Error('新密码需 8–72 位'), { status: 400 })
+  }
+  const passwordHash = await hashPassword(next)
+  await query(`UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, [
+    userId,
+    passwordHash,
+  ])
+  await query(`DELETE FROM sessions WHERE user_id = $1`, [userId])
+  return true
+}
+
 export async function ensureBootstrapAdmin() {
   const { rows } = await query(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`)
   if (rows.length) return null

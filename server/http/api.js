@@ -16,6 +16,7 @@ import {
   publicUser,
   registerWithInvite,
   requestRegisterEmailCode,
+  resetPasswordByAdmin,
   revokeInvite,
   revokeSessionByToken,
   setUserStatus,
@@ -100,6 +101,7 @@ export async function handleApiRequest(req, res, ctx = {}) {
         user: result.user,
         token: result.token,
         expiresAt: result.expiresAt,
+        chipWallet: await getAccountChipWallet(result.user.id),
       })
       return true
     }
@@ -114,6 +116,7 @@ export async function handleApiRequest(req, res, ctx = {}) {
         user: result.user,
         token: result.token,
         expiresAt: result.expiresAt,
+        chipWallet: await getAccountChipWallet(result.user.id),
       })
       return true
     }
@@ -144,9 +147,18 @@ export async function handleApiRequest(req, res, ctx = {}) {
       const activeRoom = auth?.user?.id
         ? ctx.hub?.findActiveRoomForUser?.(auth.user.id) || null
         : null
+      let chipWallet = null
+      if (auth?.user?.id) {
+        try {
+          chipWallet = await getAccountChipWallet(auth.user.id)
+        } catch (error) {
+          console.error('[dzpk] me chip wallet', error)
+        }
+      }
       sendJson(res, 200, {
         user: auth?.user || null,
         activeRoom,
+        chipWallet,
         expiresAt: auth?.expiresAt || null,
       })
       return true
@@ -311,6 +323,20 @@ export async function handleApiRequest(req, res, ctx = {}) {
         ctx.hub?.kickUserConnections?.(userId, { reason: '账号已停用' })
       }
       let chipGrant = null
+      let passwordReset = false
+      if (body.password !== undefined) {
+        await resetPasswordByAdmin(userId, body.password)
+        passwordReset = true
+        await query(
+          `INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, detail, ip)
+           VALUES ($1, 'account.password.reset', 'user', $2, $3::jsonb, $4)`,
+          [auth.user.id, userId, JSON.stringify({ by: 'admin' }), clientIp(req)],
+        )
+        // 旧会话已清空；在线 socket 一并断开，让玩家用新密码重新登录。
+        if (userId !== auth.user.id) {
+          ctx.hub?.kickUserConnections?.(userId, { reason: '密码已被管理员重置，请重新登录' })
+        }
+      }
       if (body.chipGrant !== undefined) {
         const amount = Number(body.chipGrant)
         if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1_000_000_000) {
@@ -340,13 +366,14 @@ export async function handleApiRequest(req, res, ctx = {}) {
            VALUES ($1, 'account.rebuy.unlimited', 'user', $2, $3::jsonb, $4)`,
           [auth.user.id, userId, JSON.stringify({ enabled: body.infiniteRebuy }), clientIp(req)],
         )
-        sendJson(res, 200, { user, chipWallet, chipGrant })
+        sendJson(res, 200, { user, chipWallet, chipGrant, passwordReset })
         return true
       }
       sendJson(res, 200, {
         user,
         chipWallet: await getAccountChipWallet(userId),
         chipGrant,
+        passwordReset,
       })
       return true
     }

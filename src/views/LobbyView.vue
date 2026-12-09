@@ -362,6 +362,10 @@ async function savePassword() {
         </p>
         <p v-if="auth.isLoggedIn" class="account-line">
           <span class="account-who">已登录 <strong>{{ auth.user.displayName }}</strong></span>
+          <span v-if="auth.chipBalance != null" class="account-chips" title="账户总筹码">
+            <span class="chip-ico" aria-hidden="true"></span>
+            <strong>{{ Number(auth.chipBalance || 0).toLocaleString() }}</strong>
+          </span>
           <span class="account-actions">
             <button type="button" class="ghost account-action" @click="openAccountSettings">
               账号设置
@@ -388,6 +392,10 @@ async function savePassword() {
           </label>
           <p v-else class="nick-line">
             桌上昵称 <strong>{{ auth.user.displayName }}</strong>
+            <span v-if="auth.chipBalance != null" class="account-chips" title="账户总筹码">
+              <span class="chip-ico" aria-hidden="true"></span>
+              <strong>{{ Number(auth.chipBalance || 0).toLocaleString() }}</strong>
+            </span>
             <button type="button" class="ghost nick-edit" @click="openAccountSettings">修改</button>
           </p>
 
@@ -624,6 +632,14 @@ async function savePassword() {
           <p class="account-meta">
             登录账号
             <strong>{{ auth.user?.email || auth.user?.username || '—' }}</strong>
+          </p>
+
+          <p v-if="auth.chipBalance != null" class="account-meta">
+            账户筹码
+            <strong class="account-chip-value">
+              <span class="chip-ico" aria-hidden="true"></span>
+              {{ Number(auth.chipBalance || 0).toLocaleString() }}
+            </strong>
           </p>
 
           <form class="account-form" @submit.prevent="saveDisplayName">
@@ -864,6 +880,37 @@ h1 {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.account-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--brand-outline, rgba(255, 255, 255, 0.18));
+  border-radius: 999px;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.account-chips .chip-ico {
+  font-size: 15px;
+}
+
+.account-chips strong {
+  color: var(--gold, #e8c46a);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-chip-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.account-chip-value .chip-ico {
+  font-size: 14px;
 }
 
 .account-action {

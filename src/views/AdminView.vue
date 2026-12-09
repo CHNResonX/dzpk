@@ -39,6 +39,9 @@ const dailyRebuyCapDraft = ref(500000)
 const chipGrantDraft = ref(100000)
 const chipGrantBusy = ref(false)
 const infiniteRebuyBusy = ref(false)
+const passwordDraft = ref('')
+const passwordDraft2 = ref('')
+const passwordBusy = ref(false)
 
 const modalStack = ref([]) // [{ type: 'room'|'user', ... }, ...]
 
@@ -615,6 +618,35 @@ async function setInfiniteRebuy(userId, enabled) {
   }
 }
 
+async function resetUserPassword(userId) {
+  const next = String(passwordDraft.value || '')
+  if (next.length < 8 || next.length > 72) {
+    error.value = '新密码需 8–72 位'
+    return
+  }
+  if (next !== String(passwordDraft2.value || '')) {
+    error.value = '两次输入的密码不一致'
+    return
+  }
+  if (!window.confirm('确定直接修改该账号密码？该账号会被强制下线，需要用新密码重新登录。')) return
+  passwordBusy.value = true
+  error.value = ''
+  note.value = ''
+  try {
+    await auth.adminFetch(`/api/admin/users/${userId}`, {
+      method: 'PATCH',
+      body: { password: next },
+    })
+    passwordDraft.value = ''
+    passwordDraft2.value = ''
+    note.value = '密码已修改；旧会话已清除，玩家需用新密码重新登录'
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    passwordBusy.value = false
+  }
+}
+
 async function closeRoom(code) {
   if (!window.confirm(`确定强制关闭牌桌 ${code}？桌内玩家会收到提示并被踢出。`)) return
   closingCode.value = code
@@ -915,7 +947,7 @@ onBeforeUnmount(() => {
               step="10000"
             />
           </label>
-          <p class="muted">按滚动 24 小时累计计算；设为 0 即关闭账号补码。首次入桌筹码不计入补码额度。</p>
+          <p class="muted">按自然日累计（每天北京时间 0 点重置）；设为 0 即关闭账号补码。首次入桌筹码不计入补码额度。</p>
           <button class="primary" type="submit" :disabled="settingsBusy">保存设置</button>
         </form>
       </section>
@@ -1490,7 +1522,9 @@ onBeforeUnmount(() => {
                   {{ chipGrantBusy ? '补码中…' : '增加筹码' }}
                 </button>
               </form>
-              <p class="meta">补码直接叠加到账户现有余额；玩家在线时也会同步到账户筹码。</p>
+              <p class="meta">
+                补码计入账户余额（桌外），客户端「账户」数字即时更新；玩家入座或补码时按房间买入上限带入牌桌。
+              </p>
               <div class="row-actions spread">
                 <span>
                   无限补码：
@@ -1505,6 +1539,44 @@ onBeforeUnmount(() => {
                   {{ drawer.chipWallet?.infiniteRebuy ? '关闭无限补码' : '开启无限补码' }}
                 </button>
               </div>
+            </section>
+
+            <section class="user-chips-panel">
+              <h3 class="block-title">登录密码</h3>
+              <form class="toolbar" @submit.prevent="resetUserPassword(drawer.user.id)">
+                <label class="grow">
+                  新密码
+                  <input
+                    v-model="passwordDraft"
+                    type="password"
+                    autocomplete="new-password"
+                    minlength="8"
+                    maxlength="72"
+                    placeholder="8–72 位"
+                  />
+                </label>
+                <label class="grow">
+                  再输一次
+                  <input
+                    v-model="passwordDraft2"
+                    type="password"
+                    autocomplete="new-password"
+                    minlength="8"
+                    maxlength="72"
+                    placeholder="确认新密码"
+                  />
+                </label>
+                <button
+                  class="primary toolbar-btn"
+                  type="submit"
+                  :disabled="passwordBusy || !passwordDraft || !passwordDraft2"
+                >
+                  {{ passwordBusy ? '修改中…' : '直接修改密码' }}
+                </button>
+              </form>
+              <p class="meta">
+                管理员可直接重置该账号密码，无需旧密码。修改后旧会话全部失效，在线玩家会被强制下线，需用新密码重新登录。
+              </p>
             </section>
 
             <div class="row-actions spread">

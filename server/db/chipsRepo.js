@@ -103,7 +103,8 @@ export async function grantAccountRebuy(userId, eventKey, requestedAmount, daily
     const used = await client.query(
       `SELECT COALESCE(sum(amount), 0)::numeric AS amount
        FROM account_rebuy_grants
-       WHERE user_id = $1 AND created_at >= now() - interval '24 hours'`,
+       WHERE user_id = $1
+         AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'`,
       [userId],
     )
     const alreadyGranted = safeChips(used.rows[0]?.amount)
