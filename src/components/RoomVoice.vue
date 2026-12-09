@@ -29,6 +29,7 @@ function voiceSnapshot(peer) {
     signalingState: connection.signalingState,
     restarts: peer.restarts,
     rebuilds: peer.rebuilds,
+    mediaStalls: peer.mediaStalls,
     inboundSilentMs: Date.now() - peer.lastInboundAt,
   }
 }
@@ -38,8 +39,8 @@ const VOICE_PING_MS = 8000
 /** 本端巡检：连接状态 + 媒体流健康度。 */
 const POLL_MS = 800
 const CONNECT_TIMEOUT_MS = 12000
-/** 对方在说话时理论上一直有 RTP；超过这个时间完全收不到包就认为链路僵死。 */
-const MEDIA_STALL_MS = 18000
+/** 对方在说话时理论上一直有 RTP；超过这个时间完全收不到包才认为链路僵死。 */
+const MEDIA_STALL_MS = 45000
 /** disconnected 属于可自愈状态，先给一段时间观察。 */
 const DISCONNECT_GRACE_MS = 4000
 const RESTART_COOLDOWN_MS = 5000
@@ -97,10 +98,17 @@ function isOfferer(peerId) {
 
 /** 显示旋转动画并保持一小段时间，避免状态抖动导致动画一闪一闪。 */
 let reconnectingUntil = 0
+let reconnectingSince = 0
+let reconnectingReason = ''
+let lastStuckLogAt = 0
 
-function markReconnecting(ms = 3000) {
+function markReconnecting(ms = 3000, reason = '') {
   reconnectingUntil = Math.max(reconnectingUntil, Date.now() + ms)
-  if (!reconnecting.value) reconnecting.value = true
+  if (reason) reconnectingReason = reason
+  if (reconnecting.value) return
+  reconnecting.value = true
+  reconnectingSince = Date.now()
+  voiceLog('info', '语音进入重连/等待连接', reason || undefined)
 }
 
 function settleReconnecting(now) {
@@ -110,9 +118,14 @@ function settleReconnecting(now) {
     joined.value &&
     store.connection === 'open' &&
     [...peers.values()].every((peer) => peer.connection.connectionState === 'connected')
-  if (healthy) {
-    reconnecting.value = false
-    reconnectingUntil = 0
+  if (!healthy) return
+  const lasted = reconnectingSince ? now - reconnectingSince : 0
+  reconnecting.value = false
+  reconnectingUntil = 0
+  reconnectingSince = 0
+  reconnectingReason = ''
+  if (lasted > 2500) {
+    voiceLog('info', `语音已恢复正常（重连持续 ${Math.round(lasted / 1000)} 秒）`)
   }
 }
 
@@ -123,13 +136,15 @@ function showError(message, detail) {
 
 function showNotice(message, detail) {
   voiceLog('warn', message, detail)
-  markReconnecting()
+  markReconnecting(3000, message)
 }
 
 function clearAlerts() {
   // 错误现在只落控制台，这里仅重置动画状态。
   reconnecting.value = false
   reconnectingUntil = 0
+  reconnectingSince = 0
+  reconnectingReason = ''
 }
 
 function syncPeerCount() {
@@ -231,6 +246,9 @@ function clearVoice(notifyServer = true) {
   muted.value = false
   reconnecting.value = false
   reconnectingUntil = 0
+  reconnectingSince = 0
+  reconnectingReason = ''
+  lastStuckLogAt = 0
   closePeers()
   try {
     unlistenPlayback?.()
@@ -276,6 +294,7 @@ function createPeer(peerId, name = '') {
     restartAt: 0,
     restarts: 0,
     rebuilds: 0,
+    mediaStalls: 0,
     offering: null,
   }
   peers.set(peerId, peer)
@@ -354,7 +373,7 @@ function rebuildPeer(peer) {
     return
   }
   showNotice(`重建语音连接（第 ${rebuilds} 次）`, voiceSnapshot(peer))
-  markReconnecting(6000)
+  markReconnecting(6000, '重建语音连接')
   closePeer(id)
   const next = createPeer(id, name)
   if (!next) return
@@ -363,12 +382,13 @@ function rebuildPeer(peer) {
   else store.sendVoiceSignal(id, { type: 'restart' })
 }
 
-function restartPeer(peer, reason = '') {
+function restartPeer(peer, reason = '', { silent = false } = {}) {
   const now = Date.now()
   if (now - peer.restartAt < RESTART_COOLDOWN_MS) return
   peer.restartAt = now
   peer.restarts += 1
-  markReconnecting(6000)
+  // 媒体静默可能只是对方临时没发包，前几次静默修复，不打扰界面。
+  if (!silent) markReconnecting(6000, reason || '重新协商')
   voiceLog('warn', `语音重新协商（${reason || 'unknown'}）`, voiceSnapshot(peer))
   if (peer.restarts > MAX_RESTARTS) {
     rebuildPeer(peer)
@@ -512,7 +532,10 @@ function logVoiceStatus() {
   voiceLog('info', `语音状态（${joined.value ? '在麦上' : '未开麦'}）`, {
     signaling: store.connection,
     reconnecting: reconnecting.value,
+    reconnectingReason: reconnectingReason || null,
+    reconnectingSeconds: reconnectingSince ? Math.round((Date.now() - reconnectingSince) / 1000) : 0,
     muted: muted.value,
+    iceServers: iceConfig().iceServers,
     peers: list,
   })
   return list
@@ -570,11 +593,14 @@ async function pollPeers() {
 async function runPeerPoll() {
   const now = Date.now()
   let changed = false
-  // 信令断开或任意一条语音连接未连通时，界面只显示旋转动画。
-  const unstable = [...peers.values()].some(
-    (peer) => peer.connection.connectionState !== 'connected',
-  )
-  if (store.connection !== 'open' || unstable) markReconnecting(1500)
+  // 只有「信令断开」或「某条语音连接不是 connected」才显示转圈；原因写进控制台。
+  const reasons = []
+  if (store.connection !== 'open') reasons.push(`信令连接 ${store.connection}`)
+  for (const peer of peers.values()) {
+    const state = peer.connection.connectionState
+    if (state !== 'connected') reasons.push(`${peer.name || '对方'} ${state}`)
+  }
+  if (reasons.length) markReconnecting(1500, reasons.join('，'))
   for (const peer of [...peers.values()]) {
     if (peer.connection.connectionState === 'closed') {
       closePeer(peer.id)
@@ -608,6 +634,7 @@ async function runPeerPoll() {
     if (mediaChanged) {
       peer.lastInboundBytes = bytes
       peer.lastInboundAt = now
+      peer.mediaStalls = 0
       if (!peer.healthySince) peer.healthySince = now
       if (peer.restarts && now - peer.healthySince > 15000) {
         peer.restarts = 0
@@ -616,7 +643,11 @@ async function runPeerPoll() {
     } else {
       peer.healthySince = 0
       if (now - peer.lastInboundAt > MEDIA_STALL_MS) {
-        restartPeer(peer, 'media-stall')
+        peer.mediaStalls = (peer.mediaStalls || 0) + 1
+        // 第一次静默自愈不显示转圈，连续两次以上才提示正在重连。
+        restartPeer(peer, `media-stall×${peer.mediaStalls}`, {
+          silent: peer.mediaStalls < 2,
+        })
         continue
       }
     }
@@ -637,6 +668,17 @@ async function runPeerPoll() {
   }
   if (changed) syncPeerCount()
   settleReconnecting(now)
+  // 转圈超过 20 秒说明一直没连上，隔 20 秒打一次快照，方便在控制台定位卡在哪一步。
+  if (reconnecting.value && reconnectingSince && now - reconnectingSince > 20000) {
+    if (now - lastStuckLogAt > 20000) {
+      lastStuckLogAt = now
+      voiceLog('warn', `语音仍在重连（已 ${Math.round((now - reconnectingSince) / 1000)} 秒）`, {
+        reason: reconnectingReason,
+        signaling: store.connection,
+        peers: [...peers.values()].map(voiceSnapshot),
+      })
+    }
+  }
 }
 
 async function connectVoice() {
