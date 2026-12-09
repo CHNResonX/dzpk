@@ -2,9 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { HIDDEN_CARD, SEAT_COUNT, SUIT_SYMBOLS } from '../../shared/cards.js'
-import { DEFAULT_PLAQUE_VALUE, formatChipValue, looseChipValue } from '../../shared/chips.js'
+import { DEFAULT_PLAQUE_VALUE, formatChipValue, formatChipsShort, looseChipValue } from '../../shared/chips.js'
 import CharacterPicker from '../components/CharacterPicker.vue'
 import RoomVoice from '../components/RoomVoice.vue'
+import RulesPanel from '../components/RulesPanel.vue'
 import { useAuthStore } from '../stores/auth.js'
 import { useRoomStore } from '../stores/room.js'
 import { watchPortraitToLandscapeReload } from '../ui/orientationReload.js'
@@ -43,19 +44,15 @@ const walletDisplay = computed(() => (store.wallet != null ? store.wallet : auth
 const isMyTurn = computed(() => Boolean(legal.value && game.value?.toAct === store.mySeat))
 const connectionLabel = computed(() => store.linkHint || (store.connection === 'open' ? '在线' : '连接中'))
 /** 手机第二行信息位很窄：买入、牌组一律用「10万 / 短牌」这种极简写法。 */
-function compactChips(value) {
-  const v = Math.max(0, Math.floor(Number(value) || 0))
-  const trim = (x) => String(Math.round(x * 10) / 10)
-  if (v >= 1e8) return `${trim(v / 1e8)}亿`
-  if (v >= 1e4) return `${trim(v / 1e4)}万`
-  return String(v)
-}
 const tableMeta = computed(() => {
   if (!game.value) return ''
-  const buyIn = game.value.buyIn != null ? `买入 ${compactChips(game.value.buyIn)}` : ''
+  const buyIn = game.value.buyIn != null ? `买入 ${formatChipsShort(game.value.buyIn)}` : ''
   const deck = game.value.deckMode === 'short' ? '短牌' : '长牌'
   return buyIn ? `${buyIn} · ${deck}` : deck
 })
+const walletExact = computed(() => (walletDisplay.value == null ? '' : formatChipValue(walletDisplay.value)))
+const buyInExact = computed(() => (game.value?.buyIn == null ? '' : formatChipValue(game.value.buyIn)))
+const rulesOpen = ref(false)
 const title = computed(() => ({
   idle: '等待开局', preflop: '翻牌前', flop: '翻牌', turn: '转牌', river: '河牌', showdown: '摊牌',
 }[room.value?.stage] || '德州扑克'))
@@ -226,9 +223,9 @@ onBeforeUnmount(() => {
         <strong>德州扑克</strong>
         <span>{{ room ? title : '手机牌桌' }}</span>
       </div>
-      <span v-if="walletDisplay != null" class="wallet-pill" :title="store.walletPractice ? '练习筹码：人机房的输赢不计入账户' : '账户总筹码'">
+      <span v-if="walletDisplay != null" class="wallet-pill" :title="`${store.walletPractice ? '练习筹码' : '账户总筹码'} ${walletExact}`">
         <span class="chip-ico" aria-hidden="true" />
-        {{ formatChipValue(walletDisplay) }}
+        {{ formatChipsShort(walletDisplay) }}
         <em v-if="store.walletPractice">练习</em>
       </span>
       <button v-if="room" class="header-icon" type="button" aria-label="离开牌桌" @click="leave">↗</button>
@@ -312,6 +309,7 @@ onBeforeUnmount(() => {
         <button type="button" title="整理筹码" @click="tidyChips">整理</button>
         <button type="button" title="兑换筹码" :disabled="active || (!canBuyPlaques && !(me?.plaques > 0))" @click="exchangeChips">兑换</button>
         <button type="button" title="起身离桌" @click="store.stand()">起身</button>
+        <button type="button" title="玩法介绍" @click="rulesOpen = true">玩法</button>
       </nav>
 
       <div v-if="room" class="mobile-bottom-right-controls">
@@ -324,7 +322,7 @@ onBeforeUnmount(() => {
       <section class="player-panel">
         <div class="player-summary">
           <div><span class="eyebrow">你的筹码</span><strong>{{ formatChipValue(me?.stack ?? 0) }}</strong></div>
-          <div v-if="store.wallet != null" class="wallet-summary"><span class="eyebrow">{{ store.walletPractice ? '练习筹码' : '账户筹码' }}</span><strong>{{ formatChipValue(store.wallet) }}</strong></div>
+          <div v-if="store.wallet != null" class="wallet-summary" :title="`账户总筹码 ${walletExact}`"><span class="eyebrow">{{ store.walletPractice ? '练习筹码' : '账户筹码' }}</span><strong>{{ formatChipsShort(store.wallet) }}</strong></div>
           <div class="turn-note" :class="{ active: isMyTurn }">{{ isMyTurn ? '轮到你了' : (room.game?.showdownLabel || '等待对手行动') }}</div>
         </div>
 
@@ -365,6 +363,13 @@ onBeforeUnmount(() => {
         :player-id="store.playerId"
         @pick="pickCharacter"
         @close="pickerSeat = null"
+      />
+
+      <RulesPanel
+        v-if="room"
+        :open="rulesOpen"
+        :deck-mode="game?.deckMode === 'short' ? 'short' : 'long'"
+        @close="rulesOpen = false"
       />
     </template>
   </main>

@@ -2385,6 +2385,40 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   }
 
   /**
+   * 大厅「查看牌桌」列表：公开桌号与基本参数，点一下就能加入。
+   * 只给到桌级信息，不含账号、底牌等隐私。
+   */
+  function listPublicRooms() {
+    return [...rooms.values()]
+      .map((room) => {
+        const counts = roomCounts(room)
+        const host = room.hostId ? room.players.get(room.hostId) : null
+        const config = { ...room.config, ...(room.pendingConfig || {}) }
+        return {
+          code: room.code,
+          mode: room.mode === 'bots' ? 'bots' : 'human',
+          title: room.title || '',
+          host: host?.name || '',
+          seated: counts.seatCount,
+          humans: counts.humanCount,
+          capacity: room.seats.length,
+          buyIn: Number(config.buyIn) || 0,
+          smallBlind: Number(config.smallBlind) || 0,
+          bigBlind: Number(config.bigBlind) || 0,
+          deckMode: config.deckMode === 'short' ? 'short' : 'long',
+          stage: room.hand?.stage || 'idle',
+          live: isHandLive(room.hand),
+        }
+      })
+      .sort((a, b) => {
+        // 真人房优先，其次坐着人多的排前面。
+        if (a.mode !== b.mode) return a.mode === 'human' ? -1 : 1
+        if (b.humans !== a.humans) return b.humans - a.humans
+        return a.code.localeCompare(b.code)
+      })
+  }
+
+  /**
    * Online accounts for admin:
    * - playing: seated in a live room (connected preferred)
    * - online: logged-in via presence / lobby / admin page
@@ -2572,6 +2606,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     close,
     forceCloseRoom,
     listLiveRooms,
+    listPublicRooms,
     listOnlineUsers,
     getLiveRoomDetail,
     kickUserConnections,

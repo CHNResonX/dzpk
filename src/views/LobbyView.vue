@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { formatChipValue, formatChipsShort } from '../../shared/chips.js'
 import { startLobbyPrefetch } from '../lobbyPrefetch.js'
 import { trackVisit } from '../metrics.js'
 import { PrefKey, getFlag, getString, setFlag, setString } from '../prefs.js'
@@ -35,6 +36,13 @@ const acceptedTerms = ref(true)
 const termsModalOpen = ref(false)
 const disclaimerModalOpen = ref(false)
 const accountOpen = ref(false)
+/** 「查看牌桌」面板：公开牌桌列表。 */
+const tablesOpen = ref(false)
+const tables = ref([])
+const tablesLoading = ref(false)
+const tablesError = ref('')
+const tablesAt = ref(0)
+let tablesTimer = null
 /** Phone / landscape-short UI only — PC keeps the inline auth panel. */
 const isPhoneUi = ref(false)
 const authModalOpen = ref(false)
@@ -194,6 +202,8 @@ onBeforeUnmount(() => {
   phoneUiMq?.removeEventListener?.('change', syncPhoneUi)
   phoneUiMq?.removeListener?.(syncPhoneUi)
   phoneUiMq = null
+  clearInterval(tablesTimer)
+  tablesTimer = null
   scene?.dispose()
   scene = null
 })
@@ -269,6 +279,69 @@ function closeAccountSettings() {
   accountOpen.value = false
   accountError.value = ''
   accountNote.value = ''
+}
+
+/** 拉一次公开牌桌列表（不需要登录）。 */
+async function loadTables() {
+  tablesLoading.value = true
+  try {
+    const response = await fetch('/api/rooms', { headers: { accept: 'application/json' } })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const data = await response.json()
+    tables.value = Array.isArray(data?.rooms) ? data.rooms : []
+    tablesAt.value = Number(data?.at) || Date.now()
+    tablesError.value = ''
+  } catch (e) {
+    tablesError.value = e?.message === 'HTTP 404'
+      ? '服务端还没更新牌桌列表接口，重启本地服务后再试'
+      : e?.message
+        ? `牌桌列表加载失败：${e.message}`
+        : '牌桌列表加载失败'
+  } finally {
+    tablesLoading.value = false
+  }
+}
+
+function openTables() {
+  if (!canEnter.value) {
+    error.value = auth.isLoggedIn ? '请先填写昵称' : '请先填写牌桌显示名'
+    return
+  }
+  error.value = ''
+  tablesOpen.value = true
+  void loadTables()
+  clearInterval(tablesTimer)
+  // 面板开着时轻量轮询，桌号/人数变化能实时看到。
+  tablesTimer = setInterval(() => {
+    if (tablesOpen.value) void loadTables()
+  }, 6000)
+}
+
+function closeTables() {
+  tablesOpen.value = false
+  clearInterval(tablesTimer)
+  tablesTimer = null
+}
+
+/** 从列表里点一张桌子，等价于输入桌号后加入。 */
+async function enterTable(t) {
+  const target = String(t?.code || '')
+  if (!/^\d{6}$/.test(target)) return
+  if (t.mode === 'human' && !auth.isLoggedIn) {
+    error.value = '真人牌桌需要登录后加入'
+    openAuthModal('login')
+    return
+  }
+  code.value = target
+  setString(PrefKey.lastRoomCode, target)
+  closeTables()
+  await run(() => store.joinRoom(target, tableName.value))
+}
+
+function tableStageLabel(t) {
+  if (t.mode === 'bots') return t.live ? '练习中' : '等待开局'
+  if (t.live) return '进行中'
+  return t.seated > 0 ? '等待开局' : '空桌'
 }
 
 function syncLocalName(next) {
@@ -363,20 +436,24 @@ async function savePassword() {
         </p>
         <p v-if="auth.isLoggedIn" class="account-line">
           <span class="account-who">已登录 <strong>{{ auth.user.displayName }}</strong></span>
-          <span v-if="auth.chipBalance != null" class="account-chips" title="账户总筹码">
+          <span
+            v-if="auth.chipBalance != null"
+            class="account-chips"
+            :title="`账户总筹码 ${formatChipValue(auth.chipBalance)}`"
+          >
             <span class="chip-ico" aria-hidden="true"></span>
-            <strong>{{ Number(auth.chipBalance || 0).toLocaleString() }}</strong>
-          </span>
-          <span class="account-actions">
-            <button type="button" class="ghost account-action" @click="openAccountSettings">
-              账号设置
-            </button>
-            <button type="button" class="ghost account-action" @click="auth.logout()">退出</button>
-            <router-link v-if="auth.isAdmin" class="admin-link account-action" :to="{ name: 'admin' }">
-              后台
-            </router-link>
+            <strong>{{ formatChipsShort(auth.chipBalance) }}</strong>
           </span>
         </p>
+        <div v-if="auth.isLoggedIn" class="account-tools">
+          <button type="button" class="ghost account-action" @click="openAccountSettings">
+            账号设置
+          </button>
+          <button type="button" class="ghost account-action" @click="auth.logout()">退出</button>
+          <router-link v-if="auth.isAdmin" class="admin-link account-action" :to="{ name: 'admin' }">
+            后台
+          </router-link>
+        </div>
         <p v-if="auth.kickNotice" class="error kick-notice">{{ auth.kickNotice }}</p>
       </section>
 
@@ -393,10 +470,6 @@ async function savePassword() {
           </label>
           <p v-else class="nick-line">
             桌上昵称 <strong>{{ auth.user.displayName }}</strong>
-            <span v-if="auth.chipBalance != null" class="account-chips" title="账户总筹码">
-              <span class="chip-ico" aria-hidden="true"></span>
-              <strong>{{ Number(auth.chipBalance || 0).toLocaleString() }}</strong>
-            </span>
             <button type="button" class="ghost nick-edit" @click="openAccountSettings">修改</button>
           </p>
 
@@ -426,7 +499,12 @@ async function savePassword() {
                 @input="onCodeInput"
               />
             </label>
-            <button type="submit" :disabled="busy || !canEnter || !validCode">加入牌桌</button>
+            <div class="join-row">
+              <button type="submit" :disabled="busy || !canEnter || !validCode">加入牌桌</button>
+              <button type="button" class="ghost view-tables" :disabled="busy" @click="openTables">
+                查看牌桌
+              </button>
+            </div>
           </template>
 
           <p v-if="error && auth.isLoggedIn" class="error">{{ error }}</p>
@@ -692,6 +770,52 @@ async function savePassword() {
         </section>
       </div>
     </Teleport>
+
+    <Teleport to="body">
+      <div v-if="tablesOpen" class="tables-root" @click.self="closeTables">
+        <section class="tables-modal panel" role="dialog" aria-modal="true" aria-label="查看牌桌">
+          <header class="tables-head">
+            <div>
+              <p class="eyebrow">牌桌列表</p>
+              <h2>选择一张牌桌加入</h2>
+            </div>
+            <button type="button" class="ghost icon-close" aria-label="关闭牌桌列表" title="关闭" @click="closeTables">
+              <span class="close-icon" aria-hidden="true"></span>
+            </button>
+          </header>
+
+          <p class="tables-note">
+            共 {{ tables.length }} 张牌桌 · {{ tablesLoading && !tables.length ? '加载中…' : '每 6 秒自动刷新' }}
+          </p>
+
+          <p v-if="tablesError" class="error">{{ tablesError }}</p>
+
+          <ul v-if="tables.length" class="tables-list">
+            <li v-for="t in tables" :key="t.code">
+              <button type="button" class="table-row" :disabled="busy" @click="enterTable(t)">
+                <span class="table-code" :title="`牌桌号 ${t.code}`">{{ t.code }}</span>
+                <span class="table-main">
+                  <span class="table-line">
+                    <em class="table-tag" :class="t.mode === 'bots' ? 'bot' : 'human'">
+                      {{ t.mode === 'bots' ? '人机' : '真人' }}
+                    </em>
+                    <span class="table-stage">{{ tableStageLabel(t) }}</span>
+                    <span class="table-seats">{{ t.seated }}/{{ t.capacity }} 人</span>
+                  </span>
+                  <span class="table-line table-sub">
+                    <span :title="`买入 ${formatChipValue(t.buyIn)}`">买入 {{ formatChipsShort(t.buyIn) }}</span>
+                    <span>{{ t.deckMode === 'short' ? '短牌 6+' : '长牌 52' }}</span>
+                    <span v-if="t.host">{{ t.host }}</span>
+                  </span>
+                </span>
+                <span class="table-go">加入</span>
+              </button>
+            </li>
+          </ul>
+          <p v-else-if="!tablesLoading" class="tables-empty">现在还没有开放的牌桌，创建一个吧。</p>
+        </section>
+      </div>
+    </Teleport>
   </main>
 </template>
 
@@ -876,11 +1000,29 @@ h1 {
   color: var(--text-dim);
 }
 
-.account-actions {
-  display: inline-flex;
+/* 账号设置 / 退出：单独一行，放在账户信息下面。 */
+.account-tools {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin: 10px 0 0;
+}
+
+/* 「加入牌桌」+「查看牌桌」同一行。 */
+.join-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.join-row > button {
+  min-height: 44px;
+}
+
+.join-row .view-tables {
+  padding: 0 14px;
+  white-space: nowrap;
 }
 
 .account-chips {
@@ -1046,6 +1188,162 @@ input:focus {
   width: min(420px, 100%);
   max-height: min(88dvh, 720px);
   margin: 0;
+}
+
+/* 查看牌桌：沿用账号弹框的居中遮罩，内容换成牌桌列表。 */
+.tables-root {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  align-content: safe center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding:
+    max(16px, env(safe-area-inset-top, 0px))
+    max(14px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px))
+    max(14px, env(safe-area-inset-left, 0px));
+  background: rgba(4, 8, 6, 0.62);
+}
+
+.tables-modal {
+  width: min(480px, 100%);
+  max-height: min(88dvh, 720px);
+  margin: 0;
+  overflow: hidden;
+}
+
+.tables-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tables-head h2 {
+  margin: 4px 0 0;
+  font-size: 22px;
+}
+
+.tables-note {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.tables-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.table-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.table-row:hover:not(:disabled),
+.table-row:focus-visible {
+  border-color: var(--gold);
+  background: rgba(232, 196, 106, 0.08);
+}
+
+.table-row:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.table-code {
+  flex: none;
+  color: var(--gold);
+  font-size: 17px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+}
+
+.table-main {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+
+.table-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.table-sub {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.table-tag {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.table-tag.human {
+  background: rgba(232, 196, 106, 0.16);
+  color: var(--gold);
+}
+
+.table-tag.bot {
+  background: rgba(120, 190, 150, 0.16);
+  color: #8fd6ac;
+}
+
+.table-stage {
+  color: var(--text);
+}
+
+.table-seats {
+  color: var(--text-dim);
+}
+
+.table-go {
+  flex: none;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(232, 196, 106, 0.14);
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tables-empty {
+  margin: 4px 0 0;
+  color: var(--text-dim);
+  font-size: 13px;
 }
 
 .account-head {
@@ -1338,13 +1636,18 @@ input:focus {
     font-size: var(--font-label, 14px);
   }
 
-  .account-actions {
+  .account-tools {
+    flex-wrap: nowrap;
     gap: var(--touch-gap, 8px);
   }
 
   .account-line .account-action,
+  .account-tools .account-action,
   .account-line .ghost.account-action,
-  .account-line a.account-action {
+  .account-tools .ghost.account-action,
+  .account-line a.account-action,
+  .account-tools a.account-action {
+    flex: 1 1 0;
     min-width: var(--touch-min, 44px);
     min-height: var(--touch-min, 44px);
     padding: var(--btn-pad-y-ghost, 10px) var(--btn-pad-x-ghost, 14px);
@@ -1357,7 +1660,8 @@ input:focus {
     text-decoration: none;
   }
 
-  .account-line a.account-action {
+  .account-line a.account-action,
+  .account-tools a.account-action {
     color: var(--gold);
   }
 

@@ -29,6 +29,22 @@ export function formatChipValue(value) {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
+/** 1 位小数，去掉多余的 .0（128.5 → "128.5"，128.0 → "128"）。 */
+function trimOneDecimal(x) {
+  return String(Math.round(x * 10) / 10)
+}
+
+/**
+ * 大额筹码短写法：万 / 亿，用于顶栏、牌桌列表这类空间有限的地方。
+ * 1 万以下保留原数字；精确值仍可用 formatChipValue 做 title 提示。
+ */
+export function formatChipsShort(value) {
+  const n = Math.max(0, Math.floor(Number(value) || 0))
+  if (n >= 1e8) return `${trimOneDecimal(n / 1e8)}亿`
+  if (n >= 1e4) return `${trimOneDecimal(n / 1e4)}万`
+  return String(n)
+}
+
 export function normalizePlaqueValue(value) {
   const n = Math.floor(Number(value) || 0)
   if (PLAQUE_VALUE_OPTIONS.some((opt) => opt.value === n)) return n

@@ -77,6 +77,12 @@ export async function handleApiRequest(req, res, ctx = {}) {
       return true
     }
 
+    // 大厅牌桌列表：公开接口，不需要登录。
+    if (method === 'GET' && path === '/api/rooms') {
+      sendJson(res, 200, { rooms: ctx.hub?.listPublicRooms?.() ?? [], at: Date.now() })
+      return true
+    }
+
     if (method === 'POST' && path === '/api/auth/email-code') {
       const body = (await readBody(req)) || {}
       const result = await requestRegisterEmailCode(body.email, meta(req))

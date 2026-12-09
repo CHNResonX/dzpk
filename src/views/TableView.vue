@@ -5,6 +5,7 @@ import { SEAT_COUNT } from "../../shared/cards.js";
 import {
   DEFAULT_PLAQUE_VALUE,
   formatChipValue,
+  formatChipsShort,
   looseChipValue,
 } from "../../shared/chips.js";
 import { bestHand } from "../../shared/handEval.js";
@@ -20,6 +21,7 @@ import ActionCallout from "../components/ActionCallout.vue";
 import CharacterPicker from "../components/CharacterPicker.vue";
 import CoachPanel from "../components/CoachPanel.vue";
 import SettingsPanel from "../components/SettingsPanel.vue";
+import RulesPanel from "../components/RulesPanel.vue";
 import RoomVoice from "../components/RoomVoice.vue";
 import { PrefKey, getFlag, setFlag } from "../prefs.js";
 import { useAuthStore } from "../stores/auth";
@@ -63,6 +65,7 @@ const liveHandHint = ref(getFlag(PrefKey.liveHandHint, true));
 const voiceAutoJoin = ref(getFlag(PrefKey.voiceAutoJoin, true));
 const rosterOpen = ref(false);
 const settingsOpen = ref(false);
+const rulesOpen = ref(false);
 const exchangeOpen = ref(false);
 const exchangeCount = ref(1);
 const B_LONG_MS = 420;
@@ -244,22 +247,19 @@ const walletDisplay = computed(() =>
   store.wallet != null ? store.wallet : auth.chipBalance
 );
 const buyInLabel = computed(() =>
-  game.value?.buyIn != null ? formatChipValue(game.value.buyIn) : ""
+  game.value?.buyIn != null ? formatChipsShort(game.value.buyIn) : ""
 );
 const deckLabel = computed(() =>
   game.value?.deckMode === "short" ? "短牌 6+" : "长牌 52"
 );
-/** 手机顶栏空间小：买入和牌组用「10万 / 6+」这种极简写法。 */
-function compactChips(value) {
-  const v = Math.max(0, Math.floor(Number(value) || 0));
-  const trim = (x) => String(Math.round(x * 10) / 10);
-  if (v >= 1e8) return `${trim(v / 1e8)}亿`;
-  if (v >= 1e4) return `${trim(v / 1e4)}万`;
-  return String(v);
-}
-const buyInCompact = computed(() =>
-  game.value?.buyIn != null ? compactChips(game.value.buyIn) : ""
+/** 精确数值放 title，避免缩写后看不准。 */
+const walletExact = computed(() =>
+  walletDisplay.value != null ? formatChipValue(walletDisplay.value) : ""
 );
+const buyInExact = computed(() =>
+  game.value?.buyIn != null ? formatChipValue(game.value.buyIn) : ""
+);
+const buyInCompact = computed(() => buyInLabel.value);
 const deckCompact = computed(() => (game.value?.deckMode === "short" ? "6+" : "52"));
 const coach = computed(() => {
   const seat = mySeatState.value;
@@ -800,6 +800,16 @@ function dealManual() {
         <button
           v-if="room"
           type="button"
+          class="icon-btn rules-btn"
+          aria-label="玩法介绍"
+          title="玩法介绍"
+          @click="rulesOpen = true"
+        >
+          ?
+        </button>
+        <button
+          v-if="room"
+          type="button"
           class="icon-btn"
           aria-label="设置"
           title="设置"
@@ -836,11 +846,15 @@ function dealManual() {
             : '账户总筹码（桌上 + 桌外）'
         "
       >
-        <span v-if="buyInLabel" class="wallet-side wallet-side-full">买入 {{ buyInLabel }}</span>
-        <span v-if="buyInCompact" class="wallet-side wallet-side-compact">{{ buyInCompact }}</span>
-        <span class="wallet-total">
+        <span v-if="buyInLabel" class="wallet-side wallet-side-full" :title="`买入 ${buyInExact}`">
+          买入 {{ buyInLabel }}
+        </span>
+        <span v-if="buyInCompact" class="wallet-side wallet-side-compact" :title="`买入 ${buyInExact}`">
+          {{ buyInCompact }}
+        </span>
+        <span class="wallet-total" :title="`账户总筹码 ${walletExact}`">
           <span class="chip-ico" aria-hidden="true"></span>
-          <strong>{{ formatChipValue(walletDisplay) }}</strong>
+          <strong>{{ formatChipsShort(walletDisplay) }}</strong>
           <span v-if="store.walletPractice" class="wallet-practice">练习</span>
         </span>
         <span v-if="game" class="wallet-side wallet-side-full">{{ deckLabel }}</span>
@@ -1056,6 +1070,13 @@ function dealManual() {
     </aside>
 
     <CoachPanel v-if="learnMode && coach" v-bind="coach" />
+
+    <RulesPanel
+      v-if="room && game"
+      :open="rulesOpen"
+      :deck-mode="game.deckMode === 'short' ? 'short' : 'long'"
+      @close="rulesOpen = false"
+    />
 
     <SettingsPanel
       v-if="room && game"
@@ -1759,6 +1780,14 @@ function dealManual() {
 .toolbar-icon-exit {
   -webkit-mask-image: url("/svgs/back.svg");
   mask-image: url("/svgs/back.svg");
+}
+
+/* 玩法介绍：没有对应图标资源，用文字问号保持同尺寸按钮。 */
+.rules-btn {
+  color: var(--gold);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .toolbar-icon-copy {
