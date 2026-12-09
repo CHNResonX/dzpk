@@ -223,17 +223,48 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     return next
   }
 
-  function syncPlayerWallet(player) {
+  /**
+   * 账户口径 = 桌上筹码 + 桌外余额 + 本手还没弃牌的下注。
+   * 下注离桌进池时不算「输掉」，否则账户会在一手牌中途莫名变小；
+   * 弃牌后那部分立刻算损失，账户随之下降。
+   */
+  function liveCommitted(room, playerId) {
+    const hand = room?.hand
+    if (!hand || !isHandLive(hand)) return 0
+    const state = hand.players.get(playerId)
+    if (!state || state.folded) return 0
+    return Math.max(0, Math.floor(Number(state.total) || 0))
+  }
+
+  function playerAccountChips(room, player) {
+    return (
+      (Number(player.stack) || 0) +
+      (Number(player.walletReserve) || 0) +
+      liveCommitted(room, player.id)
+    )
+  }
+
+  function syncPlayerWallet(player, room) {
     if (!player?.userId || player.bot || player.practice) return Promise.resolve()
+    const resolved = room || roomByPlayerId(player.id)
     return queueAccountWallet(
       player.userId,
-      (Number(player.stack) || 0) + (Number(player.walletReserve) || 0),
+      resolved
+        ? playerAccountChips(resolved, player)
+        : (Number(player.stack) || 0) + (Number(player.walletReserve) || 0),
     )
+  }
+
+  function roomByPlayerId(playerId) {
+    for (const room of rooms.values()) {
+      if (room.players.has(playerId)) return room
+    }
+    return null
   }
 
   function syncRoomWallets(room) {
     for (const player of room.players.values()) {
-      void syncPlayerWallet(player).catch((error) => {
+      void syncPlayerWallet(player, room).catch((error) => {
         console.error('[dzpk] account chip sync failed', error)
       })
     }
@@ -279,7 +310,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       // 客户端「账户」数字会随广播即时变化，入座/补码时再按买入上限带入。
       target.walletReserve = Math.max(0, Math.floor(Number(target.walletReserve) || 0)) + chips
       syncPlayerPlaques(target, active.room)
-      await syncPlayerWallet(target)
+      await syncPlayerWallet(target, active.room)
       store.schedule()
       broadcast(active.room)
       const balance = (Number(target.stack) || 0) + (Number(target.walletReserve) || 0)
@@ -1402,7 +1433,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       player.stack = room.config.buyIn
     }
     player.plaques = 0
-    await syncPlayerWallet(player)
+    await syncPlayerWallet(player, room)
   }
 
   /**
@@ -1422,7 +1453,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     player.walletReserve = Math.max(0, Math.floor(Number(player.walletReserve) || 0)) + excess
     syncPlayerPlaques(player, room)
     // 总额不变，只是从桌上挪到桌外。
-    await syncPlayerWallet(player)
+    await syncPlayerWallet(player, room)
   }
 
   function createRoom({ mode = 'human', hostUserId = null, title = '' } = {}) {
@@ -1735,10 +1766,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
   function removePlayer(room, player) {
     setVoiceActive(room, player, false)
     if (!player.practice) {
+      // 离桌结算：桌上 + 桌外（此时已不在牌局里，下注不会被重复计入）。
       const cashoutBalance =
         (Number(player.stack) || 0) + (Number(player.walletReserve) || 0)
       const cashoutUserId = player.userId
-      void syncPlayerWallet(player)
+      void syncPlayerWallet(player, room)
         .then(() => {
           // 离桌后把最终余额推回大厅，避免首页显示结算前的旧数字。
           notifyWallet(cashoutUserId, cashoutBalance)
@@ -1950,9 +1982,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         : hand.board
     const viewer = room.players.get(viewerId)
     const practice = room.mode === 'bots'
-    // 账户 = 桌上筹码 + 桌外余额（+ 本手已下注，让一手牌进行中数字保持稳定）
-    const committed =
-      viewer && isHandLive(hand) ? Math.max(0, Number(hand.players.get(viewer.id)?.total) || 0) : 0
+    // 账户 = 桌上筹码 + 桌外余额 + 本手未弃牌的下注（投进池里的筹码还没输掉，数字不该跳）。
+    const committed = viewer ? liveCommitted(room, viewer.id) : 0
     const wallet =
       viewer && !viewer.bot && viewer.userId
         ? practice
@@ -1966,14 +1997,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
               practice: true,
             }
           : {
-              balance: Math.max(
-                0,
-                Math.floor(
-                  (Number(viewer.stack) || 0) +
-                    (Number(viewer.walletReserve) || 0) +
-                    committed,
-                ),
-              ),
+              balance: Math.max(0, Math.floor(playerAccountChips(room, viewer))),
               reserve: Math.max(0, Math.floor(Number(viewer.walletReserve) || 0)),
               practice: false,
             }

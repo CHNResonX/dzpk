@@ -3,6 +3,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoomStore } from '../stores/room.js'
 
 const store = useRoomStore()
+const props = defineProps({
+  /** 进入牌桌自动开麦；浏览器拒绝（多因缺少用户手势）时静默降级为手动。 */
+  autoJoin: { type: Boolean, default: true },
+})
 const joined = ref(false)
 const muted = ref(false)
 /** 语音链路正在自愈（重连 / 重新协商），UI 只显示旋转动画，不弹文字。 */
@@ -728,32 +732,66 @@ async function runPeerPoll() {
 async function connectVoice() {
   clearAlerts()
   if (!joined.value) {
-    if (!canConnect.value) return
-    if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
-      showError('当前浏览器不支持语音通话')
-      return
-    }
-    try {
-      localStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: false,
-      })
-      joined.value = true
-      muted.value = false
-      store.joinVoice()
-      sendPing()
-      markReconnecting(4000)
-    } catch (cause) {
-      showError('麦克风开启失败', {
-        name: cause?.name,
-        message: cause?.message,
-      })
-    }
+    await startVoice({ silent: false })
     return
   }
 
   clearVoice()
 }
+
+/** 打开麦克风并加入语音；silent=true 时不弹错误，用于进桌自动开麦。 */
+async function startVoice({ silent = false } = {}) {
+  if (joined.value || !canConnect.value) return false
+  if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+    if (!silent) showError('当前浏览器不支持语音通话')
+    return false
+  }
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false,
+    })
+    joined.value = true
+    muted.value = false
+    store.joinVoice()
+    sendPing()
+    markReconnecting(4000)
+    return true
+  } catch (cause) {
+    if (silent) {
+      // Safari 等浏览器要求用户手势才能开麦：不打扰玩家，等他自己点一下。
+      voiceLog('info', '自动开麦被浏览器拦截，等待手动点击', cause?.name)
+      return false
+    }
+    showError('麦克风开启失败', {
+      name: cause?.name,
+      message: cause?.message,
+    })
+    return false
+  }
+}
+
+/**
+ * 进桌自动开麦：牌桌信令连着、且玩家没关掉这个偏好时尝试一次。
+ * 只尝试一次，失败后交给玩家手动点击，避免反复弹权限框。
+ */
+let autoJoinTried = false
+let autoJoinCode = ''
+watch(
+  [canConnect, () => props.autoJoin, () => store.roomCode],
+  ([connected, auto, code]) => {
+    if (!code) return
+    // 换桌则重新给一次自动开麦机会。
+    if (code !== autoJoinCode) {
+      autoJoinCode = code
+      autoJoinTried = false
+    }
+    if (!auto || !connected || joined.value || autoJoinTried) return
+    autoJoinTried = true
+    void startVoice({ silent: true })
+  },
+  { immediate: true },
+)
 
 function toggleMicrophone() {
   if (!joined.value) return

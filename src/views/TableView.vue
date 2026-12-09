@@ -60,6 +60,7 @@ const muted = ref(isMuted());
 const learnMode = ref(getFlag(PrefKey.learnMode, false));
 const termHints = ref(getFlag(PrefKey.termHints, false));
 const liveHandHint = ref(getFlag(PrefKey.liveHandHint, true));
+const voiceAutoJoin = ref(getFlag(PrefKey.voiceAutoJoin, true));
 const rosterOpen = ref(false);
 const settingsOpen = ref(false);
 const exchangeOpen = ref(false);
@@ -145,6 +146,11 @@ function setLiveHandHint(on) {
   liveHandHint.value = Boolean(on);
   setFlag(PrefKey.liveHandHint, liveHandHint.value);
   pushToScene();
+}
+
+function setVoiceAutoJoin(on) {
+  voiceAutoJoin.value = Boolean(on);
+  setFlag(PrefKey.voiceAutoJoin, voiceAutoJoin.value);
 }
 
 function act(action) {
@@ -236,6 +242,12 @@ const canSecureChips = computed(() => {
 // 房间推了账户就直接用；极少数情况（旧服务端）退回 /me 拿到的余额。
 const walletDisplay = computed(() =>
   store.wallet != null ? store.wallet : auth.chipBalance
+);
+const buyInLabel = computed(() =>
+  game.value?.buyIn != null ? formatChipValue(game.value.buyIn) : ""
+);
+const deckLabel = computed(() =>
+  game.value?.deckMode === "short" ? "短牌 6+" : "长牌 52"
 );
 const coach = computed(() => {
   const seat = mySeatState.value;
@@ -617,6 +629,7 @@ async function exitFullscreen() {
 
 onMounted(async () => {
   stopOrientationReload = watchPortraitToLandscapeReload();
+  if (auth.chipBalance == null) void auth.ensureChipBalance();
   document.addEventListener("fullscreenchange", syncFullscreen);
   document.addEventListener("webkitfullscreenchange", syncFullscreen);
   landscapeMq = window.matchMedia(
@@ -797,7 +810,7 @@ function dealManual() {
             aria-hidden="true"
           ></span>
         </button>
-        <RoomVoice v-if="room" class="top-room-voice" />
+        <RoomVoice v-if="room" class="top-room-voice" :auto-join="voiceAutoJoin" />
       </div>
       <p v-if="streetPauseHint" class="street-pause" aria-live="polite">
         {{ streetPauseHint }}
@@ -811,9 +824,13 @@ function dealManual() {
             : '账户总筹码（桌上 + 桌外）'
         "
       >
-        <span class="chip-ico" aria-hidden="true"></span>
-        <strong>{{ formatChipValue(walletDisplay) }}</strong>
-        <span v-if="store.walletPractice" class="wallet-practice">练习</span>
+        <span v-if="buyInLabel" class="wallet-side">买入 {{ buyInLabel }}</span>
+        <span class="wallet-total">
+          <span class="chip-ico" aria-hidden="true"></span>
+          <strong>{{ formatChipValue(walletDisplay) }}</strong>
+          <span v-if="store.walletPractice" class="wallet-practice">练习</span>
+        </span>
+        <span v-if="game" class="wallet-side">{{ deckLabel }}</span>
       </div>
     </header>
 
@@ -1036,6 +1053,7 @@ function dealManual() {
       :learn-mode="learnMode"
       :term-hints="termHints"
       :live-hand-hint="liveHandHint"
+      :voice-auto-join="voiceAutoJoin"
       @close="settingsOpen = false"
       @save="store.setConfig($event)"
       @toggle-auto-deal="store.setAutoDeal($event)"
@@ -1044,6 +1062,7 @@ function dealManual() {
       @toggle-learn-mode="setLearnMode"
       @toggle-term-hints="setTermHints"
       @toggle-live-hand-hint="setLiveHandHint"
+      @toggle-voice-auto-join="setVoiceAutoJoin"
     />
 
     <div v-if="exchangeOpen" class="exchange-layer">
@@ -1603,7 +1622,7 @@ function dealManual() {
   white-space: nowrap;
 }
 
-/* 自己的账户总筹码 — 屏幕顶端中间，PC / 手机共用。 */
+/* 自己的账户总筹码 — 屏幕顶端中间，PC 显示买入额度与牌组模式。 */
 .wallet-badge {
   position: absolute;
   top: 0;
@@ -1611,9 +1630,9 @@ function dealManual() {
   z-index: 3;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   margin: 0;
-  padding: 6px 14px;
+  padding: 5px 14px;
   border: 1px solid var(--brand-outline);
   border-radius: 999px;
   background: rgba(6, 14, 22, 0.6);
@@ -1625,6 +1644,23 @@ function dealManual() {
   white-space: nowrap;
   pointer-events: auto;
   transform: translateX(-50%);
+}
+
+.wallet-badge .wallet-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+/* 左侧买入额度、右侧牌组模式：次要信息，压低对比度。 */
+.wallet-badge .wallet-side {
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .wallet-badge .chip-ico {
@@ -2394,6 +2430,11 @@ function dealManual() {
     font-size: 12px;
   }
 
+  /* 手机上只保留总额，买入/牌组收进设置面板，避免顶栏挤爆。 */
+  .wallet-badge .wallet-side {
+    display: none;
+  }
+
   .wallet-badge .chip-ico {
     font-size: 14px;
   }
@@ -2749,6 +2790,10 @@ function dealManual() {
   top: max(6px, env(safe-area-inset-top, 0px));
   padding: 3px 10px;
   font-size: 12px;
+}
+
+.table-page.phone-landscape .wallet-badge .wallet-side {
+  display: none;
 }
 
 .table-page.phone-landscape .wallet-badge .chip-ico {

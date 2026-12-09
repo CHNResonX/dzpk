@@ -84,5 +84,7 @@ export const PrefKey = {
   termHints: 'dzpk.termHints',
   /** Highlight the local HUD hole cards when they make a hand above one pair. */
   liveHandHint: 'dzpk.liveHandHint',
+  /** Auto-join the table voice channel when entering a room. */
+  voiceAutoJoin: 'dzpk.voiceAutoJoin',
   panel: (id) => `dzpk.panel.${id}`,
 }

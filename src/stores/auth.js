@@ -153,6 +153,27 @@ export const useAuthStore = defineStore('auth', () => {
     chipBalance.value = Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
   }
 
+  /**
+   * 账户余额兜底：界面要显示时如果还没有值，主动拉一次 /me。
+   * 登录后、或页面长时间挂在后台回来时都能自愈，不必等 20s 轮询。
+   */
+  let chipFetch = null
+  function ensureChipBalance() {
+    if (chipBalance.value != null) return Promise.resolve(chipBalance.value)
+    if (!user.value?.id) return Promise.resolve(null)
+    if (chipFetch) return chipFetch
+    chipFetch = api('/api/auth/me', { token: token.value || undefined })
+      .then((data) => {
+        if (data?.chipWallet) setChipBalance(data.chipWallet.balance)
+        return chipBalance.value
+      })
+      .catch(() => chipBalance.value)
+      .finally(() => {
+        chipFetch = null
+      })
+    return chipFetch
+  }
+
   function suppressResume(code, ms = 120000) {
     const key = String(code || '')
     resumeSuppressedCode.value = /^\d{6}$/.test(key) ? key : ''
@@ -455,6 +476,7 @@ export const useAuthStore = defineStore('auth', () => {
     canCreateHumanRoom,
     setActiveRoom,
     setChipBalance,
+    ensureChipBalance,
     suppressResume,
     refreshMe,
     applyCookieConsent,

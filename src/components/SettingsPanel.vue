@@ -13,6 +13,8 @@ const props = defineProps({
   termHints: { type: Boolean, default: false },
   /** Client-local: highlight the local hole cards for made hands above one pair. */
   liveHandHint: { type: Boolean, default: true },
+  /** Client-local: join the voice channel automatically when seated at a table. */
+  voiceAutoJoin: { type: Boolean, default: true },
   config: { type: Object, required: true },
 })
 
@@ -25,7 +27,51 @@ const emit = defineEmits([
   'toggle-learn-mode',
   'toggle-term-hints',
   'toggle-live-hand-hint',
+  'toggle-voice-auto-join',
 ])
+
+/** 牌型从大到小，短牌规则会改写在对应条目上。 */
+const HAND_RANKINGS = [
+  ['皇家同花顺', '同花色的 A-K-Q-J-10'],
+  ['同花顺', '五张同花色连牌'],
+  ['四条', '四张同点数'],
+  ['葫芦', '三条 + 一对'],
+  ['同花', '五张同花色'],
+  ['顺子', '五张连牌，A 可作大也可作小'],
+  ['三条', '三张同点数'],
+  ['两对', '两组对子'],
+  ['一对', '两张同点数'],
+  ['高牌', '以上都没有，比最大的单张'],
+]
+
+const TERMS = [
+  ['盲注 Blinds', '强制下注。小盲为大盲的一半，每手顺时针轮换。'],
+  ['按钮 Button', '庄家位，每手轮换；按钮左侧第一个玩家先行动（翻牌前）。'],
+  ['翻牌前 Preflop', '只发两张底牌，从大盲左侧开始下注。'],
+  ['翻牌 Flop', '发出三张公共牌，之后每街由按钮左侧第一个未弃牌玩家先行动。'],
+  ['转牌 Turn', '第四张公共牌。'],
+  ['河牌 River', '第五张也是最后一张公共牌。'],
+  ['摊牌 Showdown', '最后一街下注结束后比牌，最大五张牌赢底池。'],
+  ['过牌 Check', '不下注把行动权交给下一位（前面无人下注时可用）。'],
+  ['跟注 Call', '补到与当前下注相同的金额。'],
+  ['下注 / 加注 Bet / Raise', '主动投入筹码，加注必须达到最小加注额。'],
+  ['全下 All-in', '把桌上所有筹码投入，不足跟注时形成边池。'],
+  ['弃牌 Fold', '放弃这手牌，已投入的筹码留在底池。'],
+  ['底池 Pot', '所有玩家投入的筹码总和。'],
+  ['边池 Side pot', '有人全下后，超出部分单独结算的底池。'],
+  ['有效筹码 Effective stack', '两人之间较小的那个筹码量，决定这手牌能赢多少。'],
+  ['位置 IP / OOP', 'IP 指在对手之后行动，OOP 指在对手之前行动。'],
+  ['听牌 Draw', '还差一张牌成牌，例如同花听牌、顺子听牌。'],
+  ['补牌 Outs', '让你成牌的剩余张数。'],
+  ['底池赔率 Pot odds', '跟注额 ÷（底池 + 跟注额），用来判断听牌是否值得跟。'],
+  ['阻断牌 Blocker', '你手里拿着的牌减少了对手拿到强牌的可能。'],
+  ['价值下注 Value bet', '预计对手会用更差的牌跟注时主动下注。'],
+  ['诈唬 Bluff', '用弱牌下注，指望对手弃牌。'],
+  ['持续下注 C-bet', '翻牌前加注者在翻牌继续下注。'],
+  ['3-bet / 4-bet', '对开池加注的再加注叫 3-bet，其后依次 4-bet。'],
+  ['范围 Range', '一名玩家在该位置可能持有的所有牌的组合。'],
+  ['胜率 Equity', '当前底池中你获胜的概率份额。'],
+]
 
 const draft = reactive({
   deckMode: 'long',
@@ -318,7 +364,68 @@ function save() {
                 {{ liveHandHint ? '开' : '关' }}
               </button>
             </div>
+            <div class="row">
+              <div class="row-text">
+                <p class="row-title">进桌自动开麦</p>
+                <p class="row-hint">{{ voiceAutoJoin ? '进入牌桌自动连语音' : '需要手动点语音按钮' }}</p>
+              </div>
+              <button
+                type="button"
+                class="toggle"
+                :class="{ on: voiceAutoJoin }"
+                :aria-pressed="voiceAutoJoin"
+                @click="emit('toggle-voice-auto-join', !voiceAutoJoin)"
+              >
+                {{ voiceAutoJoin ? '开' : '关' }}
+              </button>
+            </div>
           </div>
+        </section>
+
+        <section class="block">
+          <h3 class="block-title">游戏规则</h3>
+          <details class="doc" open>
+            <summary>德州扑克怎么玩</summary>
+            <ol class="doc-list">
+              <li>每人两张底牌，桌面上最多五张公共牌，用「两张底牌 + 五张公共牌」里最大的五张牌决胜。</li>
+              <li>下注分四轮：翻牌前 → 翻牌（3 张）→ 转牌（1 张）→ 河牌（1 张），最后一轮结束摊牌。</li>
+              <li>每轮可以过牌、下注、跟注、加注、弃牌或全下；只剩一名玩家没弃牌时，他直接赢下底池。</li>
+              <li>小盲与大盲是强制下注，按钮位每手顺时针轮换。</li>
+              <li>本站入座只按房间买入上限把账户筹码带上桌，桌上赢的筹码会写回账户；桌外余额可随时补码。</li>
+            </ol>
+          </details>
+          <details class="doc">
+            <summary>牌型大小（从大到小）</summary>
+            <ul class="doc-list doc-ranks">
+              <li v-for="(item, index) in HAND_RANKINGS" :key="item[0]">
+                <span class="doc-num">{{ index + 1 }}</span>
+                <strong>{{ item[0] }}</strong>
+                <span class="doc-dim">{{ item[1] }}</span>
+              </li>
+            </ul>
+          </details>
+          <details class="doc">
+            <summary>短牌（6+）有什么不同</summary>
+            <ul class="doc-list">
+              <li>移除 2–5，只用 36 张牌，成牌概率明显变高。</li>
+              <li><strong>同花大于葫芦</strong>（长牌是葫芦大于同花）。</li>
+              <li>A 可以当 5 用，组成 A-6-7-8-9 的顺子。</li>
+              <li>盲注结构沿用房间设置，其余下注流程不变。</li>
+            </ul>
+          </details>
+        </section>
+
+        <section class="block">
+          <h3 class="block-title">专业术语</h3>
+          <details class="doc">
+            <summary>常用术语对照表</summary>
+            <dl class="doc-terms">
+              <div v-for="term in TERMS" :key="term[0]">
+                <dt>{{ term[0] }}</dt>
+                <dd>{{ term[1] }}</dd>
+              </div>
+            </dl>
+          </details>
         </section>
       </div>
     </aside>
@@ -477,6 +584,96 @@ h2 {
   color: var(--text-dim);
   font-size: 12px;
   line-height: 1.4;
+}
+
+/* 规则 / 术语：可折叠文档块，不动牌桌参数区。 */
+.doc {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+
+.doc > summary {
+  padding: 10px 12px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.doc > summary::-webkit-details-marker {
+  display: none;
+}
+
+.doc > summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 7px;
+  color: var(--gold);
+  transition: transform 0.16s ease;
+}
+
+.doc[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.doc-list {
+  margin: 0;
+  padding: 0 12px 12px 14px;
+  display: grid;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.doc-list li {
+  margin-left: 14px;
+}
+
+.doc-list strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.doc-ranks li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.doc-num {
+  flex: none;
+  width: 16px;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.doc-dim {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.doc-terms {
+  margin: 0;
+  padding: 0 12px 12px;
+  display: grid;
+  gap: 7px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.doc-terms dt {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.doc-terms dd {
+  margin: 1px 0 0;
+  color: var(--text-dim);
 }
 
 .save {

@@ -149,6 +149,7 @@ onMounted(async () => {
   }
 
   await auth.refreshMe()
+  if (auth.chipBalance == null) void auth.ensureChipBalance()
   if (auth.user?.displayName) name.value = auth.user.displayName
   trackVisit({ path: '/', token: auth.token }).catch(() => {})
 
