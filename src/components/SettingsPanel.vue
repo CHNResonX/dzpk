@@ -1,6 +1,7 @@
 <script setup>
 import { computed, reactive, watch } from 'vue'
 import { DEFAULT_PLAQUE_VALUE, PLAQUE_VALUE_OPTIONS, formatChipValue } from '../../shared/chips.js'
+import UiButton from './UiButton.vue'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -108,7 +109,7 @@ function save() {
 
 <template>
   <div v-if="open" class="settings-root">
-    <button type="button" class="scrim" aria-label="关闭设置" @click="emit('close')" />
+    <UiButton class="scrim" aria-label="关闭设置" @click="emit('close')" />
     <aside class="panel" role="dialog" aria-modal="true" aria-label="房间设置">
       <header class="head">
         <div class="head-text">
@@ -116,9 +117,9 @@ function save() {
           <p v-if="configPending" class="head-note">参数已保存，本手继续使用原设置，下一手生效</p>
           <p v-else-if="!canEdit" class="head-note">只有房主可以改牌桌参数</p>
         </div>
-        <button type="button" class="ghost close icon-close" aria-label="关闭设置" title="关闭" @click="emit('close')">
+        <UiButton class="ghost close icon-close" aria-label="关闭设置" title="关闭" @click="emit('close')">
           <img class="settings-close-icon" src="/svgs/clos.svg" alt="" aria-hidden="true">
-        </button>
+        </UiButton>
       </header>
 
       <div class="body">
@@ -211,14 +212,13 @@ function save() {
           <p class="note">
             圆形筹码：1千白 / 5千粉 / 1万蓝 / 5万绿 / 10万黑。时钟用完自动进时间银行，银行跨手保留。
           </p>
-          <button
-            type="button"
+          <UiButton
             class="primary save"
             :disabled="tableLocked || !dirty"
             @click="save"
           >
             保存参数
-          </button>
+          </UiButton>
         </section>
 
         <section class="block">
@@ -229,8 +229,7 @@ function save() {
                 <p class="row-title">自动发牌</p>
                 <p class="row-hint">{{ autoDeal ? '结算后自动发下一手' : '已暂停，需手动开始' }}</p>
               </div>
-              <button
-                type="button"
+              <UiButton
                 class="toggle"
                 :class="{ on: autoDeal }"
                 :disabled="!canEdit"
@@ -238,7 +237,7 @@ function save() {
                 @click="emit('toggle-auto-deal', !autoDeal)"
               >
                 {{ autoDeal ? '开' : '关' }}
-              </button>
+              </UiButton>
             </div>
             <div class="row">
               <div class="row-text">
@@ -247,14 +246,13 @@ function save() {
                   {{ autoReady ? '自动准备：展示结束后自动开下一手' : '手动准备：在座真人点齐才开' }}
                 </p>
               </div>
-              <button
-                type="button"
+              <UiButton
                 class="ghost mode"
                 :disabled="!canEdit"
                 @click="emit('toggle-auto-ready', !autoReady)"
               >
                 {{ autoReady ? '自动' : '手动' }}
-              </button>
+              </UiButton>
             </div>
           </div>
         </section>
@@ -271,8 +269,7 @@ function save() {
                     : '只有房主可以切换' }}
                 </p>
               </div>
-              <button
-                type="button"
+              <UiButton
                 class="toggle"
                 :class="{ on: !hiddenToLobby }"
                 :disabled="!canEdit"
@@ -280,7 +277,7 @@ function save() {
                 @click="emit('toggle-room-hidden', !hiddenToLobby)"
               >
                 {{ hiddenToLobby ? '关' : '开' }}
-              </button>
+              </UiButton>
             </div>
           </div>
         </section>
@@ -293,30 +290,28 @@ function save() {
                 <p class="row-title">声音</p>
                 <p class="row-hint">{{ muted ? '已静音' : '音效与荷官喊话开启' }}</p>
               </div>
-              <button
-                type="button"
+              <UiButton
                 class="toggle"
                 :class="{ on: !muted }"
                 :aria-pressed="!muted"
                 @click="emit('toggle-mute')"
               >
                 {{ muted ? '关' : '开' }}
-              </button>
+              </UiButton>
             </div>
             <div class="row">
               <div class="row-text">
                 <p class="row-title">学习模式</p>
                 <p class="row-hint">{{ learnMode ? '显示练习提示' : '练习提示已隐藏' }}</p>
               </div>
-              <button
-                type="button"
+              <UiButton
                 class="toggle"
                 :class="{ on: learnMode }"
                 :aria-pressed="learnMode"
                 @click="emit('toggle-learn-mode', !learnMode)"
               >
                 {{ learnMode ? '开' : '关' }}
-              </button>
+              </UiButton>
             </div>
             <div class="row">
               <div class="row-text">
@@ -325,45 +320,42 @@ function save() {
                   termHints ? '行动时弹出英文对照弹框' : '弹框已关（荷官喊话仍会播）'
                 }}</p>
               </div>
-              <button
-                type="button"
+              <UiButton
                 class="toggle"
                 :class="{ on: termHints }"
                 :aria-pressed="termHints"
                 @click="emit('toggle-term-hints', !termHints)"
               >
                 {{ termHints ? '开' : '关' }}
-              </button>
+              </UiButton>
             </div>
             <div class="row">
               <div class="row-text">
                 <p class="row-title">局内牌型高亮</p>
                 <p class="row-hint">{{ liveHandHint ? '两对及以上时高亮自己的 HUD 手牌' : '局内牌型高亮已关闭' }}</p>
               </div>
-              <button
-                type="button"
+              <UiButton
                 class="toggle"
                 :class="{ on: liveHandHint }"
                 :aria-pressed="liveHandHint"
                 @click="emit('toggle-live-hand-hint', !liveHandHint)"
               >
                 {{ liveHandHint ? '开' : '关' }}
-              </button>
+              </UiButton>
             </div>
             <div class="row">
               <div class="row-text">
                 <p class="row-title">进桌自动开麦</p>
                 <p class="row-hint">{{ voiceAutoJoin ? '进入牌桌自动连语音' : '需要手动点语音按钮' }}</p>
               </div>
-              <button
-                type="button"
+              <UiButton
                 class="toggle"
                 :class="{ on: voiceAutoJoin }"
                 :aria-pressed="voiceAutoJoin"
                 @click="emit('toggle-voice-auto-join', !voiceAutoJoin)"
               >
                 {{ voiceAutoJoin ? '开' : '关' }}
-              </button>
+              </UiButton>
             </div>
           </div>
         </section>
@@ -588,7 +580,9 @@ h2 {
 }
 
 .toggle:disabled,
-.mode:disabled {
+.mode:disabled,
+.toggle.is-disabled,
+.mode.is-disabled {
   opacity: 0.45;
 }
 

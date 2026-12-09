@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { PRESET_AVATARS, playerThumbUrl } from '../../shared/avatars.js'
+import UiButton from './UiButton.vue'
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -46,9 +47,9 @@ function confirmPreset() {
     <section class="picker" role="dialog" aria-modal="true" :aria-label="title">
       <header class="picker-head">
         <h2>{{ title }}</h2>
-        <button type="button" class="ghost close icon-close" aria-label="关闭角色选择" title="关闭" @click="emit('close')">
+        <UiButton class="ghost close icon-close" aria-label="关闭角色选择" title="关闭" @click="emit('close')">
           <span class="close-icon" aria-hidden="true"></span>
-        </button>
+        </UiButton>
       </header>
 
       <div class="preset-grid">
@@ -73,9 +74,9 @@ function confirmPreset() {
       </div>
 
       <footer class="picker-foot">
-        <button type="button" class="primary confirm" :disabled="!selected" @click="confirmPreset">
+        <UiButton class="primary confirm" :disabled="!selected" @click="confirmPreset">
           就选它
-        </button>
+        </UiButton>
       </footer>
     </section>
   </div>
@@ -147,7 +148,7 @@ function confirmPreset() {
   touch-action: pan-y;
 }
 
-/* Not a <button> — avoids global mobile button min-height / flex centering. */
+/* Not a <UiButton> — avoids global mobile button min-height / flex centering. */
 .preset {
   position: relative;
   box-sizing: border-box;

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { RED_SUITS, SUIT_SYMBOLS } from '../../shared/cards.js'
+import UiButton from './UiButton.vue'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -109,22 +110,22 @@ const terms = [
 <template>
   <Teleport to="body">
     <div v-if="open" class="rules-root">
-    <button type="button" class="rules-scrim" aria-label="关闭玩法介绍" @click="emit('close')" />
+    <UiButton class="rules-scrim" aria-label="关闭玩法介绍" @click="emit('close')" />
     <section class="rules-card" role="dialog" aria-modal="true" aria-label="玩法介绍">
       <header class="rules-head">
         <div>
           <p class="rules-eyebrow">玩法介绍</p>
           <h2>德州扑克 · {{ shortDeck ? '短牌 6+' : '长牌 52' }}</h2>
         </div>
-        <button type="button" class="rules-close" aria-label="关闭" title="关闭" @click="emit('close')">
+        <UiButton class="rules-close" aria-label="关闭" title="关闭" @click="emit('close')">
           ×
-        </button>
+        </UiButton>
       </header>
 
       <nav class="rules-tabs" aria-label="玩法介绍分页">
-        <button type="button" :class="{ on: tab === 'play' }" @click="tab = 'play'">怎么玩</button>
-        <button type="button" :class="{ on: tab === 'ranks' }" @click="tab = 'ranks'">牌型大小</button>
-        <button type="button" :class="{ on: tab === 'terms' }" @click="tab = 'terms'">专业术语</button>
+        <UiButton :class="{ on: tab === 'play' }" @click="tab = 'play'">怎么玩</UiButton>
+        <UiButton :class="{ on: tab === 'ranks' }" @click="tab = 'ranks'">牌型大小</UiButton>
+        <UiButton :class="{ on: tab === 'terms' }" @click="tab = 'terms'">专业术语</UiButton>
       </nav>
 
       <div class="rules-body">
@@ -249,7 +250,7 @@ const terms = [
   border-bottom: 1px solid var(--line);
 }
 
-.rules-tabs button {
+.rules-tabs .ui-btn {
   padding: 5px 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -260,7 +261,7 @@ const terms = [
   cursor: pointer;
 }
 
-.rules-tabs button.on {
+.rules-tabs .ui-btn.on {
   border-color: var(--gold);
   background: rgba(232, 196, 106, 0.14);
   color: var(--gold);

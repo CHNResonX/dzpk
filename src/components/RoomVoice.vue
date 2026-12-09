@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoomStore } from '../stores/room.js'
+import UiButton from './UiButton.vue'
 
 const store = useRoomStore()
 const props = defineProps({
@@ -849,8 +850,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="room-voice" :class="{ 'is-live': joined, 'is-muted': muted }">
-    <button
-      type="button"
+    <UiButton
       class="voice-button speaker-button"
       :class="{ active: joined }"
       :disabled="!joined && !canConnect"
@@ -860,18 +860,18 @@ onBeforeUnmount(() => {
       @click="connectVoice"
     >
       <img src="/svgs/laba.svg" alt="" />
-    </button>
-    <button type="button" class="voice-button mic-button" :class="{ active: joined && !muted }" :disabled="!joined" :aria-pressed="joined && !muted" :title="joined ? (muted ? '开启麦克风' : '关闭麦克风') : '先连接语音'" @click="toggleMicrophone">
+    </UiButton>
+    <UiButton class="voice-button mic-button" :class="{ active: joined && !muted }" :disabled="!joined" :aria-pressed="joined && !muted" :title="joined ? (muted ? '开启麦克风' : '关闭麦克风') : '先连接语音'" @click="toggleMicrophone">
       <img src="/svgs/mai.svg" alt="" />
-    </button>
+    </UiButton>
     <div v-if="joined && reconnecting" class="voice-loading" role="status" aria-label="语音重连中">
       <span class="voice-spinner" aria-hidden="true"></span>
     </div>
     <div v-else-if="joined && peerRows.length" class="voice-list" aria-label="房间语音成员">
       <div v-for="peer in peerRows" :key="peer.id" class="voice-peer" :class="{ speaking: peer.speaking }">
-        <button type="button" class="peer-speaker" :class="{ muted: peer.muted, speaking: peer.speaking }" :aria-label="peer.muted ? `取消静音${peer.name}` : `静音${peer.name}`" @click="togglePeerMute(peer.id)">
+        <UiButton class="peer-speaker" :class="{ muted: peer.muted, speaking: peer.speaking }" :aria-label="peer.muted ? `取消静音${peer.name}` : `静音${peer.name}`" @click="togglePeerMute(peer.id)">
           <img src="/svgs/laba.svg" alt="" />
-        </button>
+        </UiButton>
         <span>{{ peer.name }}</span>
       </div>
     </div>
@@ -914,7 +914,7 @@ onBeforeUnmount(() => {
 .voice-button img { width: 19px; height: 19px; object-fit: contain; filter: brightness(0) invert(1); }
 .voice-button.active { border-color: #7acb98; }
 .mic-button:not(.active) img { opacity: .72; }
-.voice-button:disabled { filter: brightness(.72); }
+.voice-button.is-disabled { filter: brightness(.72); }
 .voice-button:active { transform: none; }
 
 /* 语音重连中：列表隐藏，只在按钮宽度内居中显示圆形加载动画。 */

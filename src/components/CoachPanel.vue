@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { formatCard } from '../../shared/cards.js'
 import { formatChipValue } from '../../shared/chips.js'
+import UiButton from './UiButton.vue'
 import {
   currentHandName,
   estimateEquity,
@@ -91,9 +92,9 @@ const pct = (x) => `${Math.round(x * 100)}%`
 
 <template>
   <aside class="coach" :class="{ collapsed: !open }">
-    <button type="button" class="head" @click="toggle">
+    <UiButton class="head" @click="toggle">
       练习提示 <span class="chev">{{ open ? '收起' : '展开' }}</span>
-    </button>
+    </UiButton>
     <template v-if="open">
       <dl>
         <dt>{{ board.length ? '当前牌型' : '起手牌' }}</dt>
