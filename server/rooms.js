@@ -56,6 +56,40 @@ const NEXT_HAND_MS = { idle: HAND_PACE.betweenHandsMs }
 const FOLD_RESULT_HOLD_MS = 3200
 const AWAY_ACTION_MS = HAND_PACE.awayActMs
 const HEARTBEAT_MS = 30 * 1000
+/** 语音心跳超时：客户端每 8 秒上报一次，连续约 7 次没上报才判掉麦。 */
+const VOICE_TIMEOUT_MS = 60 * 1000
+const VOICE_SWEEP_MS = 15 * 1000
+
+/**
+ * 运维可配的 TURN/STUN 列表，随 `hello` 下发给客户端。
+ * - ICE_SERVERS：完整 JSON（RTCIceServer[]），优先；
+ * - TURN_URL / TURN_USERNAME / TURN_PASSWORD：快速配一个 TURN（多个地址用逗号分隔）。
+ * 对称 NAT / 移动网络下只有 STUN 时容易连不上，补 TURN 最有效。
+ */
+const VOICE_ICE_SERVERS = (() => {
+  const servers = []
+  const raw = String(process.env.ICE_SERVERS || '').trim()
+  if (raw) {
+    try {
+      const list = JSON.parse(raw)
+      if (Array.isArray(list)) servers.push(...list.filter((item) => item?.urls))
+    } catch (error) {
+      console.error('[dzpk] ICE_SERVERS 不是合法 JSON，已忽略', error)
+    }
+  }
+  const urls = String(process.env.TURN_URL || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  if (urls.length) {
+    servers.push({
+      urls,
+      username: process.env.TURN_USERNAME || '',
+      credential: process.env.TURN_PASSWORD || '',
+    })
+  }
+  return servers
+})()
 const NAME_MAX_LENGTH = 12
 const MAX_WS_MESSAGE_HARD_KB = 256
 
@@ -298,6 +332,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       socket.ping()
     }
   }, HEARTBEAT_MS)
+  const voiceSweep = setInterval(() => sweepVoiceHeartbeats(Date.now()), VOICE_SWEEP_MS)
 
   /** userId → { userId, name, socket, at } — logged-in clients (lobby/table). */
   const presenceByUser = new Map()
@@ -346,7 +381,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       socket.isAlive = true
     })
 
-    send(socket, { type: 'hello', shareUrls: getShareUrls(request) })
+    send(socket, { type: 'hello', shareUrls: getShareUrls(request), iceServers: VOICE_ICE_SERVERS })
 
     // Run one message at a time. Overlapping presence + join was wiping session:
     // presence started with session=null and finished after join, writing null back.
@@ -695,12 +730,22 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     switch (message.type) {
       case 'voiceJoin': {
         if (player.bot) return session
-        const peers = [...room.players.values()]
-          .filter((peer) => peer.id !== player.id && peer.connected && peer.voiceOn && !peer.bot)
-          .map((peer) => ({ id: peer.id, name: peer.name }))
         player.voiceOn = true
-        send(socket, { type: 'voiceRoster', peers })
+        player.voiceAt = Date.now()
+        send(socket, { type: 'voiceRoster', peers: voiceRosterFor(room, player) })
+        // 重连后也广播一次，让对方重新发起协商，尽快恢复通话。
         broadcastVoicePeer(room, player, true)
+        return session
+      }
+      case 'voicePing': {
+        if (player.bot) return session
+        player.voiceAt = Date.now()
+        // 心跳回包顺带带上当前麦上名单，客户端据此自愈（漏掉的补连、已走的断开）。
+        send(socket, {
+          type: 'voicePong',
+          self: Boolean(player.voiceOn),
+          peers: player.voiceOn ? voiceRosterFor(room, player) : [],
+        })
         return session
       }
       case 'voiceLeave':
@@ -1998,6 +2043,23 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     scheduleAdminNotify()
   }
 
+  function voiceRosterFor(room, player) {
+    return [...room.players.values()]
+      .filter((peer) => peer.id !== player.id && peer.connected && peer.voiceOn && !peer.bot)
+      .map((peer) => ({ id: peer.id, name: peer.name }))
+  }
+
+  /** 清掉长时间没有语音心跳的玩家，避免名单里留下听不到的“僵尸麦”。 */
+  function sweepVoiceHeartbeats(now) {
+    for (const room of rooms.values()) {
+      for (const player of room.players.values()) {
+        if (!player.voiceOn) continue
+        if (now - (player.voiceAt || 0) <= VOICE_TIMEOUT_MS) continue
+        setVoiceActive(room, player, false)
+      }
+    }
+  }
+
   function broadcastVoicePeer(room, player, joined) {
     const message = {
       type: 'voicePeer',
@@ -2014,6 +2076,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
     const next = Boolean(active)
     if (Boolean(player.voiceOn) === next) return
     player.voiceOn = next
+    player.voiceAt = next ? Date.now() : 0
     if (!next) broadcastVoicePeer(room, player, false)
   }
 
@@ -2037,6 +2100,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
           (!candidate.sdpMid || String(candidate.sdpMid).length <= 128),
       )
     }
+    // 客户端检测到链路异常时，请固定 offer 方重发带 ICE 重启的协商。
+    if (signal.type === 'restart') return true
     return false
   }
 
@@ -2343,6 +2408,7 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
 
   function close() {
     clearInterval(heartbeat)
+    clearInterval(voiceSweep)
     clearTimeout(adminNotifyTimer)
     adminNotifyTimer = null
     adminSockets.clear()

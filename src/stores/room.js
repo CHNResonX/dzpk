@@ -83,6 +83,8 @@ export const useRoomStore = defineStore('room', () => {
   const chipPlayEvent = shallowRef(null)
   /** Ephemeral WebRTC voice-room events from the room signaling socket. */
   const voiceEvent = shallowRef(null)
+  /** TURN/STUN list from the room server (`hello.iceServers`), empty when unset. */
+  const iceServers = ref([])
 
   const PRESENCE_MS = 25000
 
@@ -140,6 +142,7 @@ export const useRoomStore = defineStore('room', () => {
     switch (message.type) {
       case 'hello':
         shareUrls.value = message.shareUrls ?? []
+        if (Array.isArray(message.iceServers)) iceServers.value = message.iceServers
         if (wantPresence) announcePresence()
         break
       case 'joined':
@@ -198,6 +201,7 @@ export const useRoomStore = defineStore('room', () => {
         }
         break
       case 'voiceRoster':
+      case 'voicePong':
       case 'voicePeer':
       case 'voiceSignal':
         voiceEvent.value = { ...message, _seq: ++voiceEventSeq }
@@ -558,6 +562,7 @@ export const useRoomStore = defineStore('room', () => {
     linkHint,
     chipPlayEvent,
     voiceEvent,
+    iceServers,
     mySeat,
     isHost,
     me,
@@ -597,6 +602,7 @@ export const useRoomStore = defineStore('room', () => {
     readyNextHand: () => send({ type: 'readyNextHand' }),
     joinVoice: () => send({ type: 'voiceJoin' }),
     leaveVoice: () => send({ type: 'voiceLeave' }),
+    keepVoiceAlive: () => send({ type: 'voicePing' }),
     sendVoiceSignal: (peerId, signal) => send({ type: 'voiceSignal', peerId, signal }),
   }
 })

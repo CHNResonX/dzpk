@@ -5,20 +5,132 @@ import { useRoomStore } from '../stores/room.js'
 const store = useRoomStore()
 const joined = ref(false)
 const muted = ref(false)
-const error = ref('')
-const playbackBlocked = ref(false)
+/** 语音链路正在自愈（重连 / 重新协商），UI 只显示旋转动画，不弹文字。 */
+const reconnecting = ref(false)
 const peerRows = ref([])
 const canConnect = computed(() => Boolean(store.roomCode) && store.connection === 'open')
 
-const ICE_SERVERS = [
+/** 所有语音异常只写控制台，界面上不提示文字（用户要求）。 */
+function voiceLog(level, message, detail) {
+  const log = console[level] ?? console.log
+  if (detail === undefined) log('[voice]', message)
+  else log('[voice]', message, detail)
+}
+
+function voiceSnapshot(peer) {
+  const connection = peer?.connection
+  if (!connection) return null
+  return {
+    id: peer.id,
+    name: peer.name,
+    connectionState: connection.connectionState,
+    iceConnectionState: connection.iceConnectionState,
+    iceGatheringState: connection.iceGatheringState,
+    signalingState: connection.signalingState,
+    restarts: peer.restarts,
+    rebuilds: peer.rebuilds,
+    inboundSilentMs: Date.now() - peer.lastInboundAt,
+  }
+}
+
+/** 语音心跳：定时上报「我还在麦上」，并顺带拉最新成员表。 */
+const VOICE_PING_MS = 8000
+/** 本端巡检：连接状态 + 媒体流健康度。 */
+const POLL_MS = 800
+const CONNECT_TIMEOUT_MS = 12000
+/** 对方在说话时理论上一直有 RTP；超过这个时间完全收不到包就认为链路僵死。 */
+const MEDIA_STALL_MS = 18000
+/** disconnected 属于可自愈状态，先给一段时间观察。 */
+const DISCONNECT_GRACE_MS = 4000
+const RESTART_COOLDOWN_MS = 5000
+const MAX_RESTARTS = 4
+const MAX_REBUILDS = 3
+const SPEAKING_LEVEL = 0.035
+
+const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
 ]
 
+function readIceServers() {
+  try {
+    const raw = import.meta.env?.VITE_ICE_SERVERS
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed) && parsed.length) return parsed
+    }
+  } catch {
+    // 配置写错就退回默认 STUN，不影响通话
+  }
+  return DEFAULT_ICE_SERVERS
+}
+
+const LOCAL_ICE_SERVERS = readIceServers()
+
+/** 优先用房间服下发的 TURN/STUN（支持运维补 TURN），再叠加本地默认 STUN。 */
+function iceConfig() {
+  const fromServer = Array.isArray(store.iceServers) ? store.iceServers : []
+  const seen = new Set()
+  const iceServers = []
+  for (const server of [...LOCAL_ICE_SERVERS, ...fromServer]) {
+    if (!server?.urls) continue
+    const key = JSON.stringify(server)
+    if (seen.has(key)) continue
+    seen.add(key)
+    iceServers.push(server)
+  }
+  return { iceServers, iceCandidatePoolSize: 2 }
+}
+
 let localStream = null
 let lastEventSeq = 0
-let speakingTimer = null
+let pollTimer = null
+let pingTimer = null
+let unlistenPlayback = null
 const peers = new Map()
+
+function isOfferer(peerId) {
+  // 固定一方发 offer，避免双边同时协商产生 glare。
+  return store.playerId.localeCompare(peerId) < 0
+}
+
+/** 显示旋转动画并保持一小段时间，避免状态抖动导致动画一闪一闪。 */
+let reconnectingUntil = 0
+
+function markReconnecting(ms = 3000) {
+  reconnectingUntil = Math.max(reconnectingUntil, Date.now() + ms)
+  if (!reconnecting.value) reconnecting.value = true
+}
+
+function settleReconnecting(now) {
+  if (!reconnecting.value) return
+  if (now < reconnectingUntil) return
+  const healthy =
+    joined.value &&
+    store.connection === 'open' &&
+    [...peers.values()].every((peer) => peer.connection.connectionState === 'connected')
+  if (healthy) {
+    reconnecting.value = false
+    reconnectingUntil = 0
+  }
+}
+
+function showError(message, detail) {
+  // 需要玩家手动处理的问题（麦克风被拒等）不显示转圈，只落控制台。
+  voiceLog('error', message, detail)
+}
+
+function showNotice(message, detail) {
+  voiceLog('warn', message, detail)
+  markReconnecting()
+}
+
+function clearAlerts() {
+  // 错误现在只落控制台，这里仅重置动画状态。
+  reconnecting.value = false
+  reconnectingUntil = 0
+}
 
 function syncPeerCount() {
   peerRows.value = [...peers.values()].map((peer) => ({
@@ -29,28 +141,47 @@ function syncPeerCount() {
   }))
 }
 
-async function syncSpeaking() {
-  for (const peer of peers.values()) {
-    try {
-      const stats = await peer.connection.getStats()
-      const report = [...stats.values()].find((item) =>
-        item.type === 'inbound-rtp' && (item.kind === 'audio' || item.mediaType === 'audio'),
-      )
-      const now = performance.now()
-      const energy = report?.totalAudioEnergy
-      const duration = report?.totalSamplesDuration
-      const delta = energy != null && peer.lastEnergy != null ? energy - peer.lastEnergy : 0
-      const elapsed = duration != null && peer.lastDuration != null ? duration - peer.lastDuration : 0
-      const level = report?.audioLevel ?? (elapsed > 0 ? Math.sqrt(Math.max(0, delta / elapsed)) : 0)
-      peer.speaking = !peer.muted && level > 0.035 && now - (peer.lastSpeechAt || 0) < 900
-      if (level > 0.035) peer.lastSpeechAt = now
-      if (energy != null) peer.lastEnergy = energy
-      if (duration != null) peer.lastDuration = duration
-    } catch {
-      peer.speaking = false
+function tryPlayAudio(peer) {
+  const audio = peer?.audio
+  if (!audio?.srcObject) return
+  const playing = audio.play?.()
+  if (!playing?.then) return
+  playing
+    .then(() => {
+      peer.playbackBlocked = false
+    })
+    .catch(() => {
+      peer.playbackBlocked = true
+      voiceLog('warn', '远端音频被浏览器拦截，点一下页面后会自动补播放', voiceSnapshot(peer))
+      armPlaybackUnlock()
+    })
+}
+
+/** 浏览器自动播放策略会拦截远端音频，等玩家第一次操作时补一次播放。 */
+function armPlaybackUnlock() {
+  if (unlistenPlayback || typeof document === 'undefined') return
+  const retry = () => {
+    let blocked = false
+    for (const peer of peers.values()) {
+      if (!peer.audio?.srcObject) continue
+      try {
+        const playing = peer.audio.play?.()
+        if (playing?.catch) playing.catch(() => (blocked = true))
+        else peer.playbackBlocked = false
+      } catch {
+        blocked = true
+      }
+    }
+    if (!blocked) {
+      unlistenPlayback?.()
+      unlistenPlayback = null
     }
   }
-  syncPeerCount()
+  const events = ['pointerdown', 'keydown', 'touchstart']
+  for (const name of events) document.addEventListener(name, retry, true)
+  unlistenPlayback = () => {
+    for (const name of events) document.removeEventListener(name, retry, true)
+  }
 }
 
 function togglePeerMute(peerId) {
@@ -68,7 +199,11 @@ function closePeer(peerId) {
   peer.connection.ontrack = null
   peer.connection.onicecandidate = null
   peer.connection.onconnectionstatechange = null
-  peer.connection.close()
+  try {
+    peer.connection.close()
+  } catch {
+    // ignore
+  }
   peer.audio?.pause()
   if (peer.audio) {
     peer.audio.srcObject = null
@@ -82,12 +217,27 @@ function closePeers() {
   for (const peerId of [...peers.keys()]) closePeer(peerId)
 }
 
+function stopLoops() {
+  clearInterval(pollTimer)
+  clearInterval(pingTimer)
+  pollTimer = null
+  pingTimer = null
+}
+
 function clearVoice(notifyServer = true) {
   if (joined.value && notifyServer && store.roomCode) store.leaveVoice()
+  stopLoops()
   joined.value = false
   muted.value = false
-  playbackBlocked.value = false
+  reconnecting.value = false
+  reconnectingUntil = 0
   closePeers()
+  try {
+    unlistenPlayback?.()
+  } catch {
+    // ignore
+  }
+  unlistenPlayback = null
   for (const track of localStream?.getTracks?.() ?? []) track.stop()
   localStream = null
 }
@@ -100,14 +250,34 @@ function createPeer(peerId, name = '') {
     return existing
   }
 
-  const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+  const connection = new RTCPeerConnection(iceConfig())
   const audio = document.createElement('audio')
   audio.autoplay = true
   audio.playsInline = true
   audio.setAttribute('aria-hidden', 'true')
   audio.style.display = 'none'
   document.body.append(audio)
-  const peer = { id: peerId, name, connection, audio, pendingCandidates: [], muted: false, speaking: false }
+
+  const now = Date.now()
+  const peer = {
+    id: peerId,
+    name,
+    connection,
+    audio,
+    pendingCandidates: [],
+    muted: false,
+    speaking: false,
+    createdAt: now,
+    lastOfferAt: 0,
+    lastInboundBytes: 0,
+    lastInboundAt: now,
+    healthySince: 0,
+    disconnectedAt: 0,
+    restartAt: 0,
+    restarts: 0,
+    rebuilds: 0,
+    offering: null,
+  }
   peers.set(peerId, peer)
   syncPeerCount()
 
@@ -122,91 +292,359 @@ function createPeer(peerId, name = '') {
       })
     }
   }
-  connection.ontrack = ({ streams }) => {
-    if (!streams?.[0]) return
-    audio.srcObject = streams[0]
-    audio.play().then(() => {
-      playbackBlocked.value = false
-    }).catch(() => {
-      playbackBlocked.value = true
-    })
+  connection.ontrack = ({ streams, track }) => {
+    if (streams?.[0]) audio.srcObject = streams[0]
+    else if (track) {
+      const stream = audio.srcObject instanceof MediaStream ? audio.srcObject : new MediaStream()
+      stream.addTrack(track)
+      audio.srcObject = stream
+    }
+    tryPlayAudio(peer)
   }
   connection.onconnectionstatechange = () => {
-    if (connection.connectionState === 'failed') {
-      error.value = '语音连接失败，请检查网络后重试'
-      closePeer(peerId)
+    const state = connection.connectionState
+    if (state === 'connected') {
+      peer.disconnectedAt = 0
+      peer.lastInboundAt = Date.now()
     }
   }
   return peer
 }
 
-async function offerPeer(peerId, name) {
-  const peer = createPeer(peerId, name)
-  if (!peer || store.playerId.localeCompare(peerId) >= 0) return
-  if (peer.connection.signalingState !== 'stable') return
-  try {
-    const offer = await peer.connection.createOffer()
-    await peer.connection.setLocalDescription(offer)
-    store.sendVoiceSignal(peerId, {
-      type: 'description',
-      description: peer.connection.localDescription,
-    })
-  } catch {
-    error.value = '无法建立语音连接，请重试'
+function sendOffer(peer, { iceRestart = false } = {}) {
+  if (!peer) return Promise.resolve()
+  if (peer.offering) return peer.offering
+  const connection = peer.connection
+  peer.offering = (async () => {
+    try {
+      if (connection.signalingState === 'closed') return
+      if (connection.signalingState !== 'stable') {
+        try {
+          await connection.setLocalDescription({ type: 'rollback' })
+        } catch {
+          // 已经在 stable 就无需回滚
+        }
+        if (connection.signalingState !== 'stable') return
+      }
+      const offer = await connection.createOffer({ iceRestart, offerToReceiveAudio: true })
+      await connection.setLocalDescription(offer)
+      peer.lastOfferAt = Date.now()
+      // 每轮协商重新计时，建连超时按最近一次 offer 算。
+      peer.createdAt = peer.lastOfferAt
+      store.sendVoiceSignal(peer.id, {
+        type: 'description',
+        description: connection.localDescription,
+      })
+    } catch (error) {
+      showNotice('创建 offer 失败', { ...voiceSnapshot(peer), error: String(error) })
+    } finally {
+      peer.offering = null
+    }
+  })()
+  return peer.offering
+}
+
+/** 重建整条 PeerConnection，用于反复失败后的最后一档修复。 */
+function rebuildPeer(peer) {
+  const { id, name } = peer
+  const rebuilds = (peer.rebuilds || 0) + 1
+  if (rebuilds > MAX_REBUILDS) {
+    showError('语音连接多次重建仍失败，请断开后重新连接', voiceSnapshot(peer))
+    closePeer(id)
+    return
+  }
+  showNotice(`重建语音连接（第 ${rebuilds} 次）`, voiceSnapshot(peer))
+  markReconnecting(6000)
+  closePeer(id)
+  const next = createPeer(id, name)
+  if (!next) return
+  next.rebuilds = rebuilds
+  if (isOfferer(id)) void sendOffer(next, { iceRestart: true })
+  else store.sendVoiceSignal(id, { type: 'restart' })
+}
+
+function restartPeer(peer, reason = '') {
+  const now = Date.now()
+  if (now - peer.restartAt < RESTART_COOLDOWN_MS) return
+  peer.restartAt = now
+  peer.restarts += 1
+  markReconnecting(6000)
+  voiceLog('warn', `语音重新协商（${reason || 'unknown'}）`, voiceSnapshot(peer))
+  if (peer.restarts > MAX_RESTARTS) {
+    rebuildPeer(peer)
+    return
+  }
+  if (isOfferer(peer.id)) void sendOffer(peer, { iceRestart: true })
+  else {
+    peer.createdAt = now
+    store.sendVoiceSignal(peer.id, { type: 'restart' })
   }
 }
 
 async function acceptSignal(peerId, signal) {
-  const peer = createPeer(peerId)
-  if (!peer || !signal) return
+  if (!signal) return
+  let peer = peers.get(peerId)
+  if (!peer) {
+    if (signal.type === 'candidate') return
+    peer = createPeer(peerId)
+  }
+  if (!peer) return
   const connection = peer.connection
+
   try {
     if (signal.type === 'candidate') {
       if (connection.remoteDescription) await connection.addIceCandidate(signal.candidate)
-      else peer.pendingCandidates.push(signal.candidate)
+      else if (peer.pendingCandidates.length < 200) peer.pendingCandidates.push(signal.candidate)
       return
     }
-    const description = signal.description
-    if (signal.type !== 'description' || !description) return
-    await connection.setRemoteDescription(description)
-    for (const candidate of peer.pendingCandidates.splice(0)) {
-      await connection.addIceCandidate(candidate)
+
+    if (signal.type === 'restart') {
+      // 只有固定 offer 方负责重发 offer，避免双方同时协商。
+      if (!isOfferer(peerId)) return
+      if (Date.now() - peer.lastOfferAt < 8000) return
+      peer.restartAt = 0
+      await sendOffer(peer, { iceRestart: true })
+      return
     }
+
+    if (signal.type !== 'description' || !signal.description) return
+    const description = signal.description
+
     if (description.type === 'offer') {
+      if (connection.signalingState !== 'stable') {
+        try {
+          await connection.setLocalDescription({ type: 'rollback' })
+        } catch {
+          // 无法回滚就让下面的 setRemoteDescription 自己报错
+        }
+      }
+      await connection.setRemoteDescription(description)
+      peer.createdAt = Date.now()
+      for (const candidate of peer.pendingCandidates.splice(0)) {
+        try {
+          await connection.addIceCandidate(candidate)
+        } catch {
+          // 过期候选直接丢弃
+        }
+      }
       const answer = await connection.createAnswer()
       await connection.setLocalDescription(answer)
       store.sendVoiceSignal(peerId, {
         type: 'description',
         description: connection.localDescription,
       })
+      return
     }
-  } catch {
-    error.value = '语音连接协商失败，请退出后重新开麦'
+
+    if (description.type === 'answer') {
+      if (connection.signalingState !== 'have-local-offer') return
+      await connection.setRemoteDescription(description)
+      for (const candidate of peer.pendingCandidates.splice(0)) {
+        try {
+          await connection.addIceCandidate(candidate)
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch (error) {
+    showNotice('语音信令处理失败', {
+      peerId,
+      type: signal?.type,
+      descriptionType: signal?.description?.type,
+      signalingState: connection.signalingState,
+      error: String(error),
+    })
   }
+}
+
+function ensurePeer(peerId, name) {
+  const existing = peers.get(peerId)
+  if (existing) {
+    if (name) existing.name = name
+    return existing
+  }
+  const peer = createPeer(peerId, name)
+  if (peer && isOfferer(peerId)) void sendOffer(peer)
+  return peer
+}
+
+function applyRoster(list) {
+  const ids = new Set()
+  for (const item of Array.isArray(list) ? list : []) {
+    if (!item?.id || item.id === store.playerId) continue
+    ids.add(item.id)
+    ensurePeer(item.id, item.name)
+  }
+  for (const peerId of [...peers.keys()]) if (!ids.has(peerId)) closePeer(peerId)
 }
 
 function handleVoiceEvent(event) {
   if (!joined.value || !event || event._seq === lastEventSeq) return
   lastEventSeq = event._seq
   if (event.type === 'voiceRoster') {
-    const list = Array.isArray(event.peers) ? event.peers : []
-    const currentIds = new Set(list.map((peer) => peer.id))
-    for (const peerId of peers.keys()) if (!currentIds.has(peerId)) closePeer(peerId)
-    for (const peer of list) offerPeer(peer.id, peer.name)
+    applyRoster(event.peers)
+  } else if (event.type === 'voicePong') {
+    if (!event.self) {
+      // 房间服已经把我们判为掉麦，重新上报一次。
+      showNotice('房间服判定本端已掉麦，重新上报语音')
+      store.joinVoice()
+      return
+    }
+    applyRoster(event.peers)
   } else if (event.type === 'voicePeer' && event.peer?.id) {
-    if (event.joined) offerPeer(event.peer.id, event.peer.name)
+    if (event.joined) ensurePeer(event.peer.id, event.peer.name)
     else closePeer(event.peer.id)
   } else if (event.type === 'voiceSignal' && event.peerId) {
-    acceptSignal(event.peerId, event.signal)
+    void acceptSignal(event.peerId, event.signal)
   }
 }
 
+function sendPing() {
+  if (!joined.value) return
+  if (store.connection !== 'open') return
+  store.keepVoiceAlive()
+}
+
+/** 诊断用：控制台执行 window.__dzpkVoice() 可看当前语音链路快照。 */
+function logVoiceStatus() {
+  const list = [...peers.values()].map(voiceSnapshot)
+  voiceLog('info', `语音状态（${joined.value ? '在麦上' : '未开麦'}）`, {
+    signaling: store.connection,
+    reconnecting: reconnecting.value,
+    muted: muted.value,
+    peers: list,
+  })
+  return list
+}
+
+if (typeof window !== 'undefined') window.__dzpkVoice = logVoiceStatus
+
+/** 切回前台立刻补一次心跳 + 巡检，后台节流造成的漏检尽快恢复。 */
+function handleVisible() {
+  if (!joined.value) return
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+  sendPing()
+  void pollPeers()
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', handleVisible)
+  window.addEventListener('online', handleVisible)
+}
+
+function checkConnection(peer, now) {
+  const state = peer.connection.connectionState
+  if (state === 'connected') {
+    peer.disconnectedAt = 0
+    return true
+  }
+  if (state === 'failed') {
+    restartPeer(peer, 'failed')
+    return false
+  }
+  if (state === 'disconnected') {
+    if (!peer.disconnectedAt) peer.disconnectedAt = now
+    if (now - peer.disconnectedAt > DISCONNECT_GRACE_MS) restartPeer(peer, 'disconnected')
+    return false
+  }
+  // 非 offer 方如果还没收到过 offer，说明对方没发起协商，早点催一次；已经收到 offer 就按正常建连时间等。
+  const waitingForOffer = !peer.connection.remoteDescription
+  const timeout = waitingForOffer ? 6000 : CONNECT_TIMEOUT_MS
+  if (now - peer.createdAt > timeout) restartPeer(peer, 'timeout')
+  return false
+}
+
+let polling = false
+
+async function pollPeers() {
+  if (polling || !joined.value) return
+  polling = true
+  try {
+    await runPeerPoll()
+  } finally {
+    polling = false
+  }
+}
+
+async function runPeerPoll() {
+  const now = Date.now()
+  let changed = false
+  // 信令断开或任意一条语音连接未连通时，界面只显示旋转动画。
+  const unstable = [...peers.values()].some(
+    (peer) => peer.connection.connectionState !== 'connected',
+  )
+  if (store.connection !== 'open' || unstable) markReconnecting(1500)
+  for (const peer of [...peers.values()]) {
+    if (peer.connection.connectionState === 'closed') {
+      closePeer(peer.id)
+      continue
+    }
+    if (!checkConnection(peer, now)) continue
+    if (typeof document !== 'undefined' && document.hidden) continue
+
+    let stats
+    try {
+      stats = await peer.connection.getStats()
+    } catch {
+      continue
+    }
+
+    let bytes = peer.lastInboundBytes
+    let energy = null
+    let duration = null
+    let level = null
+    stats.forEach((report) => {
+      if (report.type !== 'inbound-rtp') return
+      if (report.kind !== 'audio' && report.mediaType !== 'audio') return
+      if (report.bytesReceived != null) bytes = Number(report.bytesReceived)
+      if (report.totalAudioEnergy != null) energy = report.totalAudioEnergy
+      if (report.totalSamplesDuration != null) duration = report.totalSamplesDuration
+      if (report.audioLevel != null) level = report.audioLevel
+    })
+
+    // 媒体流心跳：只要能持续收到 RTP，就认为链路活着（静音时也有静音包）。
+    const mediaChanged = bytes !== peer.lastInboundBytes
+    if (mediaChanged) {
+      peer.lastInboundBytes = bytes
+      peer.lastInboundAt = now
+      if (!peer.healthySince) peer.healthySince = now
+      if (peer.restarts && now - peer.healthySince > 15000) {
+        peer.restarts = 0
+        peer.rebuilds = 0
+      }
+    } else {
+      peer.healthySince = 0
+      if (now - peer.lastInboundAt > MEDIA_STALL_MS) {
+        restartPeer(peer, 'media-stall')
+        continue
+      }
+    }
+
+    const delta = energy != null && peer.lastEnergy != null ? energy - peer.lastEnergy : 0
+    const elapsed = duration != null && peer.lastDuration != null ? duration - peer.lastDuration : 0
+    const audioLevel = level ?? (elapsed > 0 ? Math.sqrt(Math.max(0, delta / elapsed)) : 0)
+    if (energy != null) peer.lastEnergy = energy
+    if (duration != null) peer.lastDuration = duration
+
+    const speaking =
+      !peer.muted && audioLevel > SPEAKING_LEVEL && now - (peer.lastSpeechAt || 0) < 900
+    if (audioLevel > SPEAKING_LEVEL) peer.lastSpeechAt = now
+    if (peer.speaking !== speaking) {
+      peer.speaking = speaking
+      changed = true
+    }
+  }
+  if (changed) syncPeerCount()
+  settleReconnecting(now)
+}
+
 async function connectVoice() {
-  error.value = ''
+  clearAlerts()
   if (!joined.value) {
     if (!canConnect.value) return
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
-      error.value = '当前浏览器不支持语音通话'
+      showError('当前浏览器不支持语音通话')
       return
     }
     try {
@@ -217,8 +655,13 @@ async function connectVoice() {
       joined.value = true
       muted.value = false
       store.joinVoice()
+      sendPing()
+      markReconnecting(4000)
     } catch (cause) {
-      error.value = cause?.name === 'NotAllowedError' ? '请允许浏览器使用麦克风' : '无法开启麦克风'
+      showError('麦克风开启失败', {
+        name: cause?.name,
+        message: cause?.message,
+      })
     }
     return
   }
@@ -233,17 +676,27 @@ function toggleMicrophone() {
 }
 
 watch(() => store.voiceEvent, handleVoiceEvent)
+
 watch(
   () => store.connection,
   (connection, previous) => {
-    if (connection === 'open' && previous && previous !== 'open' && joined.value) {
-      closePeers()
-      store.joinVoice()
-    } else if (connection !== 'open' && joined.value) {
-      closePeers()
+    if (!joined.value) return
+    if (connection === 'open') {
+      if (previous && previous !== 'open') {
+        // 信令重连后旧连接全部作废，重新拉一次成员表。
+        voiceLog('info', '牌桌信令已恢复，重建语音连接')
+        closePeers()
+        store.joinVoice()
+        sendPing()
+      }
+      return
     }
+    markReconnecting(4000)
+    voiceLog('warn', '牌桌信令断开，语音等待重连', { connection })
+    closePeers()
   },
 )
+
 watch(
   () => store.roomCode,
   (code) => {
@@ -252,33 +705,52 @@ watch(
 )
 
 watch(joined, (active) => {
-  clearInterval(speakingTimer)
-  speakingTimer = active ? setInterval(syncSpeaking, 500) : null
+  stopLoops()
+  if (!active) return
+  pollTimer = setInterval(() => {
+    void pollPeers()
+  }, POLL_MS)
+  pingTimer = setInterval(sendPing, VOICE_PING_MS)
+  void pollPeers()
 })
 
 onBeforeUnmount(() => {
-  clearInterval(speakingTimer)
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisible)
+    window.removeEventListener('online', handleVisible)
+  }
   clearVoice()
 })
 </script>
 
 <template>
   <div class="room-voice" :class="{ 'is-live': joined, 'is-muted': muted }">
-    <button type="button" class="voice-button speaker-button" :class="{ active: joined }" :disabled="!joined && !canConnect" :aria-pressed="joined" :title="error || (joined ? '断开语音' : '连接语音')" @click="connectVoice">
+    <button
+      type="button"
+      class="voice-button speaker-button"
+      :class="{ active: joined }"
+      :disabled="!joined && !canConnect"
+      :aria-pressed="joined"
+      :aria-busy="reconnecting"
+      :title="reconnecting ? '语音重连中…' : joined ? '断开语音' : '连接语音'"
+      @click="connectVoice"
+    >
       <img src="/svgs/laba.svg" alt="" />
     </button>
     <button type="button" class="voice-button mic-button" :class="{ active: joined && !muted }" :disabled="!joined" :aria-pressed="joined && !muted" :title="joined ? (muted ? '开启麦克风' : '关闭麦克风') : '先连接语音'" @click="toggleMicrophone">
       <img src="/svgs/mai.svg" alt="" />
     </button>
-    <div v-if="joined && peerRows.length" class="voice-list" aria-label="房间语音成员">
+    <div v-if="joined && (peerRows.length || reconnecting)" class="voice-list" aria-label="房间语音成员">
       <div v-for="peer in peerRows" :key="peer.id" class="voice-peer" :class="{ speaking: peer.speaking }">
         <button type="button" class="peer-speaker" :class="{ muted: peer.muted, speaking: peer.speaking }" :aria-label="peer.muted ? `取消静音${peer.name}` : `静音${peer.name}`" @click="togglePeerMute(peer.id)">
           <img src="/svgs/laba.svg" alt="" />
         </button>
         <span>{{ peer.name }}</span>
       </div>
+      <div v-if="reconnecting" class="voice-peer voice-loading" role="status" aria-label="语音重连中">
+        <span class="voice-spinner" aria-hidden="true"></span>
+      </div>
     </div>
-    <span v-if="error || playbackBlocked" class="voice-error" role="status">{{ error || '声音被拦截，请重新连接语音' }}</span>
   </div>
 </template>
 
@@ -294,6 +766,7 @@ onBeforeUnmount(() => {
 }
 
 .voice-button {
+  position: relative;
   display: grid;
   place-items: center;
   box-sizing: border-box;
@@ -320,6 +793,31 @@ onBeforeUnmount(() => {
 .voice-button:disabled { filter: brightness(.72); }
 .voice-button:active { transform: none; }
 
+/* 语音重连中：连麦列表末尾的圆形加载动画。 */
+.voice-loading {
+  justify-content: flex-end;
+  width: 100%;
+  min-height: 16px;
+}
+.voice-spinner {
+  display: block;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  border-top-color: #ffd479;
+  animation: voice-spin 0.9s linear infinite;
+  pointer-events: none;
+}
+@keyframes voice-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-spinner { animation-duration: 2.4s; }
+}
+
 .voice-list {
   display: grid;
   justify-items: end;
@@ -333,22 +831,6 @@ onBeforeUnmount(() => {
 .peer-speaker img { width: 15px; height: 15px; object-fit: contain; filter: brightness(0) invert(1); }
 .peer-speaker.muted img { filter: brightness(0) saturate(100%) invert(22%) sepia(85%) saturate(4400%) hue-rotate(340deg) brightness(95%); }
 .peer-speaker.speaking img { filter: brightness(0) saturate(100%) invert(76%) sepia(29%) saturate(726%) hue-rotate(85deg) brightness(96%); }
-
-.room-voice .voice-error {
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
-  z-index: 5;
-  width: max-content;
-  max-width: min(270px, 80vw);
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.82);
-  color: #ffe4ad;
-  font-size: 11px;
-  line-height: 1.4;
-  white-space: normal;
-}
 
 @media (max-width: 760px), ((orientation: landscape) and (max-height: 520px)) {
   .voice-button { width: 36px; height: 36px; flex-basis: 36px; }

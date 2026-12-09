@@ -48,6 +48,10 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
       REGISTER_EMAIL_MASTER_CODE: ${REGISTER_EMAIL_MASTER_CODE:-}
+      ICE_SERVERS: ${ICE_SERVERS:-}
+      TURN_URL: ${TURN_URL:-}
+      TURN_USERNAME: ${TURN_USERNAME:-}
+      TURN_PASSWORD: ${TURN_PASSWORD:-}
     volumes:
       - ./data:/app/data
     mem_limit: 512m
