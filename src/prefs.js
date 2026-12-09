@@ -87,4 +87,6 @@ export const PrefKey = {
   /** Auto-join the table voice channel when entering a room. */
   voiceAutoJoin: 'dzpk.voiceAutoJoin',
   panel: (id) => `dzpk.panel.${id}`,
+  /** 术语提示语音（荷官喊话）音量，0–1，默认 0.5。 */
+  calloutVolume: 'dzpk.calloutVolume',
 }

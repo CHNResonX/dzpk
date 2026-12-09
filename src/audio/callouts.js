@@ -1,4 +1,5 @@
 import { getAudioContext, isMuted, resumeAudioContext, unlockAudio } from './sfx.js'
+import { PrefKey, getString, setString } from '../prefs.js'
 
 const FILE = {
   check: '/callouts/check.wav',
@@ -16,8 +17,39 @@ const buffers = new Map()
 const bufferLoads = new Map()
 let current = null
 let currentSource = null
+let currentGain = null
 let pendingSay = null
 let resumeListener = null
+
+/** 术语提示语音（荷官喊话）的播放音量，默认一半。 */
+const DEFAULT_CALLOUT_VOLUME = 0.5
+
+function clampVolume(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return DEFAULT_CALLOUT_VOLUME
+  return Math.min(1, Math.max(0, number))
+}
+
+function readStoredVolume() {
+  const raw = getString(PrefKey.calloutVolume, '')
+  if (raw === '') return DEFAULT_CALLOUT_VOLUME
+  return clampVolume(raw)
+}
+
+let calloutVolume = readStoredVolume()
+
+export function getCalloutVolume() {
+  return calloutVolume
+}
+
+export function setCalloutVolume(value) {
+  calloutVolume = clampVolume(value)
+  setString(PrefKey.calloutVolume, String(calloutVolume))
+  // 正在播的那一条也跟着变，不必等下一句。
+  if (currentGain) currentGain.gain.value = calloutVolume
+  if (current) current.volume = calloutVolume
+  return calloutVolume
+}
 
 /** Map Chinese seat action labels to the English table call, spoken phrase, and gloss. */
 export function calloutFor(lastAction) {
@@ -128,13 +160,17 @@ function playBuffer(ctx, say, buffer) {
   const source = ctx.createBufferSource()
   const gain = ctx.createGain()
   source.buffer = buffer
-  gain.gain.value = 1
+  gain.gain.value = calloutVolume
   source.connect(gain)
   gain.connect(ctx.destination)
   source.onended = () => {
-    if (currentSource === source) currentSource = null
+    if (currentSource === source) {
+      currentSource = null
+      currentGain = null
+    }
   }
   currentSource = source
+  currentGain = gain
   current = null
   source.start()
 }
@@ -176,7 +212,7 @@ function playClip(say) {
     current = audio
     audio.pause()
     audio.currentTime = 0
-    audio.volume = 1
+    audio.volume = calloutVolume
     const play = audio.play()
     if (play?.catch) play.catch(() => { pendingSay = say })
     return true
@@ -204,6 +240,7 @@ export function stopSpeech() {
     try { currentSource.stop() } catch { /* already ended */ }
     currentSource = null
   }
+  currentGain = null
   if (!current) return
   current.pause()
   current.currentTime = 0

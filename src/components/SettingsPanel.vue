@@ -2,6 +2,19 @@
 import { computed, reactive, watch } from 'vue'
 import { DEFAULT_PLAQUE_VALUE, PLAQUE_VALUE_OPTIONS, formatChipValue } from '../../shared/chips.js'
 import UiButton from './UiButton.vue'
+import UiSelect from './UiSelect.vue'
+
+/** 下拉选项：自定义 UiSelect 用，不再依赖原生 <select>。 */
+const DECK_OPTIONS = [
+  { value: 'long', label: '长牌 · 52 张' },
+  { value: 'short', label: '短牌 · 36 张（6+）' },
+]
+const PLAQUE_OPTIONS = PLAQUE_VALUE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))
+const SHOWDOWN_PACE_OPTIONS = [
+  { value: 'fast', label: '快 · 约 5.5 秒' },
+  { value: 'medium', label: '中 · 约 7.2 秒' },
+  { value: 'slow', label: '慢 · 约 9.5 秒' },
+]
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -18,6 +31,8 @@ const props = defineProps({
   voiceAutoJoin: { type: Boolean, default: true },
   /** Server: 房主是否把这张桌从大厅列表里隐藏。 */
   hiddenToLobby: { type: Boolean, default: false },
+  /** Client-local: 术语提示语音（荷官喊话）音量，0–1。 */
+  calloutVolume: { type: Number, default: 0.5 },
   config: { type: Object, required: true },
 })
 
@@ -32,6 +47,7 @@ const emit = defineEmits([
   'toggle-live-hand-hint',
   'toggle-voice-auto-join',
   'toggle-room-hidden',
+  'update-callout-volume',
 ])
 
 const draft = reactive({
@@ -92,6 +108,15 @@ const showdownPaceHint = computed(() => {
   return '推荐节奏，通常约 7.2 秒后发下一手'
 })
 
+const volumePercent = computed(() =>
+  Math.round(Math.min(1, Math.max(0, Number(props.calloutVolume) || 0)) * 100),
+)
+
+function setVolume(event) {
+  const next = Math.min(1, Math.max(0, Number(event?.target?.value ?? 0) / 100))
+  emit('update-callout-volume', next)
+}
+
 function save() {
   if (tableLocked.value || !dirty.value) return
   emit('save', {
@@ -126,18 +151,20 @@ function save() {
         <section class="block">
           <h3 class="block-title">牌桌参数</h3>
           <div class="fields">
-            <label class="field field-wide">
+            <div class="field field-wide">
               <span>牌组</span>
-              <select v-model="draft.deckMode" :disabled="tableLocked">
-                <option value="long">长牌 · 52 张</option>
-                <option value="short">短牌 · 36 张（6+）</option>
-              </select>
+              <UiSelect
+                v-model="draft.deckMode"
+                :options="DECK_OPTIONS"
+                :disabled="tableLocked"
+                aria-label="牌组"
+              />
               <small class="pace-hint">
                 {{ draft.deckMode === 'short'
                   ? '移除 2–5；A 可组成 A-6-7-8-9；同花大于葫芦。盲注结构沿用当前设置。'
                   : '使用完整 52 张牌组和标准德州牌型顺序。' }}
               </small>
-            </label>
+            </div>
             <label class="field">
               <span>小盲 {{ formatChipValue(draft.smallBlind) }}</span>
               <input
@@ -171,14 +198,15 @@ function save() {
                 :disabled="tableLocked"
               />
             </label>
-            <label class="field field-wide">
+            <div class="field field-wide">
               <span>方形牌片面额</span>
-              <select v-model.number="draft.plaqueValue" :disabled="tableLocked">
-                <option v-for="opt in PLAQUE_VALUE_OPTIONS" :key="opt.value" :value="opt.value">
-                  {{ opt.label }}
-                </option>
-              </select>
-            </label>
+              <UiSelect
+                v-model="draft.plaqueValue"
+                :options="PLAQUE_OPTIONS"
+                :disabled="tableLocked"
+                aria-label="方形牌片面额"
+              />
+            </div>
             <label class="field">
               <span>行动时钟（秒）</span>
               <input
@@ -199,15 +227,16 @@ function save() {
                 :disabled="tableLocked"
               />
             </label>
-            <label class="field field-wide">
+            <div class="field field-wide">
               <span>摊牌节奏</span>
-              <select v-model="draft.showdownPace" :disabled="tableLocked">
-                <option value="fast">快 · 约 5.5 秒</option>
-                <option value="medium">中 · 约 7.2 秒</option>
-                <option value="slow">慢 · 约 9.5 秒</option>
-              </select>
+              <UiSelect
+                v-model="draft.showdownPace"
+                :options="SHOWDOWN_PACE_OPTIONS"
+                :disabled="tableLocked"
+                aria-label="摊牌节奏"
+              />
               <small class="pace-hint">{{ showdownPaceHint }}</small>
-            </label>
+            </div>
           </div>
           <p class="note">
             圆形筹码：1千白 / 5千粉 / 1万蓝 / 5万绿 / 10万黑。时钟用完自动进时间银行，银行跨手保留。
@@ -328,6 +357,23 @@ function save() {
               >
                 {{ termHints ? '开' : '关' }}
               </UiButton>
+            </div>
+            <div class="row row-slider">
+              <div class="row-slider-head">
+                <p class="row-title">术语提示语音</p>
+                <span class="row-slider-value">{{ volumePercent }}%</span>
+              </div>
+              <input
+                class="range"
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                :value="volumePercent"
+                aria-label="术语提示语音音量"
+                @input="setVolume"
+              />
+              <p class="row-hint">荷官喊话（FOLD / CHECK / RAISE…）的播放音量，默认一半</p>
             </div>
             <div class="row">
               <div class="row-text">
@@ -479,8 +525,7 @@ h2 {
   grid-column: 1 / -1;
 }
 
-.field input,
-.field select {
+.field input {
   width: 100%;
   box-sizing: border-box;
   padding: 9px 11px;
@@ -491,18 +536,7 @@ h2 {
   font-size: 15px;
 }
 
-.field select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 38px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a9c8d7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
-  background-position: right 12px center;
-  background-repeat: no-repeat;
-  background-size: 16px;
-}
-
-.field input:disabled,
-.field select:disabled {
+.field input:disabled {
   opacity: 0.55;
 }
 
@@ -537,6 +571,33 @@ h2 {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: rgba(0, 0, 0, 0.18);
+}
+
+/* 音量滑动条：标题一行、滑杆独占一行。 */
+.row-slider {
+  display: block;
+}
+
+.row-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.row-slider-value {
+  flex: none;
+  color: var(--gold);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.range {
+  display: block;
+  width: 100%;
+  margin: 10px 0 2px;
+  accent-color: var(--gold);
+  cursor: pointer;
 }
 
 .row-text {
@@ -633,8 +694,7 @@ h2 {
     font-size: 12px;
   }
 
-  .field input,
-  .field select {
+  .field input {
     padding: 8px 10px;
     border-radius: 10px;
     font-size: 16px;

@@ -12,6 +12,8 @@ const ERROR_VISIBLE_MS = 3000
 const REPLACED_CLOSE_CODE = 4000
 const ROOM_CLOSED_CODE = 4001
 const MOVED_ROOM_CODE = 4003
+/** 客户端最多留多少条聊天。 */
+const CHAT_KEEP_CLIENT = 200
 
 function socketUrl() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -91,6 +93,8 @@ export const useRoomStore = defineStore('room', () => {
   const voiceEvent = shallowRef(null)
   /** TURN/STUN list from the room server (`hello.iceServers`), empty when unset. */
   const iceServers = ref([])
+  /** 房间聊天：房间服只推增量，进桌时补一次历史。 */
+  const chatLog = ref([])
 
   const PRESENCE_MS = 25000
 
@@ -236,6 +240,16 @@ export const useRoomStore = defineStore('room', () => {
       case 'voiceSignal':
         voiceEvent.value = { ...message, _seq: ++voiceEventSeq }
         break
+      case 'chatHistory':
+        chatLog.value = Array.isArray(message.messages)
+          ? message.messages.slice(-CHAT_KEEP_CLIENT)
+          : []
+        break
+      case 'chat':
+        if (message.message?.text) {
+          chatLog.value = [...chatLog.value, message.message].slice(-CHAT_KEEP_CLIENT)
+        }
+        break
       case 'roomClosed':
         // Ignore notices about a different table (e.g. vacated after joining another).
         if (message.code && roomCode.value && String(message.code) !== String(roomCode.value)) break
@@ -264,6 +278,7 @@ export const useRoomStore = defineStore('room', () => {
     wallet.value = null
     walletReserve.value = 0
     walletPractice.value = false
+    chatLog.value = []
   }
 
   function bindNetListeners() {
@@ -572,6 +587,7 @@ export const useRoomStore = defineStore('room', () => {
     wallet.value = null
     walletReserve.value = 0
     walletPractice.value = false
+    chatLog.value = []
     try {
       const auth = useAuthStore()
       if (leavingCode) auth.suppressResume(leavingCode)
@@ -602,6 +618,7 @@ export const useRoomStore = defineStore('room', () => {
     chipPlayEvent,
     voiceEvent,
     iceServers,
+    chatLog,
     mySeat,
     isHost,
     me,
@@ -643,6 +660,8 @@ export const useRoomStore = defineStore('room', () => {
     /** 房主切换「大厅可见」：hidden=true 时不在查看牌桌列表里出现。 */
     setRoomHidden: (hidden) => send({ type: 'setRoomHidden', hidden }),
     readyNextHand: () => send({ type: 'readyNextHand' }),
+    /** 房间聊天：文本在服务端清洗/限速后再广播。 */
+    sendChat: (text) => send({ type: 'chat', text: String(text ?? '') }),
     joinVoice: () => send({ type: 'voiceJoin' }),
     leaveVoice: () => send({ type: 'voiceLeave' }),
     keepVoiceAlive: () => send({ type: 'voicePing' }),

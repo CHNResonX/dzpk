@@ -93,6 +93,10 @@ const VOICE_ICE_SERVERS = (() => {
 })()
 const NAME_MAX_LENGTH = 12
 const MAX_WS_MESSAGE_HARD_KB = 256
+/** 房间聊天：保留最近多少条、单条最长多少字、同一人最短发言间隔。 */
+const CHAT_KEEP = 80
+const CHAT_MAX_LENGTH = 160
+const CHAT_MIN_INTERVAL_MS = 500
 
 /**
  * Client HUD tour beat counts — mirrors PokerScene.collectShowdownStops:
@@ -780,6 +784,8 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         mode: room.mode,
         userId: player.userId || null,
       })
+      // 聊天历史单独推一次，不塞进每次动作都要发的 state。
+      if (room.chat?.length) send(socket, { type: 'chatHistory', messages: room.chat })
       broadcast(room)
       return { room, player }
     }
@@ -909,6 +915,11 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         // Flourish-only: broadcast to peers, no table-state rewrite.
         chipPlay(room, player, message)
         return session
+      case 'chat': {
+        // 聊天不进 state 广播（state 每个动作都推一次），只单独广播这一条。
+        pushChat(room, player, message.text)
+        return session
+      }
       case 'leave':
         await leave(room, player)
         return null
@@ -1482,6 +1493,9 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
       pendingConfig: null,
       /** 房主关掉「大厅可见」后，这张桌不出现在查看牌桌列表里。 */
       publicHidden: false,
+      /** 最近聊天，只留内存；重进房间会推一次历史。 */
+      chat: [],
+      chatSeq: 0,
       records: [],
       recordedHandId: null,
       cleanupTimer: null,
@@ -2176,6 +2190,33 @@ export function createRoomHub({ getShareUrls = () => [] } = {}) {
         })
       })
       .catch((error) => console.error('[dzpk] hand record db', error))
+  }
+
+  /** 房间聊天：清洗文本、限速、写进房间的历史，再单独广播给房间里的所有人。 */
+  function pushChat(room, player, raw) {
+    if (!player || player.bot) return
+    const text = String(raw ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, CHAT_MAX_LENGTH)
+    if (!text) return
+    const now = Date.now()
+    // 手速太快直接丢掉（不报错，避免玩家连点时候弹提示）。
+    if (now - (player.chatAt || 0) < CHAT_MIN_INTERVAL_MS) return
+    player.chatAt = now
+    room.chatSeq = (room.chatSeq || 0) + 1
+    const entry = {
+      id: `${now}-${room.chatSeq}`,
+      playerId: player.id,
+      name: player.name || '玩家',
+      seat: player.seat,
+      text,
+      at: now,
+    }
+    if (!Array.isArray(room.chat)) room.chat = []
+    room.chat.push(entry)
+    if (room.chat.length > CHAT_KEEP) room.chat.splice(0, room.chat.length - CHAT_KEEP)
+    for (const peer of room.players.values()) send(peer.socket, { type: 'chat', message: entry })
   }
 
   function broadcast(room) {

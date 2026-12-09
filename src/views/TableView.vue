@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { SEAT_COUNT } from "../../shared/cards.js";
 import {
@@ -14,11 +14,14 @@ import {
   unlockSpeech,
   speakCalloutNow,
   calloutForAction,
+  getCalloutVolume,
+  setCalloutVolume,
 } from "../audio/callouts.js";
 import { isMuted, setMuted, unlockAudio } from "../audio/sfx.js";
 import ActionBar from "../components/ActionBar.vue";
 import ActionCallout from "../components/ActionCallout.vue";
 import CharacterPicker from "../components/CharacterPicker.vue";
+import ChatPanel from "../components/ChatPanel.vue";
 import CoachPanel from "../components/CoachPanel.vue";
 import SettingsPanel from "../components/SettingsPanel.vue";
 import RulesPanel from "../components/RulesPanel.vue";
@@ -67,6 +70,10 @@ const rosterOpen = ref(false);
 const settingsOpen = ref(false);
 const rulesOpen = ref(false);
 const exchangeOpen = ref(false);
+/** 放大后的聊天面板。 */
+const chatOpen = ref(false);
+const chatListEl = ref(null);
+const calloutVolume = ref(getCalloutVolume());
 const exchangeCount = ref(1);
 const B_LONG_MS = 420;
 let bKeyTimer = null;
@@ -154,6 +161,17 @@ function setLiveHandHint(on) {
 function setVoiceAutoJoin(on) {
   voiceAutoJoin.value = Boolean(on);
   setFlag(PrefKey.voiceAutoJoin, voiceAutoJoin.value);
+}
+
+/** 术语提示语音音量（0–1），默认一半。 */
+function setCalloutVolumeValue(value) {
+  calloutVolume.value = setCalloutVolume(value);
+}
+
+function sendChat(text) {
+  const clean = String(text ?? "").trim();
+  if (!clean) return;
+  store.sendChat(clean.slice(0, 160));
 }
 
 /** 设置面板给的是「在大厅可见」，服务端收的是 hidden，这里取反。 */
@@ -462,6 +480,16 @@ watch(
   () => store.mySeat,
   (seat) => {
     if (seat !== null && watchSeat.value !== null) setWatchSeat(null);
+  }
+);
+
+// 聊天列表：来新消息就贴到底部，保证最新的 5 条可见。
+watch(
+  () => store.chatLog.length,
+  async () => {
+    await nextTick();
+    const el = chatListEl.value;
+    if (el) el.scrollTop = el.scrollHeight;
   }
 );
 
@@ -1075,6 +1103,47 @@ function dealManual() {
       </div>
     </aside>
 
+    <!-- 聊天常驻在「名单」触发器下面，不跟着名单弹框开合；只展示 5 行，放大后进独立的输入面板。 -->
+    <section
+      v-if="room"
+      class="hud chat-hud"
+      :class="{ 'is-shifted': rosterPanelOpen }"
+      aria-label="聊天"
+    >
+      <span class="chat-hud-title">聊天</span>
+      <ul ref="chatListEl" class="chat-list" aria-live="polite">
+        <li
+          v-for="m in store.chatLog"
+          :key="m.id"
+          class="chat-row"
+          :class="{ mine: m.playerId === store.playerId }"
+        >
+          <span class="chat-name">{{ m.name }}</span>
+          <span class="chat-text" :title="m.text">{{ m.text }}</span>
+        </li>
+        <li v-if="!store.chatLog.length" class="chat-row chat-empty">
+          还没有人说话
+        </li>
+      </ul>
+      <UiButton
+        class="chat-expand"
+        title="放大聊天"
+        aria-label="放大聊天"
+        @click="chatOpen = true"
+      >
+        <span class="chat-expand-icon" aria-hidden="true"></span>
+      </UiButton>
+    </section>
+
+    <ChatPanel
+      v-if="room"
+      :open="chatOpen"
+      :messages="store.chatLog"
+      :my-id="store.playerId"
+      @close="chatOpen = false"
+      @send="sendChat"
+    />
+
     <CoachPanel v-if="learnMode && coach" v-bind="coach" />
 
     <RulesPanel
@@ -1096,6 +1165,7 @@ function dealManual() {
       :live-hand-hint="liveHandHint"
       :voice-auto-join="voiceAutoJoin"
       :hidden-to-lobby="Boolean(room.hiddenToLobby)"
+      :callout-volume="calloutVolume"
       @close="settingsOpen = false"
       @save="store.setConfig($event)"
       @toggle-auto-deal="store.setAutoDeal($event)"
@@ -1106,6 +1176,7 @@ function dealManual() {
       @toggle-live-hand-hint="setLiveHandHint"
       @toggle-voice-auto-join="setVoiceAutoJoin"
       @toggle-room-hidden="setRoomVisible"
+      @update-callout-volume="setCalloutVolumeValue"
     />
 
     <div v-if="exchangeOpen" class="exchange-layer">
@@ -2033,15 +2104,18 @@ function dealManual() {
   transform: translateY(2px) rotate(-135deg);
 }
 
-/* 手机名单文案右侧的箭头：不参与基线偏移，跟着 flex 居中。 */
+/* 手机名单文案右侧的箭头：只靠 flex 居中，但要补掉旋转带来的墨迹偏移。 */
 .roster-toggle .roster-chevron {
   display: block;
   margin: 0 0 0 1px;
-  transform: rotate(45deg);
+  /* 用 border 拼出来的 chevron 旋转后墨迹并不在盒子中心：45° 时整块偏下约 2.8px，
+     只写 rotate 会比文案低半个字，所以要补一个等量的反向位移。
+     -135° 时墨迹偏上同样的量，开合两态各补各自的。 */
+  transform: translateY(-2.8px) rotate(45deg);
 }
 
 .roster-toggle .roster-chevron.open {
-  transform: rotate(-135deg);
+  transform: translateY(2.8px) rotate(-135deg);
 }
 
 .roster-heading-mobile { display: none; }
@@ -2060,6 +2134,124 @@ function dealManual() {
 
 .roster.collapsed .roster-scroll {
   display: none;
+}
+
+/* 聊天常驻块：贴在「名单」触发器下面，直接压在场景上，不套卡片。 */
+.chat-hud {
+  top: 78px;
+  left: 16px;
+  z-index: 3;
+  display: grid;
+  justify-items: stretch;
+  gap: 2px;
+  width: 220px;
+  max-width: calc(100vw - 32px);
+  transition: left 160ms ease;
+}
+
+/* PC 名单展开时把聊天挪到名单右侧，避免互相遮挡。 */
+.chat-hud.is-shifted {
+  left: 246px;
+}
+
+/* 只留「聊天」两个字做标识，不带头条背景、不带条数。 */
+.chat-hud-title {
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 6px rgba(0, 0, 0, 0.55);
+}
+
+.chat-hud .chat-list {
+  --chat-row: 22px;
+  height: calc(var(--chat-row) * var(--chat-rows, 5));
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chat-hud .chat-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--chat-row);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  /* 没有底板，靠描边阴影保证压在地板上也读得清。 */
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 6px rgba(0, 0, 0, 0.55);
+}
+
+.chat-name {
+  flex: none;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #c7cec6;
+  font-size: 11px;
+}
+
+.chat-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #f2f4ef;
+}
+
+/* 自己的消息用金色；别人的保持普通文字色。 */
+.chat-hud .chat-row.mine .chat-text {
+  color: var(--gold);
+}
+
+.chat-hud .chat-empty {
+  color: #a3ada3;
+  font-size: 12px;
+}
+
+/* 放大按钮：只要一个正方形图标位，无底色无边框，图标颜色对齐上方「聊天」标题。 */
+.chat-expand {
+  justify-self: start;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gold);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.chat-expand:hover {
+  background: transparent;
+  opacity: 0.8;
+}
+
+.chat-expand-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: currentColor;
+  -webkit-mask-image: url("/svgs/expand.svg");
+  mask-image: url("/svgs/expand.svg");
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
 }
 
 .roster-title {
@@ -2608,6 +2800,37 @@ function dealManual() {
     font-size: 0.85em;
   }
 
+  /* 手机聊天常驻块：屏幕小，只留 2 行，压在名单触发器正下方，尽量不盖牌桌。 */
+  .chat-hud {
+    --chat-rows: 2;
+    top: max(56px, calc(env(safe-area-inset-top, 0px) + 50px));
+    left: max(8px, env(safe-area-inset-left, 0px));
+    width: 190px;
+    max-width: calc(66vw - 8px);
+    font-size: 12px;
+  }
+
+  .chat-hud .chat-list {
+    --chat-row: 20px;
+  }
+
+  .chat-hud-title {
+    font-size: 11px;
+  }
+
+  /* 手机手指粗，图标按钮给到 30px 仍然是无底色无边框。 */
+  .chat-expand {
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    min-height: 30px;
+  }
+
+  /* 手机上名单是整屏弹框，聊天跟着一起被遮住，不需要横移。 */
+  .chat-hud.is-shifted {
+    left: max(8px, env(safe-area-inset-left, 0px));
+  }
+
   /* Decorative card faces — exception to font-min; slightly larger on phone. */
   .board-pip {
     width: 30px;
@@ -3005,6 +3228,19 @@ function dealManual() {
   color: #ffffff;
   font-size: 12px;
   line-height: 1.2;
+}
+
+/* 横屏手机屏幕矮：聊天也收到 2 行，贴着名单触发器摆放。 */
+.table-page.phone-landscape .chat-hud {
+  --chat-rows: 2;
+  top: max(52px, calc(env(safe-area-inset-top, 0px) + 46px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  width: 186px;
+  max-height: calc(100dvh - 64px);
+}
+
+.table-page.phone-landscape .chat-hud .chat-list {
+  --chat-row: 20px;
 }
 
 .table-page.phone-landscape .roster-scrim {
